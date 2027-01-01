@@ -2,11 +2,12 @@ import { createHash } from "node:crypto";
 import type { FamilyLesson, FamilyMeal, FamilyRast, FamilySchedule } from "../../../lib/family-schedule";
 import type { NotificationPreference, NotificationTypeName } from "../../../lib/notification-preferences-queries";
 import type { GroupMember, RosterPupil } from "../../../lib/queries";
-import type { ActivationPreview, ActivationProblem, OwnAttendance, Person } from "../../../lib/types";
+import type { OwnAttendanceYear } from "../../../lib/own-attendance";
+import type { ActivationPreview, ActivationProblem, Person } from "../../../lib/types";
 import { Reply, route, type GatewayContext, type GatewayRoute } from "../gateway-routes";
 import { KIND, uid, type Persona } from "../sessions";
 import { addDays, mondayOf, stockholmInstant, THIS_MONDAY, TODAY, YEAR_END, YEAR_START } from "./calendar";
-import { ABSENCE_REPORTS, ATTENDANCE_RECORDS, CALENDAR_LUNCHES, CALENDAR_RASTS, GROUP_MEMBERS, LEAVE_REQUESTS, SCHOOL_BREAKS } from "./school-days";
+import { ABSENCE_REPORTS, CALENDAR_LUNCHES, CALENDAR_RASTS, GROUP_MEMBERS, LEAVE_REQUESTS, SCHOOL_BREAKS } from "./school-days";
 import { PURGED_BEFORE } from "./misc-school";
 import { LESSON_LOGS } from "./lesson-logs";
 import {
@@ -235,23 +236,52 @@ function familySchedule(context: GatewayContext): FamilySchedule | Reply {
   return familyWeek(student, monday, bounds);
 }
 
-/** GET /api/v1/attendance/mine: the pupil's own marks, the latest saved first. */
-function ownAttendance(context: GatewayContext): OwnAttendance | Reply {
+/**
+ * GET /api/v1/attendance/mine/year: the pupil's own läsår by months. The
+ * latest month is drawn open and has each mark there is, so that every badge is
+ * on screen; the one before has nothing to list.
+ */
+function ownAttendance(context: GatewayContext): OwnAttendanceYear | Reply {
   const refused = refuse(context, ["student"]);
   if (refused) return refused;
-  const records = ATTENDANCE_RECORDS.filter((record) => record.studentId === context.person!.userId)
-    .sort((a, b) => (b.recordedAt ?? "").localeCompare(a.recordedAt ?? "") || b.id.localeCompare(a.id))
-    .slice(0, 200)
-    .map((record) => {
-      const lesson = CALENDAR_LESSONS.find((candidate) => candidate.id === record.calendarLessonId);
-      return {
-        status: record.status,
-        lesson: lesson
-          ? { date: lesson.date, start: schoolClock(lesson.startsAt), end: schoolClock(lesson.endsAt), subject: byId(SUBJECT_LIST, lesson.subjectId)!.name }
-          : null,
-      };
-    });
-  return { purgedBefore: PURGED_BEFORE.find((row) => row.dataType === "ATTENDANCE")?.purgedBefore ?? null, records };
+  const asked = context.query.get("yearId");
+  if (asked !== null && asked !== YEAR.id) return new Reply(404, { message: "Läsåret finns inte.", code: "ACADEMIC_YEAR_NOT_FOUND" });
+  const lastWeek = addDays(TODAY, -7);
+  const sums = { excusedMinutes: 40, unexcusedMinutes: 45, lateCount: 1 };
+  return {
+    year: { id: YEAR.id, name: YEAR.name, from: YEAR_START, to: TODAY },
+    years: [{ id: YEAR.id, name: YEAR.name }],
+    purgedBefore: PURGED_BEFORE.find((row) => row.dataType === "ATTENDANCE")?.purgedBefore ?? null,
+    marked: 134,
+    attended: 132,
+    months: [
+      {
+        month: lastWeek.slice(0, 7),
+        lessons: 40,
+        unreported: 0,
+        sums,
+        days: [
+          {
+            date: lastWeek,
+            sums,
+            lessons: [
+              { start: "08:10", end: "08:55", subject: "Matematik", mark: "ABSENT", cover: null },
+              { start: "09:05", end: "09:45", subject: "Svenska", mark: "EXCUSED", cover: null },
+              { start: "11:00", end: "11:40", subject: "Bild", mark: "LATE", cover: null },
+            ],
+          },
+        ],
+      },
+      {
+        // Five weeks before it, so always another month.
+        month: addDays(lastWeek, -35).slice(0, 7),
+        lessons: 94,
+        unreported: 0,
+        sums: { excusedMinutes: 0, unexcusedMinutes: 0, lateCount: 0 },
+        days: [],
+      },
+    ],
+  };
 }
 
 // --- The register ----------------------------------------------------------------
@@ -479,7 +509,7 @@ function notificationPreferences(context: GatewayContext): { types: Notification
 
 export const familyRoutes: GatewayRoute[] = [
   route("GET", "/api/v1/family/schedule", familySchedule),
-  route("GET", "/api/v1/attendance/mine", ownAttendance),
+  route("GET", "/api/v1/attendance/mine/year", ownAttendance),
   route("GET", "/api/v1/attendance/lessons/:calendarLessonId/roster", (context): { students: RosterPupil[] } | Reply => {
     const lesson = registerLesson(context);
     if (lesson instanceof Reply) return lesson;

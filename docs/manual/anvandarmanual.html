@@ -1747,12 +1747,32 @@
     aldrig att inget annat hänger på dem.
   </p>
   <p>
-    Vill du behålla elevens historik gör du eleven inaktiv i stället.
+    Vill du behålla elevens historik avslutar du eleven i stället (nedan).
     Kontrollen räknar elevernas grupper, vårdnadshavare, frånvaro, ledighet,
     närvaro och undervisningstid. Därför står den i läsloggen (7.4) som en
     läsning av de uppgifterna, även om du stänger dialogen utan att ta bort
     något. Kryssrutorna visas för dem som ändrar personerna: expeditionen,
     rektor och en fullständig administratör.
+  </p>
+  <p>
+    <strong>En elev som slutar.</strong> <span class="ui">Avsluta</span> på
+    elevens rad, under <span class="ui">Fler åtgärder</span>, gäller från nu, så
+    gör det dagen efter sista skoldagen. Eleven kan inte logga in, försvinner ur
+    klasslistorna och ur vårdnadshavarnas schema, och kalenderprenumerationerna
+    upphör. Närvaro och anmälningar sparas, och ingen ny frånvaroanmälan eller
+    ledighetsansökan tas emot om eleven. En ledighetsansökan som väntar när
+    eleven avslutas kan avslås men inte beviljas.
+    <span class="ui">Börja igen</span> på en avslutad elevs rad frågar efter
+    klass; kalenderprenumerationer får göras om. Är eleven inläst ur ett
+    elevregister (7.2) och registret anger att eleven har slutat, avslutar nästa
+    synk eleven igen: rätta registret först.
+  </p>
+  <p>
+    <span class="ui">Ta bort</span> för en enskild elev räknar på samma sätt som
+    för flera. Har eleven närvaro, frånvaroanmälningar eller
+    ledighetsansökningar föreslår dialogen
+    <span class="ui">Avsluta i stället</span>, och den som ändå vill ta bort
+    väljer <span class="ui">Ta bort ändå</span>.
   </p>
   <p>
     Har skolan ett elevregister som stöder SS12000 kan personerna hämtas
@@ -6694,7 +6714,9 @@
     stadiet gäller, och de adderas — till skillnad från ramtiderna, som snävar
     in varandra. En rad för en enskild veckodag ersätter bara den
     <span class="ui">Alla dagar</span>-rast vars klockslag den överlappar; de
-    övriga står kvar den dagen. Tabellen
+    övriga står kvar den dagen. Får en klass två raster som börjar samtidigt,
+    till exempel från två stadier som överlappar, står den längsta i schemat.
+    Tabellen
     <span class="ui">Så här blir veckan</span> längst ned visar vad raderna
     tillsammans betyder, stadium för stadium och dag för dag. Läs den innan du
     kör en generering.
@@ -8193,7 +8215,9 @@
     <span class="ui">Lägg till lektion</span>, och finns bara när det finns ett
     nästa läsår att planera. Knappen du trycker på är det läsår som brädet
     visar och ändrar. I utkastläge står också märket <em>Utkast: 3 ändringar ej
-    publicerade</em> under sidhuvudet; det öppnar granskningen (5.7).
+    publicerade</em> under sidhuvudet; det öppnar granskningen (5.7). I Direkt
+    står där i stället <em>Inte i kalendern: 12 lektioner</em> när nya
+    lektioner inte har nått kalendern (5.6).
     Dagarnas namn i brädets huvud är för den som får ändra också knappar, som
     markerar dagens lektioner (avsnittet om att markera många).
   </p>
@@ -10176,6 +10200,44 @@
     </li>
   </ol>
 
+  <h4>Planeringstid och raster per lärare</h4>
+  <p>
+    Längst ned på sidan <span class="path">Schemaläggning › Luckor och håltimmar</span>
+    finns <span class="ui">Visa planeringstid och raster</span>. Tabellen gäller
+    <em>en</em> vecka av grundschemat: välj en dag i den under <span class="ui">En
+    dag i veckan som ska räknas</span>. Då räknas bara de lektioner,
+    rastvaktspass och uppdragstider som går just den veckan, udda eller jämn efter
+    veckans nummer. En uppdragstid är ett uppdrags fasta tid (4.3), till exempel
+    mentorstid eller arbetslagsmöte, och räknas de datum uppdraget gäller.
+    Lektioner i två olika perioder läggs alltså inte på varandra. Håltimmarna
+    ovanför läser hela läsårets lektioner på en gång.
+  </p>
+  <ul>
+    <li><strong>Varje dag</strong> visar det längsta sammanhängande blocket utan
+      lektion, rastvaktspass, uppdragstid eller stängd tid, mellan den första och
+      den sista av dagens lektioner, pass och uppdragstider. Lunchen dras en
+      gång, i den lucka och den ände där det kostar minst. Får den inte plats hel
+      i någon lucka dras den som på håltimmarna.</li>
+    <li><span class="ui">Korta hål</span> är luckor på 15–29 minuter i veckan,
+      räknade som håltimmarna ovanför, efter lunchen.</li>
+    <li><span class="ui">Dagar utan rast i över 5 h</span> räknar dagar där
+      lektioner, rastvaktspass och uppdragstider följer på varandra i mer än fem
+      timmar utan 30 minuter emellan. Måttet är Rastras eget, och ett uppehåll
+      i schemat behöver inte vara en rast. Stängd tid utan uppdrag räknas inte
+      som arbete, eftersom schemat inte säger om den är ett möte eller tid då
+      läraren är borta. Arbetsdagen kan också börja före det som står i schemat,
+      så en sträcka som inte räknas kan ändå vara längre.</li>
+    <li><span class="ui">Jämför med en sparad version</span> visar versionens tal
+      före pilen och dagens efter, där de skiljer sig (5.5). Rastvaktspass,
+      uppdragstider och stängda tider sparas inte i en version, så dagens används
+      för båda.</li>
+  </ul>
+  <p>
+    Rapporten bedömer inget, stoppar inget och sparar inget. Den läser
+    rastvaktspassen och uppdragen först när du öppnar den, och visar inga tal om
+    de inte går att läsa.
+  </p>
+
   <h3 id="s54"><span class="num">5.4</span>Salsoptimering</h3>
   <p>
     Genereringen väljer för varje lektion en <em>sort</em> av sal — ett
@@ -10587,6 +10649,21 @@
     08:00 tas dagens lektion bort ur kalendern, och från nästa vecka ligger den
     på 08:00. I utkastläge (5.7) väntar ändringen i stället på nästa
     publicering.
+  </p>
+  <p>
+    En <em>ny</em> lektion, liksom nya datum på en lektion du har ändrat, når
+    däremot kalendern först när du publicerar. Står
+    skolan i Direkt och någon lektion i grundschemat inte har ett enda datum i
+    kalendern från i dag, eller från läsårets start om det inte har börjat, till
+    läsårets slut, och någon av dagarna går att publicera, visar grundschemat märket
+    <em>Inte i kalendern: 12 lektioner</em> under sidhuvudet. Talet är
+    granskningens nya lektioner för de dagarna, och märket öppnar den. Det läses
+    om efter ändringar, men högst en gång i halvminuten. Märket kommer inte för
+    lektioner som finns i kalendern men saknar en del av sina datum: efter en
+    publicering som bara gällde höstterminen, när ett lov har tagits bort,
+    eller när du har gjort en lektion udda veckor till varje vecka eller
+    förlängt dess period. Dem visar granskningen. Kommer märket för en annan
+    lektion räknar talet också de datumen, och kan då vara större än du väntar.
   </p>
   <p>
     Exporterar du schemat till PDF eller kalenderfil
@@ -11960,8 +12037,8 @@
     den, eller högst fem skoldagar, från och med i dag. Eleven ser där alla anmälningar om sig själv och kan, från och
     med i dag, ta bort dem hen själv eller en vårdnadshavare har skickat, och en vars anmälare har tagits bort ur
     registret. Skolans egna anmälningar och frånvaro från beviljad ledighet kan eleven inte ta bort. Vårdnadshavarna
-    ser inga anmälningar om en myndig elev och kan varken anmäla eller ta tillbaka åt eleven. Appen har inte
-    formuläret för elever.
+    ser inga anmälningar om en myndig elev och kan varken anmäla eller ta tillbaka åt eleven. I appen finns samma
+    anmälan under <span class="ui">Anmäl frånvaro</span> på elevens schema, utan fält för kommentar.
   </p>
   <p>
     En myndig elev (3.5) ansöker själv, under <span class="ui">Ansök om ledighet</span> på
@@ -12021,7 +12098,7 @@
   </p>
   <p>
     <strong>Frånvaroanmälan och ledighetsansökan är elevens.</strong> Tas den som anmälde eller ansökte bort står de
-    kvar, och de försvinner först med eleven. Vid ansökan står då <em>Ansökt av en person som är borttagen</em>. En
+    kvar: en borttagning av den som anmälde tar dem inte med sig. Vid ansökan står då <em>Ansökt av en person som är borttagen</em>. En
     väntande ansökan beslutas som andra, och bara en myndig elev kan dra tillbaka den. Beskedet går till en myndig elev.
     För en omyndig elev får ingen det, och det står vid ansökan före beslutet: <em>Den som ansökte är borttagen, så ingen
     får besked i Rastra. Meddela hemmet.</em> I skolans export och i registerutdraget är uppgiften om vem som anmälde

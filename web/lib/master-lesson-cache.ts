@@ -224,6 +224,10 @@ export function answered(
       .length > 1;
   if (kind === "update" && !laterOnItsWay) patchLesson(queryClient, (input as { id: string }).id, lessonFieldsOf(result as object));
   if (kind === "create") addLesson(queryClient, { fromPlacement: false, ...(result as object) } as unknown as MasterLesson);
+  // A delete has nothing to lay: the card left when the write was asked for. What takes the year's reading as its cue
+  // (the board's badges, `revision`) read at that moment too, before the gateway had committed, and would keep that
+  // figure. The lists are moved once more, now that the write stands.
+  if (kind === "delete") for (const [key, lessons] of yearLists(queryClient)) queryClient.setQueryData(key, lessons);
   // A read that is on its way now began after this write was asked for, and the gateway announces a change to the school
   // (this writer's own socket too) before it commits it: that read may have seen the week as it was, and lands after what has
   // just been put in. It is begun again, after the commit.

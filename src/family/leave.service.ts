@@ -24,10 +24,10 @@ import {
   type RecordLeaveDelegationDto,
   type RecordLeavePolicyDto,
 } from './dto/family.dto';
-import { assertMayActForStudent, pupilIsOfAge, schoolIdOf } from './family-access';
+import { assertMayActForStudent, pupilIsOfAge, schoolIdOfActivePupil } from './family-access';
 import { consentNoticeEntries, deliverConsentNotices, deliverLeaveNotices, tellNewMentors, type ConsentNoticeRow, type LeaveNoticeRow } from './leave-notices';
 import { readSchoolDayBasis, schoolDaysOf } from './school-days';
-import { LEAVE_REQUEST_NOT_FOUND } from '../common/problems';
+import { LEAVE_PUPIL_INACTIVE, LEAVE_REQUEST_NOT_FOUND } from '../common/problems';
 
 /** What every absence an approved leave writes says (decisions of 20261015090000 and 20261023091000). */
 export const APPROVED_LEAVE_NOTE = 'Approved leave';
@@ -357,7 +357,7 @@ export class LeaveService {
       return await this.prisma.withRls(user, async (tx) => {
         await assertMayActForStudent(tx, dto.studentId, user);
         await assertWhoseLeaveItIs(tx, user, dto.studentId);
-        const schoolId = await schoolIdOf(tx, dto.studentId);
+        const schoolId = await schoolIdOfActivePupil(tx, dto.studentId);
 
         // The school's policy, answered in the families' own words. The database holds the same
         // rules on every path (LeaveRequests_policy) and stamps what the request met.
@@ -446,11 +446,15 @@ export class LeaveService {
           endDate: true,
           status: true,
           consentRequired: true,
-          student: { select: { firstName: true, lastName: true } },
+          student: { select: { firstName: true, lastName: true, isActive: true } },
         },
       });
       if (!request) throw await this.missing(tx, id, asMentor);
       if (request.status !== 'PENDING') throw alreadyDecided();
+      // Granting writes absence, and a pupil who has left has none: such a request is rejected or taken back, never granted.
+      if (dto.status === 'APPROVED' && !request.student.isActive) {
+        throw new ConflictException({ message: 'The pupil is no longer at the school. The request can be rejected but not granted.', code: LEAVE_PUPIL_INACTIVE });
+      }
       // The school asked every guardian to consent: a request is granted when they have (a custody that ended holds
       // nobody up). The database refuses an approval before it (LV412). A rejection grants nothing and is not held back,
       // so a guardian who never answers cannot keep a request waiting for ever (the review of #292, MEDEL-1).
@@ -510,7 +514,8 @@ export class LeaveService {
       const [recipient] = await tx.$queryRaw<Array<{ userId: string | null }>>`SELECT app.leave_decision_recipient(${id}::uuid) AS "userId"`;
       await this.notifications.notifyUsers(tx, {
         schoolId: request.schoolId,
-        userIds: [recipient?.userId ?? request.requestedById].filter((userId): userId is string => userId !== null),
+        // The function's answer stands when it answers, NULL too: who filed may have been removed since the request was read above.
+        userIds: (recipient ? [recipient.userId] : [request.requestedById]).filter((userId): userId is string => userId !== null),
         type: 'LEAVE_DECIDED',
         meta: {
           leaveRequestId: id,
@@ -695,7 +700,7 @@ export class LeaveService {
       const nameOfId = (id: string | null) => (id ? nameOf(byId.get(id)) : null);
       const mentorsOf = (ids: readonly string[]) => ids.map((id) => ({ id, name: nameOfId(id) ?? '—' }));
 
-      // Only a waiting request that names no requester can have nobody to tell, so only those are asked about.
+      // Only a waiting request that names no requester can be without a recipient, so only those are asked about.
       const unnamed = staff ? answered.filter((row) => row.status === 'PENDING' && row.requestedById === null).map((row) => row.id) : [];
       const untold = new Set(unnamed.length === 0 ? [] : await requestsNobodyIsToldOf(tx, unnamed));
 

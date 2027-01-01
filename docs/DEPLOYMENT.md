@@ -6936,7 +6936,7 @@ mark adds one view and takes nothing away.
 - **No Ledighet in the app.** The app has no staff view of leave: Ledighet is the guardian's (answering a request for consent) and
   the mentor's inbox is the web's (§20.7), so there is nothing for the mark to narrow on the phone.
 - **Where the mark comes from.** The profile read the app makes at sign-in and at every start with a network is
-  `Users` `select('id, role, teaches')` for the person's own row, under RLS through PostgREST, as the web's session read is (§20.7).
+  `Users` `select('id, role, teaches, ofAge')` for the person's own row, under RLS through PostgREST, as the web's session read is (§20.7).
   It is read strictly (`teaches === true`; a null, an absent field, the string "true" are not a mark), cached beside the role
   (the keychain key `sp_teaches`, `'true'` or `'false'`, written every time, removed at sign-out) and re-read by the recheck at every
   start with a network and every time the app returns to the front, so a mark given or taken away reaches a phone within the next
@@ -9504,10 +9504,10 @@ It takes `ACCESS EXCLUSIVE` on `Users`, `UserRoleChanges`, `LeaveRequests`, `Abs
 
 ### 55.3 What is not done
 
-- **A guardian still reads the timetable and attendance of a pupil of age**, and is asked by Kvittens as before (absence reports: §81). Whether they should is the school's question and a lawyer's. The notice of an unreported absence and the absence watch do not reach them (§72).
+- **A guardian still reads the timetable and the calendar feed of a pupil of age**, and is asked by Kvittens as before. Whether they should is the school's question and a lawyer's. They do not read the pupil's attendance or absence reports (§81), and the notice of an unreported absence and the absence watch do not reach them (§72).
 - **A guardian no longer takes back a request they filed** once the pupil is of age: it is the pupil's to take back (or the school's to reject).
 - **A pupil's absence report** does not ask for the date.
-- **The mobile app has no form for pupils.** The web does, on *Mitt schema*.
+- **The mobile app has no leave form for pupils.** The web does, on *Mitt schema*.
 
 ### 55.4 The SS12000 sync sets the date
 
@@ -9865,6 +9865,7 @@ Revert the API first. Then `ALTER TABLE "CalendarLessons" DROP COLUMN "teachersW
 - **A pupil's own report** asks that the pupil is of age (*Myndig från*, §55): `403 FAMILY_PUPIL_NOT_OF_AGE` from the API, and the insert arm on `AbsenceReports` asks the same. A pupil with no date is not of age.
 - **A guardian and a pupil report from the school's today on:** `400 ABSENCE_REPORT_PAST`. The first day decides for a report of several. The administrator reports any day. The web and the app then read the children again, set the date to today and say so.
 - **Every client writes `AbsenceReports` through the API**, so the arms that write a report of one's own (the pupil's and the guardian's insert, the reporter's delete) belong to the API's role, `app_authenticated`.
+- **The app's form for a pupil of age** is *Anmäl frånvaro* on the pupil's schedule, offered when the profile read says `ofAge` (`public."ofAge"`, migration `20270402090000`, §20.7). The field is read strictly and is not kept on the phone: a start from the cached profile learns it at the recheck. It decides what is offered and nothing else. A build of the app needs that migration in the database it reads, as it needs `Users.teaches`, and no new route: the form uses `/api/v1/absence-reports` and the pupil's own `/api/v1/family/schedule`.
 
 ### 64.2 Deploy order and operations
 
@@ -9880,11 +9881,11 @@ The gateway, the web and the app can be rolled back and the policies can stay: t
 
 ### 64.4 What is not done
 
-A pupil of age has no absence form, on the web or in the app, and their guardian reports for them as before.
+The app's form for a pupil asks for no note, so that no free text about health is gathered there, and the app has no leave form for pupils (§55.3). A guardian reports nothing for a child of age (§81).
 
 ### 64.5 Tests
 
-Sections 33, 35 and 127 of `scripts/test/rls-policies.sql`; `src/family/family.service.spec.ts`; `test/portal.e2e-spec.ts`; the guardian page's test on the web and `schoolDay.test.tsx` in the app.
+Sections 33, 35 and 127 of `scripts/test/rls-policies.sql`; `src/family/family.service.spec.ts`; `test/portal.e2e-spec.ts`; the guardian page's test on the web, and `schoolDay.test.tsx` and `StudentAbsenceScreen.test.tsx` in the app.
 
 ## 65. A lesson moved for its date remembers where it stood (omgång 21, V1a)
 
@@ -10277,7 +10278,7 @@ No migration.
 | Page | Read |
 | --- | --- |
 | `/student` | `GET /api/v1/family/schedule` with the pupil's own id, as the app. The class history, the day's moves and replacing groups apply, and teachers are named as the school chose for Schemavisaren. Ämne och läxa under the week come from the same answer. |
-| `/student/attendance` | `GET /api/v1/attendance/mine`: the latest 200 marks, each with the lesson's day, start and end (HH:MM on the school's clock, as `family/schedule`) and subject and nothing else of the mark, and the day the school has purged before. |
+| `/student/attendance` | Until section 83: `GET /api/v1/attendance/mine`: the latest 200 marks, each with the lesson's day, start and end (HH:MM on the school's clock, as `family/schedule`) and subject and nothing else of the mark, and the day the school has purged before. |
 
 A pupil pages `family/schedule` back to the first week of the active läsår, on the web and in the app; a guardian and an administrator from last week as before. The class's lessons, lunch and rasts are shown from the day the class history has the pupil in the class, so earlier weeks can be empty of them. Both new reads are of the caller's own data and write no row in the read log. `/student` and `/student/attendance` send anyone who is not a pupil to their own start page.
 
@@ -10329,11 +10330,21 @@ Where a row is already found by its own key, the school is a test of the row (`I
 
 The migration touches no row and locks no table, and may run before or after the merge. To go back, read the four functions with `pg_get_functiondef` on a database at the migration before this one, and run what it answers: no migration file holds all of them in the form they had. `scripts/prod-checks/jobbdorrar-aterstallning.sql` restores an older text of `app.absence_stats_month` and of the watch, and takes this change away from them.
 
-After a restore, run `ANALYZE`: `app.absence_stats_patterns` takes some seconds for a class without statistics, and other queries have not been measured without them. Tables that were emptied and not shrunk (`reltuples` 0 with pages left in `pg_class`) still send the month and the class past their limit until `ANALYZE` has run.
+After a restore, run `ANALYZE`: other queries have not been measured without statistics. In tables that were emptied and not shrunk (`reltuples` 0 with pages left in `pg_class`) the month and the class need 78.4 as well.
 
 ### 78.3 Tests
 
 `scripts/test/probe-franvaro-utan-statistik.ts`, in CI: a school of 1 000 pupils in a transaction that is rolled back, the pages each function reads without statistics (pages, not seconds: a slow machine does not change them), and the same answers as with them. That the sums are right is the adapter probe's (`probe-franvarostatistik.ts`, `probe-franvarobevakning.ts`) and sections 392o and 513o of `rls-owner-checks.sql`.
+
+### 78.4 Emptied tables, the patterns and the pupil's card
+
+Migration `20270504090000_franvarons_monster_haller_tiden_utan_statistik` takes the last step for `app.absence_stats_month` and `app.absence_stats_class_pupils`, and gives `app.absence_stats_patterns` (the weekdays, times and subjects of a class or a pupil) and `app.absence_stats_pupil_head` (the pupil's card, with the first and the last day of a mark) the same form: each mark is looked up from its pupil or its lesson, and each lesson from its mark, by that key alone. The period and the lesson's status are tested on the row the key gave: beside the key, the date can be taken for the way in, and every mark then reads the lessons of every school in the period. The enrolments of the class are counted once (`MATERIALIZED`).
+
+In a school of 1 000 pupils with tables that were emptied and not shrunk, the month and the class did not answer within 45 seconds and now take a second or less. With three läsår of marks the pupil's card did not answer within 30 and now takes some milliseconds. The answers are the same. With statistics the month goes from 0.19 to 0.23 seconds and a class's patterns from 0.04 to 0.02.
+
+The four are changed in one statement, in named places: if one of them is not the text the migration expects, none is changed. To go back, read these four with `pg_get_functiondef` on a database at the migration before this one, and run what it answers. Should the migration stop after that statement and before its last line (a lost connection), the functions are changed and a new run says "not as 20270504090000 expects": mark it with `prisma migrate resolve --applied`.
+
+The probe of 78.3 counts the pages in both states of the four of 78.1, of the patterns and the pupil's card, and of `app.pupil_own_attendance_between` (83). The other functions that read attendance marks are not counted.
 
 ## 79. A report and a request stay when whoever filed them is removed
 
@@ -10343,7 +10354,8 @@ Migrations `20270430090000_anmalan_star_kvar_nar_anmalaren_tas_bort` and `202704
 
 An absence report and a leave request are the pupil's. They go with the pupil and with the school. When whoever filed one is removed, `AbsenceReports.reportedById` or `LeaveRequests.requestedById` is emptied and the row stays, as `decidedById` does. Empty means one thing: the person is removed.
 
-- Nobody writes a report or a request without a filer, and nobody empties the field by hand (23502). A request's filer is fixed (LV409).
+- Nobody writes a report or a request without a filer (23502). Nobody empties a report's filer by hand (23502), and a request's filer is fixed, emptying it by hand included (LV409).
+- No report ends before it starts (`AbsenceReports_ends_after_it_starts`, validated by the second migration). Emptying the filer is an update of the row, which the check is tried on.
 - A waiting request without a requester is decided as any other. A pupil of age is told the decision; for a minor nobody is, and the list says so before the decision. A guardian's no to consent ends it and writes no notice. Only a pupil of age takes it back.
 - The school's export and a pupil's extract have the row with the filer's id and address empty.
 
@@ -10351,11 +10363,17 @@ An absence report and a leave request are the pupil's. They go with the pupil an
 
 Apply the migrations before merging, and only once the release whose API reads an empty filer is live (`schema.prisma` has `reportedById String?` and `requestedById String?`). An API from before that release fails the whole list of leave requests or of absence reports as soon as one row in it has an empty filer.
 
-The first migration takes `AbsenceReports`, `LeaveRequests` and `Users` together, without queueing for any of them, and retries for 30 s. It reads no row under the locks. The second validates the two keys while reads and writes go on. If the first gives up nothing is changed: `prisma migrate resolve --rolled-back 20270430090000_anmalan_star_kvar_nar_anmalaren_tas_bort`, then deploy again.
+The first migration takes `AbsenceReports`, `LeaveRequests` and `Users` together, without queueing for any of them, and retries for 30 s. It reads no row under the locks. The second validates the check on a report's times and the two keys while reads and writes go on. If the first gives up nothing is changed: `prisma migrate resolve --rolled-back 20270430090000_anmalan_star_kvar_nar_anmalaren_tas_bort`, then deploy again.
+
+If the second stops, the first stays and applies. It stops when a report ends before it starts: correct or remove the report, then `prisma migrate resolve --rolled-back 20270430090100_anmalan_star_kvar_nar_anmalaren_tas_bort_validera` and deploy again. The rows are these:
+
+```sql
+SELECT id, "schoolId" FROM "AbsenceReports" WHERE "endTime" <= "startTime";
+```
 
 ### 79.3 Rollback
 
-The migrations stay. The API reads the rows with or without the merge, so the code needs no revert. The two columns cannot be made required again once a row has an empty one; the rows that have are these:
+The migrations stay. The API reads the rows with or without the merge, so the code needs no revert. Once they are applied it is not taken back past the release that reads an empty filer (79.2): an older API fails the whole list of leave requests or of absence reports as soon as one row in it has an empty filer. A fault there is put right forward, in a new release. The two columns cannot be made required again once a row has an empty one; the rows that have are these:
 
 ```sql
 SELECT 'AbsenceReports' AS "table", count(*) FROM "AbsenceReports" WHERE "reportedById" IS NULL
@@ -10366,6 +10384,7 @@ SELECT 'LeaveRequests', count(*) FROM "LeaveRequests" WHERE "requestedById" IS N
 ### 79.4 Tests
 
 Section 700 of `scripts/test/rls-policies.sql` and 700o of `rls-owner-checks.sql`, and section 334 of the latter for the two keys. On a real database through the services: `(lx)` in `scripts/test/probe-leave.ts`, run by the adapter probe, and `(k-x)` in `scripts/test/probe-school-export.ts`. `src/common/removal-inventory.spec.ts` holds the inventory of keys to the schema.
+
 
 ## 80. The school's telephone and e-mail
 
@@ -10419,7 +10438,7 @@ The code can be rolled back and the migration can stay: the policies keep the ru
 
 ### 81.4 What is not done
 
-- A guardian still reads the timetable and the calendar feed of a pupil of age.
+- A guardian still reads the timetable and the calendar feed of a pupil of age, and is asked by Kvittens as before. Attendance they do not read (§55.3).
 - A pupil of age gets no notice about a guardian's report that is on file about them.
 
 ### 81.5 Tests
@@ -10448,3 +10467,28 @@ To roll back, revert the code of the merge and leave the migration: the function
 
 `src/family/child-name.spec.ts`, `src/notifications/notifications.service.spec.ts`, the specs of the services that send the notices, `web/components/layout/notice-text.test.ts` and `mobile/src/services/notificationText.test.ts`. On a real database: section 730o of `scripts/test/rls-owner-checks.sql` (a deleted and a pseudonymised pupil leave the notices), and the lookup of the names in the adapter probe.
 
+## 83. A pupil sees their whole läsår of attendance
+
+Migration `20270505090000_elevens_narvaro_for_en_period`.
+
+### 83.1 The rule
+
+`/student/attendance` shows a läsår by months, as the guardian's page does: excused and unexcused minutes, late arrivals, the days with an absence or a late arrival, and the attendance rate of the läsår. Every figure says how many marked lessons it is counted on. A lesson nobody has marked is not in the answer, and the page says so.
+
+`GET /api/v1/attendance/mine/year` answers it, for a pupil about themselves. `yearId` chooses the läsår; without it the running one is shown, or the latest that has ended. A pupil may choose the läsår shown without `yearId` and those begun that their class history has them in or that they have a mark in; any other is a 404. The first is offered also to a pupil who had neither (one who starts after the summer is shown the läsår that ended). A mark on a lesson outside every läsår's dates is in none of them.
+
+`app.pupil_own_attendance_between(from, to)` answers the marks: a signed-in, active pupil's own, on the lessons held in the period, without a limit. The marks nobody has taken and the lessons that were not held are left out. It takes no person, and it is the API role's to execute.
+
+`GET /api/v1/attendance/mine` and `app.pupil_own_attendance()` stay for a page that was open when the release came.
+
+### 83.2 Order
+
+Apply the migration before merging. It adds one function, changes no row and locks no table, and the running API does not call it. A web that is ahead of the API shows the attendance page's *could not be read* until the API has the route.
+
+### 83.3 Rollback
+
+The migration stays. Revert the code of the merge, not the migration or section 690: the function stays unused. No SQL is needed.
+
+### 83.4 Tests
+
+`src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `web/app/[locale]/(app)/student/attendance/page.test.tsx` and `web/lib/own-attendance.contract.test.ts`. On a real database: section 690 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-elevens-narvaro.ts` (en4, en5), run by the adapter probe.
