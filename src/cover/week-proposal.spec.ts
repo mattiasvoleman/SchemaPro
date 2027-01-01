@@ -145,6 +145,21 @@ describe('who has the absent person’s lessons that week', () => {
     expect(held.get('a')!.get('t')).toBe(2);
     expect([...held.get('c')!]).toEqual([['t', 1]]);
   });
+
+  it('counts the vikarie this pair’s decision named when the lesson has two, and the calendar’s when they have left it', () => {
+    const both = { status: 'COVERED', substituteId: 's', coveringSubstituteIds: ['s', 't'] };
+    const held = heldBy([
+      { ...both, absentTeacherId: 'a', decidedSubstituteId: 's' },
+      { ...both, absentTeacherId: 'b', decidedSubstituteId: 't' },
+      // Somebody else put on the lesson by hand since: the one decided is not on it any more.
+      { ...both, absentTeacherId: 'c', decidedSubstituteId: 'gone' },
+    ]);
+    expect([...held].map(([absent, theirs]) => [absent, ...theirs.keys()])).toEqual([
+      ['a', 's'],
+      ['b', 't'],
+      ['c', 's'],
+    ]);
+  });
 });
 
 describe('the most rows of a week', () => {

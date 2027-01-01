@@ -521,7 +521,10 @@ export class CoverSuggestionsService {
     const now = this.cover.now();
     const items = rows.map((row) => toBoardItem(row, now));
     const open = items.filter((item) => item.date >= from && item.date <= to && item.status === 'OPEN' && !item.passed);
-    return { open: coveredTogether(open), held: heldBy(items) };
+    const held = heldBy(
+      items.map((item, at) => ({ ...item, decidedSubstituteId: rows[at]!.decidedSubstituteId, coveringSubstituteIds: rows[at]!.coveringSubstituteIds })),
+    );
+    return { open: coveredTogether(open), held };
   }
 
   /** One day's proposal from what was read for it; `already` are the picks of the days before (none for a day alone). */

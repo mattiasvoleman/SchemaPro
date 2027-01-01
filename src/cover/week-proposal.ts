@@ -29,11 +29,26 @@ export function addHeld(held: Held, absentTeacherId: string, userId: string): vo
   held.set(absentTeacherId, theirs);
 }
 
-/** From the board's rows of one week: the covered ones, by whom the calendar has on them. A question still out counts for nobody. */
-export function heldBy(items: readonly { absentTeacherId: string; status: string; substituteId: string | null }[]): Held {
+/** A row of the board as the förtur reads it: the item's own figures, and of its statement row the two that tell two vikaries of one lesson apart. */
+export interface HeldRow {
+  absentTeacherId: string;
+  status: string;
+  substituteId: string | null;
+  decidedSubstituteId?: string | null;
+  coveringSubstituteIds?: readonly string[] | null;
+}
+
+/**
+ * From the board's rows of one week: the covered ones, by whom the calendar has on them. A lesson whose two teachers are away may have two vikaries, and the
+ * item names the same one for both: then it is the one this pair's decision named, if they are still on it. A question still out counts for nobody.
+ */
+export function heldBy(rows: readonly HeldRow[]): Held {
   const held: Held = new Map();
-  for (const item of items) {
-    if (item.status === 'COVERED' && item.substituteId) addHeld(held, item.absentTeacherId, item.substituteId);
+  for (const row of rows) {
+    if (row.status !== 'COVERED') continue;
+    const named = row.decidedSubstituteId;
+    const who = named && row.coveringSubstituteIds?.includes(named) ? named : row.substituteId;
+    if (who) addHeld(held, row.absentTeacherId, who);
   }
   return held;
 }
