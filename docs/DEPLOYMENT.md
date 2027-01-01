@@ -10329,11 +10329,21 @@ Where a row is already found by its own key, the school is a test of the row (`I
 
 The migration touches no row and locks no table, and may run before or after the merge. To go back, read the four functions with `pg_get_functiondef` on a database at the migration before this one, and run what it answers: no migration file holds all of them in the form they had. `scripts/prod-checks/jobbdorrar-aterstallning.sql` restores an older text of `app.absence_stats_month` and of the watch, and takes this change away from them.
 
-After a restore, run `ANALYZE`: `app.absence_stats_patterns` takes some seconds for a class without statistics, and other queries have not been measured without them. Tables that were emptied and not shrunk (`reltuples` 0 with pages left in `pg_class`) still send the month and the class past their limit until `ANALYZE` has run.
+After a restore, run `ANALYZE`: other queries have not been measured without statistics. In tables that were emptied and not shrunk (`reltuples` 0 with pages left in `pg_class`) the month and the class need 78.4 as well.
 
 ### 78.3 Tests
 
 `scripts/test/probe-franvaro-utan-statistik.ts`, in CI: a school of 1 000 pupils in a transaction that is rolled back, the pages each function reads without statistics (pages, not seconds: a slow machine does not change them), and the same answers as with them. That the sums are right is the adapter probe's (`probe-franvarostatistik.ts`, `probe-franvarobevakning.ts`) and sections 392o and 513o of `rls-owner-checks.sql`.
+
+### 78.4 Emptied tables, the patterns and the pupil's card
+
+Migration `20270504090000_franvarons_monster_haller_tiden_utan_statistik` takes the last step for `app.absence_stats_month` and `app.absence_stats_class_pupils`, and gives `app.absence_stats_patterns` (the weekdays, times and subjects of a class or a pupil) and `app.absence_stats_pupil_head` (the pupil's card, with the first and the last day of a mark) the same form: each mark is looked up from its pupil or its lesson, and each lesson from its mark, by that key alone. The period and the lesson's status are tested on the row the key gave: beside the key, the date can be taken for the way in, and every mark then reads the lessons of every school in the period. The enrolments of the class are counted once (`MATERIALIZED`).
+
+In a school of 1 000 pupils with tables that were emptied and not shrunk, the month and the class did not answer within 45 seconds and now take a second or less. With three läsår of marks the pupil's card did not answer within 30 and now takes some milliseconds. The answers are the same. With statistics the month goes from 0.19 to 0.23 seconds and a class's patterns from 0.04 to 0.02.
+
+The four are changed in one statement, in named places: if one of them is not the text the migration expects, none is changed. To go back, read these four with `pg_get_functiondef` on a database at the migration before this one, and run what it answers. Should the migration stop after that statement and before its last line (a lost connection), the functions are changed and a new run says "not as 20270504090000 expects": mark it with `prisma migrate resolve --applied`.
+
+The probe of 78.3 counts the pages in both states of the four of 78.1, of the patterns and the pupil's card, and of `app.pupil_own_attendance_between` (83). The other functions that read attendance marks are not counted.
 
 ## 79. A report and a request stay when whoever filed them is removed
 
@@ -10366,6 +10376,7 @@ SELECT 'LeaveRequests', count(*) FROM "LeaveRequests" WHERE "requestedById" IS N
 ### 79.4 Tests
 
 Section 700 of `scripts/test/rls-policies.sql` and 700o of `rls-owner-checks.sql`, and section 334 of the latter for the two keys. On a real database through the services: `(lx)` in `scripts/test/probe-leave.ts`, run by the adapter probe, and `(k-x)` in `scripts/test/probe-school-export.ts`. `src/common/removal-inventory.spec.ts` holds the inventory of keys to the schema.
+
 
 ## 80. The school's telephone and e-mail
 
