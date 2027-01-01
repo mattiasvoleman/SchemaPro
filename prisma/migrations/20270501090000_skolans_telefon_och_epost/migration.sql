@@ -87,8 +87,7 @@ BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_authenticated') THEN
     CREATE POLICY "school_contacts_member_select" ON "SchoolContacts"
         FOR SELECT TO "app_authenticated"
-        USING ("schoolId" = (select app.current_school_id())
-               AND (select app.current_user_role()) IN ('SCHOOL_ADMIN', 'TEACHER', 'STUDENT', 'GUARDIAN'));
+        USING ("schoolId" = (select app.current_school_id()));
     CREATE POLICY "school_contacts_admin_insert" ON "SchoolContacts"
         FOR INSERT TO "app_authenticated"
         WITH CHECK ("schoolId" = (select app.current_school_id())
