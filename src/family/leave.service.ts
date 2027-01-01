@@ -510,7 +510,8 @@ export class LeaveService {
       const [recipient] = await tx.$queryRaw<Array<{ userId: string | null }>>`SELECT app.leave_decision_recipient(${id}::uuid) AS "userId"`;
       await this.notifications.notifyUsers(tx, {
         schoolId: request.schoolId,
-        userIds: [recipient?.userId ?? request.requestedById].filter((userId): userId is string => userId !== null),
+        // The function's answer stands when it answers, NULL too: who filed may have been removed since the request was read above.
+        userIds: (recipient ? [recipient.userId] : [request.requestedById]).filter((userId): userId is string => userId !== null),
         type: 'LEAVE_DECIDED',
         meta: {
           leaveRequestId: id,
