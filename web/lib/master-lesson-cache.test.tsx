@@ -282,6 +282,27 @@ describe("a lesson moved, made or removed stands in the grid before the year is 
     });
     expect(held().map((l) => l.id).sort()).toEqual(["a", "b"]);
   });
+
+  it("moves the year's reading once more when a delete is answered: what counts off it read before the commit", async () => {
+    const { queryClient, wrapper, held } = harness();
+    const request = slow<unknown>();
+    mockApi.delete.mockReturnValue(request.promise);
+    const { result } = renderHook(() => useDeleteMasterLesson(), { wrapper });
+    const readAt = () => queryClient.getQueryState([...YEAR])!.dataUpdatedAt;
+
+    let done!: Promise<unknown>;
+    act(() => {
+      done = result.current.mutateAsync("a");
+    });
+    await vi.waitFor(() => expect(held().map((l) => l.id)).toEqual(["b"]));
+    const atTheStart = readAt();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await act(async () => {
+      request.answer({ id: "a", removedCalendarLessons: 0 });
+      await done;
+    });
+    expect(readAt()).toBeGreaterThan(atTheStart);
+  });
 });
 
 describe("what a collaborator's change is read as", () => {

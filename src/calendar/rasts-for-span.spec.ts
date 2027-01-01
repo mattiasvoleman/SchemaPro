@@ -1,4 +1,4 @@
-import { rastsForSpan, type RastRow } from './rasts-for-span';
+import { publishedRastsFor, rastsForSpan, type RastRow } from './rasts-for-span';
 
 /**
  * The rule publish dates a class's rasts by, on its own.
@@ -105,5 +105,39 @@ describe('rastsForSpan', () => {
       'Eftermiddag',
       'Sista rasten',
     ]);
+  });
+});
+
+/*
+ * Two stages may overlap (1-3 and 3-6) and both have the 09:30 rast, and the same
+ * rast may be entered twice. A class's day holds one row per start, so a second one
+ * refused the whole publication.
+ */
+describe('publishedRastsFor', () => {
+  it.each([
+    ['the longer one entered last', [['Mellanstadiet', '09:30', '09:45'], ['Lågstadiet', '09:30', '10:00']], ['Lågstadiet']],
+    ['the longer one entered first', [['Lågstadiet', '09:30', '10:00'], ['Mellanstadiet', '09:30', '09:45']], ['Lågstadiet']],
+    ['the same rast twice', [['Förmiddag', '09:30', '09:50'], ['Förmiddag igen', '09:30', '09:50']], ['Förmiddag']],
+  ] as const)('gives a class one rast per start: %s', (_label, rows, expected) => {
+    const day = publishedRastsFor(rows.map(([name, start, end]) => rast(name, start, end)), 5, MONDAY);
+
+    expect(names(day)).toEqual(expected);
+  });
+
+  it('keeps rasts that begin at different minutes, in the order of the day', () => {
+    const rows = [rast('Eftermiddag', '13:00', '13:15'), rast('Kort', '09:40', '10:00'), rast('Förmiddag', '09:30', '09:50')];
+
+    expect(names(publishedRastsFor(rows, 5, MONDAY))).toEqual(['Förmiddag', 'Kort', 'Eftermiddag']);
+  });
+
+  it('asks only the rasts of the class and the day', () => {
+    const rows = [
+      rast('Lågstadiet', '09:30', '10:30', { minGradeLevel: 1, maxGradeLevel: 3 }),
+      rast('Varje dag', '09:30', '10:30'),
+      rast('Måndag', '09:30', '09:50', { dayOfWeek: MONDAY }),
+    ];
+
+    expect(names(publishedRastsFor(rows, 5, MONDAY))).toEqual(['Måndag']);
+    expect(names(publishedRastsFor(rows, 5, TUESDAY))).toEqual(['Varje dag']);
   });
 });

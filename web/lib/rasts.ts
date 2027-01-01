@@ -77,8 +77,9 @@ export function rastsFor(
   const survivors = everyDay.filter(
     (rast) => !today.some((specific) => overlaps(rast, specific)),
   );
+  // Of rows that start together the longest first: the one publication writes (publishedRastsFor in the API).
   return [...today, ...survivors].sort(
-    (a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime),
+    (a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime) || timeToMinutes(b.endTime) - timeToMinutes(a.endTime),
   );
 }
 
@@ -95,7 +96,7 @@ function overlaps(a: Rast, b: Rast): boolean {
  * Merged because two rows that meet are one break to a reader, and drawing them
  * as two abutting stripes says the school has two rasts where it has one long
  * one. The merged window keeps the earlier row's name, which is the one a
- * school reads first.
+ * school reads first, and the longest row's where several start together.
  */
 export function rastWindows(
   rasts: Rast[],

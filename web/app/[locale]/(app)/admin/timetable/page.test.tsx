@@ -241,6 +241,8 @@ vi.mock("@/lib/publication-queries", () => ({
       : undefined,
     isError: false,
   }),
+  // Direkt's own figure (G2) is the badge's tests' (publication-badge.test.tsx): here every lesson is in the calendar.
+  usePendingLessons: () => ({ data: undefined }),
   useDraftState: (_yearId: string | null, enabled: boolean) => ({
     data: enabled
       ? {

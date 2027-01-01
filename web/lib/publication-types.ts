@@ -274,6 +274,14 @@ export interface DraftLesson {
   isParked: boolean;
 }
 
+/** GET /publications/pending-lessons?academicYearId= (PendingLessons). */
+export interface PendingLessons {
+  academicYearId: string;
+  publishMode: PublishMode;
+  /** The preview's `result.created` from today to the läsår's end; 0 in Utkast. */
+  created: number;
+}
+
 /** GET /publications/state?academicYearId= (DraftState). */
 export interface DraftState {
   academicYearId: string;

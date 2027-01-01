@@ -11067,7 +11067,10 @@ ROLLBACK;
 --
 --   * a report and a request without a filer are refused (23502), and so is emptying a report's reporter by hand; a request's
 --     requester is fixed (LV409);
---   * the removal of who filed empties the field;
+--   * no report ends before it starts, neither a new one nor a written one, and the check is validated: emptying the reporter is
+--     an UPDATE the check is tried on, so no such row can stand in the way of a removal;
+--   * the removal of who filed empties the field, on a decided, a referred and a stopped request too;
+--   * another trigger writes no report without a reporter and changes no request's requester;
 --   * a request left without a requester is not withdrawn by a write that names no person: NULL IS DISTINCT FROM NULL is false,
 --     and the gate must refuse all the same (LV418).
 BEGIN;
@@ -11099,12 +11102,51 @@ BEGIN
   PERFORM pg_temp.ut_expect('700o emptying a request''s requester by hand', pg_temp.ut_try(format(
     'UPDATE "LeaveRequests" SET "requestedById" = NULL WHERE id = %L', req)), 'LV409');
 
+  PERFORM pg_temp.ut_expect('700o the check on a report''s times is validated',
+    (SELECT convalidated::text FROM pg_constraint
+      WHERE conrelid = '"AbsenceReports"'::regclass AND conname = 'AbsenceReports_ends_after_it_starts'), 'true');
+  PERFORM pg_temp.ut_expect('700o a new report that ends before it starts', pg_temp.ut_try(format(
+    'INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date, "startTime", "endTime") VALUES (%L, %L, %L, current_date + 13, ''10:00'', ''09:00'')', s, p, g)), '23514 AbsenceReports_ends_after_it_starts');
+  PERFORM pg_temp.ut_expect('700o a written report made to end before it starts', pg_temp.ut_try(format(
+    'UPDATE "AbsenceReports" SET "startTime" = ''10:00'', "endTime" = ''09:00'' WHERE id = %L', rep)), '23514 AbsenceReports_ends_after_it_starts');
+
+  INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason, status, "decidedAt")
+  VALUES (s, p, g, current_date + 30, current_date + 30, '700o', 'REJECTED', now());
+  INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason, "referredAt")
+  VALUES (s, p, g, current_date + 32, current_date + 32, '700o', now());
+  INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason, status, "consentRequired")
+  VALUES (s, p, g, current_date + 34, current_date + 34, '700o', 'GUARDIAN_DECLINED', true);
+
   DELETE FROM "Users" WHERE id = g;
+  PERFORM pg_temp.ut_expect('700o the removal empties a decided, a referred and a stopped request, each left as it stood',
+    (SELECT string_agg(concat_ws(' ', status::text, ("referredAt" IS NOT NULL)::text, ("requestedById" IS NULL)::text), ', ' ORDER BY "startDate")
+       FROM "LeaveRequests" WHERE "studentId" = p AND "startDate" >= current_date + 30),
+    'REJECTED false true, PENDING true true, GUARDIAN_DECLINED false true');
   PERFORM pg_temp.ut_expect('700o the removal empties both',
     (SELECT concat_ws(' ', (SELECT "reportedById" IS NULL FROM "AbsenceReports" WHERE id = rep),
                            (SELECT "requestedById" IS NULL FROM "LeaveRequests" WHERE id = req))), 't t');
   PERFORM pg_temp.ut_expect('700o a write that names no person does not withdraw it', pg_temp.ut_try(format(
     'UPDATE "LeaveRequests" SET status = ''WITHDRAWN'', "decidedAt" = now() WHERE id = %L', req)), 'LV418');
+
+  -- What no trigger does today, asked through one made here (rolled back): the exceptions are for an emptying UPDATE alone.
+  PERFORM pg_temp.ut_expect('700o emptying a reporter that is empty already is no change', pg_temp.ut_try(format(
+    'UPDATE "AbsenceReports" SET "reportedById" = NULL WHERE id = %L', rep)), 'ok');
+  CREATE TEMP TABLE e700o_nest (what text);
+  EXECUTE format($f$
+    CREATE FUNCTION pg_temp.e700o_nested() RETURNS trigger LANGUAGE plpgsql AS $t$
+    BEGIN
+      IF NEW.what = 'insert' THEN
+        INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date) VALUES (%L, %L, NULL, current_date + 12);
+      ELSE
+        UPDATE "LeaveRequests" SET "requestedById" = %L WHERE id = %L;
+      END IF;
+      RETURN NEW;
+    END $t$ $f$, s, p, p, req);
+  CREATE TRIGGER e700o_nested AFTER INSERT ON e700o_nest FOR EACH ROW EXECUTE FUNCTION pg_temp.e700o_nested();
+  PERFORM pg_temp.ut_expect('700o another trigger writes no report without a reporter',
+    pg_temp.ut_try('INSERT INTO e700o_nest VALUES (''insert'')'), '23502');
+  PERFORM pg_temp.ut_expect('700o another trigger does not change a request''s requester',
+    pg_temp.ut_try('INSERT INTO e700o_nest VALUES (''swap'')'), 'LV409');
   RAISE NOTICE 'ut 700o: % checks', current_setting('ut.checks');
 END $$;
 ROLLBACK;

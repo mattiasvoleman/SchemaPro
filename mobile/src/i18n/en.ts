@@ -189,6 +189,15 @@ export const en: Messages = {
     noChildrenTitle: 'No children linked',
     noChildrenBody: 'Ask the school administrator to link your account to your children.',
   },
+  studentAbsence: {
+    link: 'Report absence',
+    back: 'Back',
+    title: 'Report absence',
+    subtitle: 'The school and the affected teachers see the report immediately.',
+    spanHint: 'A report covers at most five school days. A longer planned absence is a leave request, which you make on the web.',
+    tooLong: 'A report covers at most five school days. Planned absence that is longer is a leave request, which you make on the web. If you are still ill, report again.',
+    notOfAge: 'The school does not have you as of age. Ask the school.',
+  },
   childAttendance: {
     title: 'Attendance',
     forChild: 'Attendance for {name}',

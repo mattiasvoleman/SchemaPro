@@ -109,7 +109,7 @@ describe('LeaveService', () => {
 
     const arrange = (told: unknown[] = []) => {
       tx.user.findUnique.mockImplementation(({ where, select }: { where?: { id?: string }; select?: Record<string, unknown> }) =>
-        Promise.resolve(where?.id === STUDENT_ID ? asSelected({ id: STUDENT_ID, role: 'STUDENT', schoolId: SCHOOL_ID }, select) : null),
+        Promise.resolve(where?.id === STUDENT_ID ? asSelected({ id: STUDENT_ID, role: 'STUDENT', schoolId: SCHOOL_ID, isActive: true }, select) : null),
       );
       tx.guardianStudent.findFirst.mockResolvedValue({ id: LINK_ID });
       tx.leaveRequest.create.mockResolvedValue({ id: REQUEST_ID, studentId: STUDENT_ID, status: 'PENDING', consentRequired: false, shortNotice: false });
@@ -124,6 +124,15 @@ describe('LeaveService', () => {
       expect((error as BadRequestException).message).toBe('endDate must not be before startDate.');
       expect((error as BadRequestException).getResponse()).toMatchObject({ code: LEAVE_REQUEST_ENDS_BEFORE_START });
       expect(prisma.withRls).not.toHaveBeenCalled();
+    });
+
+    it('refuses a request about a pupil who has left, whoever files it, and writes nothing', async () => {
+      arrange();
+      tx.user.findUnique.mockResolvedValue({ schoolId: SCHOOL_ID, isActive: false });
+      for (const user of [guardianUser(), testUser({ role: Role.SCHOOL_ADMIN, schoolId: SCHOOL_ID })]) {
+        await expect(service.createLeaveRequest(leaveDto() as never, user)).rejects.toMatchObject({ status: 409, response: { code: 'FAMILY_PUPIL_INACTIVE' } });
+      }
+      expect(tx.leaveRequest.create).not.toHaveBeenCalled();
     });
 
     it('persists the request undecided, with the pupil’s school and the requester', async () => {
@@ -412,7 +421,7 @@ describe('LeaveService', () => {
         endDate: day('2027-03-02'),
         status: 'PENDING',
         reason: 'Familjeresa',
-        student: { firstName: 'Ella', lastName: 'Elev', email: 'ella@skolan.se' },
+        student: { firstName: 'Ella', lastName: 'Elev', email: 'ella@skolan.se', isActive: true },
         ...overrides,
       };
       tx.leaveRequest.findUnique.mockImplementation(({ where, select }: { where?: { id?: string }; select?: Record<string, unknown> }) =>
@@ -444,6 +453,17 @@ describe('LeaveService', () => {
       expect(notifications.notifyUsers).toHaveBeenCalledWith(tx, expect.objectContaining({ type: 'LEAVE_DECIDED', userIds: told }));
     });
 
+    it('tells nobody, and keeps the decision, when who filed was removed after the request was read', async () => {
+      arrangePending();
+      // The function answers after the removal: a row, and no one in it.
+      tx.$queryRaw = jest.fn().mockResolvedValue([{ userId: null }]);
+
+      await expect(service.decideLeaveRequest(REQUEST_ID, { status: 'REJECTED' }, testUser())).resolves.toMatchObject({ status: 'REJECTED' });
+
+      expect(tx.leaveRequest.updateMany).toHaveBeenCalledTimes(1);
+      expect(notifications.notifyUsers).toHaveBeenCalledWith(tx, expect.objectContaining({ type: 'LEAVE_DECIDED', userIds: [] }));
+    });
+
     it('records rektor’s approval as ADMIN, conditionally on the request still being pending', async () => {
       arrangePending();
 
@@ -458,6 +478,21 @@ describe('LeaveService', () => {
         where: { id: REQUEST_ID, status: 'PENDING' },
         data: { status: 'APPROVED', decidedById: ADMIN_ID, decidedAs: 'ADMIN', decidedAt: NOW, decisionNote: null },
       });
+    });
+
+    it('does not grant the request of a pupil who has left, whoever decides, and writes nothing', async () => {
+      for (const user of [testUser(), testUser({ role: Role.TEACHER, schoolId: SCHOOL_ID })]) {
+        arrangePending({ student: { firstName: 'Ella', lastName: 'Elev', isActive: false }, consentRequired: true });
+        await expect(service.decideLeaveRequest(REQUEST_ID, { status: 'APPROVED' }, user)).rejects.toMatchObject({ status: 409, response: { code: 'LEAVE_PUPIL_INACTIVE' } });
+      }
+      expect(tx.leaveRequest.updateMany).not.toHaveBeenCalled();
+      expect(tx.absenceReport.createMany).not.toHaveBeenCalled();
+    });
+
+    it('rejects the request of a pupil who has left as any other', async () => {
+      arrangePending({ student: { firstName: 'Ella', lastName: 'Elev', isActive: false } });
+      await expect(service.decideLeaveRequest(REQUEST_ID, { status: 'REJECTED' }, testUser())).resolves.toMatchObject({ status: 'REJECTED', absenceDays: 0 });
+      expect(tx.absenceReport.createMany).not.toHaveBeenCalled();
     });
 
     describe('the guardians’ consent (Ledighetspolicy)', () => {
