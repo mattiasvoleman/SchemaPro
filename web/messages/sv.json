@@ -4976,6 +4976,13 @@
     "noLessons": "Inga lektioner denna vecka.",
     "cancelled": "Inställd",
     "substituteMarker": "Vikarie",
+    "mark": {
+      "moved": "Flyttad",
+      "movedFrom": "Flyttad från {when}",
+      "study": "Självstudier",
+      "otherGroup": "Bytt lektion",
+      "changedThisWeek": "Ändrade lektioner den här veckan"
+    },
     "subtitleTeacher": "Dina lektioner och rastvaktspass vecka för vecka, också de du tar som vikarie",
     "subtitleStudent": "Dina lektioner, lunch och raster vecka för vecka",
     "loadFailed": "Veckans lektioner kunde inte hämtas",
@@ -9150,6 +9157,7 @@
   "publicViewer": {
     "title": "Schema",
     "week": "Vecka {week}",
+    "changes": "Ändringar",
     "previous": "Föregående vecka",
     "thisWeek": "Denna vecka",
     "next": "Nästa vecka",

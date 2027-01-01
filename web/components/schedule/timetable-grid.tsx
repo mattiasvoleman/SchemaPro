@@ -78,6 +78,12 @@ export interface TimetableLesson {
   mark?: string;
   markLabel?: string;
   /**
+   * Changes that are said on the card's line and not in its corner (a pupil's week: "Bytt lektion", "Självstudier"). The grid
+   * draws nothing from this: a card with room for its heading alone draws no line, so the list under a person's week says them
+   * (week-schedule.tsx), and so does the printed sheet.
+   */
+  lineMarks?: string[];
+  /**
    * The card of a block of lessons (Block i schemat): one card for the whole block, whose lock, parking and removal are its dialog's
    * and not a lesson's. The board's keys name it by the block and answer L, P and Delete by opening that dialog, and say so.
    */

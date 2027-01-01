@@ -14,7 +14,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../context/LocaleContext';
 import { useSync } from '../../context/SyncContext';
-import { formatDayHeading, formatTime } from '../../i18n/format';
+import { formatDayHeading, formatTime, movedFromWhen } from '../../i18n/format';
 import { getSupabase } from '../../services/supabase';
 import { openLessonForAttendance } from '../../services/roster';
 import { fetchNoticeDay } from '../../services/notifications';
@@ -59,6 +59,8 @@ interface ScheduleRow {
   readonly groupName: string | null;
   /** The teacher holds it in another's place. */
   readonly substitute: boolean;
+  /** Where it stood before it was moved for its day, on the phone's clock as the times are; null where it was not. */
+  readonly movedFrom: { readonly date: string; readonly start: string } | null;
 }
 
 interface RawLessonRow {
@@ -70,6 +72,8 @@ interface RawLessonRow {
     readonly endsAt: string;
     readonly status: string;
     readonly studentGroupId?: string | null;
+    readonly movedFromDate?: string | null;
+    readonly movedFromStartsAt?: string | null;
     readonly subject: { readonly name: string } | null;
     readonly room: { readonly name: string } | null;
   } | null;
@@ -113,7 +117,7 @@ async function fetchSchedule(teacherId: string, { from, to }: { from: string; to
   const { data, error } = await getSupabase()
     .from('CalendarLessonTeachers')
     .select(
-      'role, lesson:CalendarLessons!inner(id, date, startsAt, endsAt, status, studentGroupId, subject:Subjects(name), room:Rooms(name))',
+      'role, lesson:CalendarLessons!inner(id, date, startsAt, endsAt, status, studentGroupId, movedFromDate, movedFromStartsAt, subject:Subjects(name), room:Rooms(name))',
     )
     .eq('teacherId', teacherId)
     .gte('lesson.date', from)
@@ -134,6 +138,10 @@ async function fetchSchedule(teacherId: string, { from, to }: { from: string; to
       roomName: lesson.room?.name ?? null,
       groupName: (lesson.studentGroupId && names.get(lesson.studentGroupId)) || null,
       substitute: lesson.substitute,
+      movedFrom:
+        lesson.status !== 'CANCELLED' && lesson.movedFromDate && lesson.movedFromStartsAt
+          ? { date: lesson.movedFromDate.slice(0, 10), start: formatTime(lesson.movedFromStartsAt) }
+          : null,
     }))
     .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
 }
@@ -365,10 +373,12 @@ export function ScheduleScreen(): React.JSX.Element {
           const item = entry.row;
           const cancelled = item.status === 'CANCELLED';
           const subject = item.subjectName ?? t('common.lesson');
+          const moved = item.movedFrom ? t('marks.movedFrom', { when: movedFromWhen(item.movedFrom, item.date, locale) }) : null;
           const spoken = [
             cancelled ? `${subject}, ${t('common.cancelled')}` : t('schedule.openA11y', { subject }),
             item.groupName,
             item.substitute ? t('schedule.substitute') : null,
+            moved,
           ]
             .filter(Boolean)
             .join(', ');
@@ -397,6 +407,7 @@ export function ScheduleScreen(): React.JSX.Element {
                 <Text style={styles.cardMeta} numberOfLines={1}>
                   {[item.groupName, item.roomName ?? t('common.noValue')].filter(Boolean).join('  ·  ')}
                 </Text>
+                {moved ? <Text style={styles.cardMoved}>{moved}</Text> : null}
               </View>
               {openingId === item.id ? (
                 <ActivityIndicator color={colors.primary} />
@@ -562,6 +573,7 @@ const useStyles = makeStyles((c) => ({
     fontSize: 13,
     color: c.textMuted,
   },
+  cardMoved: { color: c.text, fontSize: 12, fontWeight: '700', marginTop: 2 },
   cardChevron: {
     fontSize: 24,
     color: c.textMuted,

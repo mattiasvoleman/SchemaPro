@@ -403,6 +403,12 @@ export const sv = {
   studentSchedule: {
     title: 'Mitt schema',
   },
+  // What a lesson in a week is marked with: words, beside any colour.
+  marks: {
+    movedFrom: 'Flyttad från {when}',
+    study: 'Självstudier',
+    otherGroup: 'Bytt lektion',
+  },
   childSchedule: {
     title: 'Schema för {name}',
     body: 'Veckan som skolan har publicerat, med skolans tider.',
