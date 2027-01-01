@@ -14,8 +14,9 @@ const authMocks = vi.hoisted(() => ({
   unavailable: false,
 }));
 
+// The link client alone: a request through the browser's own client, which uses PKCE, would find no such export.
 vi.mock("@/utils/supabase/client", () => ({
-  createClient: () => {
+  createLinkClient: () => {
     if (authMocks.unavailable) throw new Error("chunk failed to load");
     return { auth: { resetPasswordForEmail: authMocks.resetPasswordForEmail } };
   },
@@ -160,7 +161,10 @@ describe("ForgotPasswordForm", () => {
     await user.type(screen.getByLabelText("E-post"), "{Backspace}");
     expect(button).toBeDisabled();
 
-    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    // Auth's own limit is a minute: the button stays off through all of it.
+    await act(() => vi.advanceTimersByTimeAsync(55_000));
+    expect(button).toBeDisabled();
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
     expect(button).toBeEnabled();
     await user.click(button);
     expect(authMocks.resetPasswordForEmail).toHaveBeenCalledTimes(2);

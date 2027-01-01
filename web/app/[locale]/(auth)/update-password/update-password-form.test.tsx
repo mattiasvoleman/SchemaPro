@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -440,6 +440,9 @@ describe("what the page says and does besides", () => {
 
     await signInAs(OTHER);
     await save();
+    // Somebody is signed in now, whom the first question could not name.
+    expect(await screen.findByText(question(OTHER))).toHaveFocus();
+    await agree();
 
     await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));
     expect(auth.calls.filter((call) => call === "POST /verify")).toHaveLength(1);
@@ -572,7 +575,7 @@ describe("what the page says and does besides", () => {
 
   it("forgets the one before where they cannot be put back after a code, and asks nothing about them", async () => {
     await codeWithOtherSignedIn();
-    auth.answerOnce = { to: "GET /user", status: 500, code: "unexpected_failure" };
+    auth.answerOnce = { to: "GET /user", status: 403, code: "session_not_found" };
 
     await save();
 
@@ -580,6 +583,18 @@ describe("what the page says and does besides", () => {
     expect(await signedInNow()).toBe(LINKED.id);
     expect(things()).toEqual({ crisis: null, school: false });
     expect(auth.changed).toEqual([LINKED.id]);
+  });
+
+  it("tries once more where putting the one before back got no answer", async () => {
+    await codeWithOtherSignedIn();
+    auth.answerOnce = { to: "GET /user", status: 500, code: "unexpected_failure" };
+
+    await save();
+
+    expect(await screen.findByText(question(OTHER))).toBeInTheDocument();
+    expect(await signedInNow()).toBe(OTHER.id);
+    expect(things()).toEqual({ crisis: "pupils", school: true });
+    expect(auth.changed).toEqual([]);
   });
 
   /** A link after the # whose token names no address that can be shown. */
@@ -636,6 +651,56 @@ describe("what the page says and does besides", () => {
     expect(auth.changed).toEqual([]);
     await agree();
     await waitFor(() => expect(auth.changed).toEqual([LINKED.id]));
+  });
+
+  it("asks again where somebody has signed in since the question was put, and leaves nothing of theirs", async () => {
+    open("?token_hash=good-invite&type=invite");
+    await save();
+    await screen.findByText(question());
+    await signInAs(OTHER);
+    leaveThings();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Uppdatera lösenord" }));
+
+    expect(await screen.findByText(question(OTHER))).toHaveFocus();
+    expect(auth.changed).toEqual([]);
+    await agree();
+    await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));
+    expect(things()).toEqual({ crisis: null, school: false });
+  });
+
+  /** The kept session's access token has run out, as after an hour on the page. */
+  function expireKeptSession() {
+    const name = "sb-auth-auth-token";
+    const raw = document.cookie.split("; ").find((pair) => pair.startsWith(`${name}=base64-`))!.slice(`${name}=base64-`.length);
+    const kept = JSON.parse(Buffer.from(raw, "base64url").toString()) as object;
+    document.cookie = `${name}=base64-${Buffer.from(JSON.stringify({ ...kept, expires_at: 1 })).toString("base64url")}; path=/`;
+  }
+
+  it("does not take a session whose renewal got no answer for nobody being signed in", async () => {
+    await signInAs(OTHER);
+    leaveThings();
+    expireKeptSession();
+    auth.down = "/token:refresh_token";
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      open(fragmentOf(session(LINKED)));
+
+      await save();
+      // auth-js tries the renewal again and again for half a minute.
+      await act(() => vi.advanceTimersByTimeAsync(40_000));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(labels.notRedeemed);
+      expect(auth.changed).toEqual([]);
+      auth.down = null;
+      // And keeps the failure for a minute.
+      await act(() => vi.advanceTimersByTimeAsync(70_000));
+      await save();
+      expect(await screen.findByText(question(OTHER))).toBeInTheDocument();
+      expect(auth.changed).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("says the link no longer holds where redeeming it gives no session to name", async () => {

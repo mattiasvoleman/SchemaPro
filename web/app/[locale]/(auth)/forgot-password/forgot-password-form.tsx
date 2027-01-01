@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { loadClient, warmClient } from "@/utils/supabase/load-client";
+import { loadLinkClient, warmClient } from "@/utils/supabase/load-client";
 
 export type ForgotPasswordFormLabels = {
   sendResetLink: string;
@@ -31,6 +31,10 @@ type Said = "resetSent" | "offline" | "noAnswer" | "failed";
  * Every answer of the server reads the same, a refusal too: one that read
  * differently would say which addresses have an account. Only where no answer
  * came is that said, which tells nothing about the address.
+ *
+ * The request goes through the link client, which uses no PKCE: a second
+ * request, refused or unanswered, then has no verifier to take away from the
+ * mail already sent, and that mail's link opens on any device.
  */
 export function ForgotPasswordForm({
   children,
@@ -63,7 +67,7 @@ export function ForgotPasswordForm({
     if (navigator.onLine === false) return "offline";
     let supabase;
     try {
-      supabase = await loadClient();
+      supabase = await loadLinkClient();
     } catch {
       // Nothing was sent, so saying it was would be a lie; let them retry.
       return "failed";

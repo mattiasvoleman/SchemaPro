@@ -67,9 +67,13 @@ function forgetWhoWasHere(before: string | null, now: string): void {
 /** Trading a `code` signed this browser in as its person: the one who was here stays signed in until the password is changed. */
 async function putBack(browser: BrowserClient, previous: Session | null, now: string): Promise<Session | null> {
   if (!previous || previous.user.id === now) return previous;
-  const { error } = await browser.auth.setSession({ access_token: previous.access_token, refresh_token: previous.refresh_token });
+  const restore = () => browser.auth.setSession({ access_token: previous.access_token, refresh_token: previous.refresh_token });
+  let { error } = await restore();
+  // Once more where there was no answer: otherwise the one before is signed out though nothing has been changed.
+  if (error && notReached(error)) ({ error } = await restore());
   if (!error) return previous;
-  // The browser stayed the link's person's: nobody else is signed in, and what the one before left is not theirs.
+  // Nobody else is signed in now (the browser stayed the link's person's, or Auth said the earlier session had been
+  // ended and the client signed out), and what the one before left is not theirs.
   forgetWhoWasHere(previous.user.id, now);
   return null;
 }
@@ -135,7 +139,7 @@ export function UpdatePasswordForm({
     linkNeedsSchoolAccount: string;
     linkOld: string;
     linkSpent: string;
-    /** A reset asked for on the web in another browser than this one. */
+    /** A `code` link opened in another browser than the one that asked for it. */
     otherBrowser: string;
     noLink: string;
     forgotPassword: string;
@@ -169,8 +173,6 @@ export function UpdatePasswordForm({
   const current = useRef<PasswordLink | null>(null);
   /** The client that holds the redeemed link's session: a second try redeems nothing. */
   const redeemed = useRef<LinkClient | null>(null);
-  /** Who was signed in here when the password was first saved; undefined until asked. */
-  const before = useRef<Session | null | undefined>(undefined);
   /** The question, once it has been put: the next press answers it. */
   const asked = useRef<Question | null>(null);
   /** The address held a link, which has been taken out of it. */
@@ -201,14 +203,18 @@ export function UpdatePasswordForm({
 
   const save = async (password: string): Promise<Outcome> => {
     const browser = await loadClient();
-    if (before.current === undefined) before.current = (await browser.auth.getSession()).data.session;
+    // Asked at every press: another tab may have signed somebody in or out since the last one.
+    const kept = await browser.auth.getSession();
+    // A renewal that got no answer leaves the session in the browser and gives none here: that is not "nobody".
+    if (kept.error && notReached(kept.error)) return unanswered.current ? "notReached" : "notRedeemed";
+    let previous = kept.data.session;
 
     let linkClient = redeemed.current;
     if (!linkClient) {
       let held = current.current!;
       if (held.kind === "none" || held.kind === "refused") return "linkOld";
       if (held.kind === "code") {
-        // The verifier of a reset asked for here lies with the browser's own client, so that one trades the code.
+        // The verifier of a `code` lies with the browser's own client, so that one trades it.
         // It drops the verifier also where the trade fails, so the same link cannot be tried again.
         const { data, error } = await browser.auth.exchangeCodeForSession(held.code);
         if (!data.session) {
@@ -217,7 +223,7 @@ export function UpdatePasswordForm({
           return notReached(failure) ? "linkSpent" : redeemProblem(failure);
         }
         held = current.current = { kind: "session", accessToken: data.session.access_token, refreshToken: data.session.refresh_token, email: null };
-        before.current = await putBack(browser, before.current, data.session.user.id);
+        previous = await putBack(browser, previous, data.session.user.id);
       }
       linkClient = await loadLinkClient();
       const { data, error } =
@@ -234,10 +240,11 @@ export function UpdatePasswordForm({
     const person = (await linkClient.auth.getSession()).data.session?.user;
     // Without an address there is nothing to say whose password it is.
     if (!person?.email) return "linkOld";
-    const here = before.current?.user;
+    const here = previous?.user;
     const other = here && here.id !== person.id ? (here.email ?? "") : null;
     const unnamed = link?.kind === "tokenHash" || (link?.kind === "session" && link.email === null);
-    if ((other !== null || (unnamed && here?.id !== person.id)) && !asked.current) {
+    // Asked again where somebody else is signed in now than when the question was put.
+    if ((other !== null || (unnamed && here?.id !== person.id)) && asked.current?.other !== other) {
       asked.current = { email: person.email, other };
       return "asked";
     }
@@ -339,7 +346,8 @@ export function UpdatePasswordForm({
       {email && !asks ? <p className="text-sm text-muted-foreground">{labels.passwordFor.replace("{email}", () => email)}</p> : null}
       {children}
       {asks ? (
-        <p ref={takeFocus} tabIndex={-1} className="text-sm outline-none">
+        // A question that has changed is a new one, and takes the focus again.
+        <p key={asks} ref={takeFocus} tabIndex={-1} className="text-sm outline-none">
           {asks}
         </p>
       ) : null}
