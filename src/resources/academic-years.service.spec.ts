@@ -887,7 +887,7 @@ describe('AcademicYearsService', () => {
         params: { pupils: 27, inactive: 1 },
         message:
           'Läsåret har klasser som är hemklass för 27 elever, varav 1 inaktiva. ' +
-          'Flytta eleverna, eller aktivera ett annat läsår som tar över dem, innan läsåret tas bort.',
+          'Flytta dem under Personer (markera dem och välj Redigera), eller aktivera ett annat läsår som tar över dem, innan läsåret tas bort.',
       });
       expect(tx.academicYear.delete).not.toHaveBeenCalled();
 
