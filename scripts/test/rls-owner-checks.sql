@@ -11106,9 +11106,9 @@ BEGIN
     (SELECT convalidated::text FROM pg_constraint
       WHERE conrelid = '"AbsenceReports"'::regclass AND conname = 'AbsenceReports_ends_after_it_starts'), 'true');
   PERFORM pg_temp.ut_expect('700o a new report that ends before it starts', pg_temp.ut_try(format(
-    'INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date, "startTime", "endTime") VALUES (%L, %L, %L, current_date + 13, ''10:00'', ''09:00'')', s, p, g)), '23514');
+    'INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date, "startTime", "endTime") VALUES (%L, %L, %L, current_date + 13, ''10:00'', ''09:00'')', s, p, g)), '23514 AbsenceReports_ends_after_it_starts');
   PERFORM pg_temp.ut_expect('700o a written report made to end before it starts', pg_temp.ut_try(format(
-    'UPDATE "AbsenceReports" SET "startTime" = ''10:00'', "endTime" = ''09:00'' WHERE id = %L', rep)), '23514');
+    'UPDATE "AbsenceReports" SET "startTime" = ''10:00'', "endTime" = ''09:00'' WHERE id = %L', rep)), '23514 AbsenceReports_ends_after_it_starts');
 
   INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason, status, "decidedAt")
   VALUES (s, p, g, current_date + 30, current_date + 30, '700o', 'REJECTED', now());
