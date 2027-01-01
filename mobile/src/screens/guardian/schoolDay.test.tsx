@@ -242,6 +242,19 @@ describe('GuardianHomeScreen', () => {
       expect(withdrawableDates(tree)).toEqual(['2099-01-01', '2000-01-01', '2000-01-03']);
     });
 
+    it('says which of two children with the same first and last name a report is about', async () => {
+      jest.mocked(fetchChildren).mockResolvedValue([
+        { ...ELLA, className: '7A' },
+        { ...ELLA, linkId: 'k2', id: 'c2', className: '7B' },
+      ]);
+      jest.mocked(fetchAbsenceReports).mockResolvedValue([report('r1', 'c2', '2099-01-01')]);
+      tree = await render(GuardianHomeScreen);
+      const words = tree.root.findAll((n) => isHostOf(n, 'Text')).map(textOf);
+      // Once as a chip of the form, once on the report.
+      expect(words.filter((word) => word === 'Ella Svensson, 7B')).toHaveLength(2);
+      expect(words.filter((word) => word === 'Ella Svensson, 7A')).toHaveLength(1);
+    });
+
     it("follows the gateway's removable over the day when it has said one, whichever way it points", async () => {
       // The rows above carry no removable, which is a gateway from before the
       // field. A gateway that has it answers with the withdrawal's own rule, in

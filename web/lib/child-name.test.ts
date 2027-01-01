@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nameAmong, type NamedChild } from "./child-name";
+import { nameAmong, wholeNameAmong, type NamedChild } from "./child-name";
 
 const child = (id: string, firstName: string, lastName: string, over: Partial<NamedChild> = {}): NamedChild => ({ id, firstName, lastName, isActive: true, ...over });
 const names = (among: NamedChild[]) => among.map((one) => nameAmong(one, among));
@@ -69,5 +69,16 @@ describe("the name of a child among a guardian's children", () => {
       if (new Set(said).size !== said.length) same.push(said.join(" | "));
     }
     expect(same).toEqual([]);
+  });
+});
+
+describe("the whole name of a child, for the lists of what was sent", () => {
+  it("is the first and last name, and says the class or the number of the choices where two share it", () => {
+    const among = [child("1", "Ella", "Nord", { className: "7B" }), child("2", "Bo", "Nord"), child("3", "Ella", "Berg")];
+    expect(among.map((one) => wholeNameAmong(one, among))).toEqual(["Ella Nord", "Bo Nord", "Ella Berg"]);
+    const twice = [child("1", "Ella", "Nord", { className: "7B" }), child("3", "Ella", "Nord", { className: "8A" })];
+    expect(twice.map((one) => wholeNameAmong(one, twice))).toEqual(["Ella Nord, 7B", "Ella Nord, 8A"]);
+    const alike = [child("1", "Ella", "Nord"), child("3", "Ella", "Nord")];
+    expect(alike.map((one) => wholeNameAmong(one, alike))).toEqual(["Ella Nord (1)", "Ella Nord (2)"]);
   });
 });

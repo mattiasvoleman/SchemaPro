@@ -40,7 +40,7 @@ import { DateButton } from '../../components/DateButton';
 import { Column } from '../../layout/Column';
 import { READABLE_MAX, TWO_COLUMN_MAX, sideBySide } from '../../layout/responsive';
 import type { ChildRow, LeaveContactMode, LeavePolicy, LeaveRequestRow, LeaveRequestStatus } from '../../types';
-import { nameAmong } from '../../utils/childName';
+import { nameAmong, wholeNameAmong } from '../../utils/childName';
 
 /** One meaning per colour, as the web's LEAVE_STATUS_VARIANT: an undecided request needs action. */
 const STATUS_TONE: Record<LeaveRequestStatus, Tone> = {
@@ -153,7 +153,7 @@ export function LeaveRequestsScreen(): React.JSX.Element {
   const childName = useCallback(
     (id: string): string => {
       const child = children.find((entry) => entry.id === id);
-      return child ? `${child.firstName} ${child.lastName}` : t('common.noValue');
+      return child ? wholeNameAmong(child, children) : t('common.noValue');
     },
     [children, t],
   );

@@ -25,7 +25,7 @@ import { useWindowDimensions } from 'react-native';
 import { Column } from '../../layout/Column';
 import { READABLE_MAX, TWO_COLUMN_MAX, sideBySide } from '../../layout/responsive';
 import type { AbsenceReportRow, AbsenceReportType, ChildRow } from '../../types';
-import { nameAmong } from '../../utils/childName';
+import { nameAmong, wholeNameAmong } from '../../utils/childName';
 
 const TYPES: readonly AbsenceReportType[] = ['SICK', 'APPOINTMENT', 'OTHER'];
 
@@ -84,7 +84,7 @@ export function GuardianHomeScreen(): React.JSX.Element {
   const childName = useCallback(
     (id: string): string => {
       const child = children.find((entry) => entry.id === id);
-      return child ? `${child.firstName} ${child.lastName}` : t('common.noValue');
+      return child ? wholeNameAmong(child, children) : t('common.noValue');
     },
     [children, t],
   );

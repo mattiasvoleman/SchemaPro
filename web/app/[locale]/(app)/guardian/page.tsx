@@ -19,7 +19,7 @@ import { useLeavePolicy } from "@/lib/leave-policy-queries";
 import { LEAVE_STATUS_VARIANT } from "@/lib/status-variants";
 import type { AbsenceReport, AbsenceReportType, LeaveContact, LeavePolicy, LeaveRequest, MySchool } from "@/lib/types";
 import { toDateString } from "@/lib/utils";
-import { nameAmong } from "@/lib/child-name";
+import { nameAmong, wholeNameAmong } from "@/lib/child-name";
 import { Page } from "@/components/layout/page";
 import { PageHeader } from "@/components/layout/page-header";
 import { DialogLoadBoundary } from "@/components/schedule/dialog-load-boundary";
@@ -209,7 +209,7 @@ export default function GuardianPage() {
 
   const childName = (id: string) => {
     const child = childById.get(id);
-    return child ? `${child.firstName} ${child.lastName}` : "—";
+    return child ? wholeNameAmong(child, children ?? []) : "—";
   };
 
   // A report's day and a leave's span are dates, not instants: written in the

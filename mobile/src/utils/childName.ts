@@ -36,3 +36,9 @@ export function nameAmong(child: NamedChild, among: readonly NamedChild[]): stri
   const order = all.sort((a, b) => Number(a.isActive === false) - Number(b.isActive === false) || (a.id < b.id ? -1 : 1));
   return `${whole} (${order.findIndex((one) => one.id === child.id) + 1})`;
 }
+
+/** The whole name, for the lists of what was sent and the questions about a row of them: with the class or the number of the choices where two share it. */
+export function wholeNameAmong(child: NamedChild, among: readonly NamedChild[]): string {
+  const name = nameAmong(child, among);
+  return name === child.firstName ? `${child.firstName} ${child.lastName}` : name;
+}

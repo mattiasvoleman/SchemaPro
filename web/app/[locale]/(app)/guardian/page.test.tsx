@@ -485,6 +485,23 @@ describe("the children in the form's two choices", () => {
     expect(rows("absence-child")).toEqual(said);
     expect(rows("leave-child")).toEqual(said);
   });
+
+  it("are told apart in the lists of what was sent too, where two share the first and last name", async () => {
+    state.children = [
+      { linkId: "l-1", id: "c-1", firstName: "Alva", lastName: "Elev", isActive: true, studentGroupId: "g-7a", className: "7A" },
+      { linkId: "l-2", id: "c-2", firstName: "Alva", lastName: "Elev", isActive: true, studentGroupId: "g-7b", className: "7B" },
+    ];
+    state.reports = [
+      { id: "r-1", studentId: "c-2", reportedById: "g-1", date: "2099-03-02", startTime: null, endTime: null, type: "SICK", note: null, createdAt: "2099-03-01T08:00:00Z" },
+    ];
+    state.leaves = [
+      { id: "lv-1", studentId: "c-1", requestedById: "g-1", startDate: "2099-03-09", endDate: "2099-03-09", reason: "Resa", status: "PENDING", decidedById: null, decidedAt: null, decisionNote: null, decidedAs: null, createdAt: "2099-03-01T08:00:00Z", shortNotice: false, contact: null, consent: NO_CONSENT },
+    ];
+    render(<GuardianPage />);
+    await screen.findByText("guardian.reportTitle");
+    expect(screen.getByText("Alva Elev, 7B", { selector: "p" })).toBeInTheDocument();
+    expect(screen.getByText("Alva Elev, 7A", { selector: "span" })).toBeInTheDocument();
+  });
 });
 
 describe("the guardian's Kommande card", () => {

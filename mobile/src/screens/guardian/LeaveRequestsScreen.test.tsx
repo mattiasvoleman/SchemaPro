@@ -238,6 +238,18 @@ describe('a child of age', () => {
     expect(hasText(tree, 'Ella Svensson')).toBe(true);
     expect(hasText(tree, 'Ella')).toBe(false);
   });
+
+  it('and a request says which of two with the same first and last name it is about', async () => {
+    jest.mocked(fetchChildren).mockResolvedValue([
+      { ...ELLA, className: '7A' },
+      { ...ELLA, linkId: 'k2', id: 'c2', className: '7B' },
+    ]);
+    read([leave('r1', { studentId: 'c2' })]);
+    tree = await render();
+    // Once as a chip of the form, once on the request.
+    expect(texts(tree).filter((words) => words === 'Ella Svensson, 7B')).toHaveLength(2);
+    expect(texts(tree).filter((words) => words === 'Ella Svensson, 7A')).toHaveLength(1);
+  });
 });
 
 describe('the form under the school’s policy', () => {
