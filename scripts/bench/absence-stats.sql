@@ -73,8 +73,8 @@ BEGIN
   starts := ARRAY[(y3_start - interval '2 years')::date, (y3_start - interval '1 year')::date, y3_start];
   ends := ARRAY[starts[1] + 299, starts[2] + 299, starts[3] + 299];
   FOR yi IN 1..3 LOOP
-    INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "predecessorId", "updatedAt")
-    VALUES (s, 'Bench ' || yi, starts[yi], ends[yi], yi = 3, CASE WHEN yi > 1 THEN ys[yi - 1] END, now())
+    INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "gradeNumbering", "predecessorId", "updatedAt")
+    VALUES (s, 'Bench ' || yi, starts[yi], ends[yi], yi = 3, 'NIOARIG', CASE WHEN yi > 1 THEN ys[yi - 1] END, now())
     RETURNING id INTO yid;
     ys := ys || yid;
   END LOOP;
