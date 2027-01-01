@@ -99,8 +99,7 @@ All in the Supabase dashboard:
    the default one is used up by whoever opens it first, which a mail scanner
    that follows links does before the person. It also works on any device,
    where a reset asked for on the web works with the default template only in
-   the browser that asked (one asked for in the apps works in any). In
-   *Invite user*:
+   the browser that asked. In *Invite user*:
 
    ```html
    <a href="{{ .RedirectTo }}?token_hash={{ .TokenHash }}&type=invite">Choose your password</a>
