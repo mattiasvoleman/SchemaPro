@@ -24,16 +24,23 @@ jest.mock('../../context/SyncContext', () => {
   const value = { setActiveLesson: (...args: unknown[]) => mockSetActive(...args) };
   return { useSync: () => value };
 });
+jest.mock('../../context/AuthContext', () => {
+  const value = { authState: { isAuthenticated: true, teacherId: 't1' } };
+  return { useAuth: () => value };
+});
+jest.mock('../../services/queuedRegisters', () => ({ queuedLessonIds: jest.fn() }));
 jest.mock('../../services/roster', () => ({ openLessonForAttendance: jest.fn() }));
 jest.mock('../../services/openLessons', () => ({ ...jest.requireActual('../../services/openLessons'), fetchOpenLessons: jest.fn() }));
 
 import { fetchOpenLessons } from '../../services/openLessons';
+import { queuedLessonIds } from '../../services/queuedRegisters';
 import { openLessonForAttendance } from '../../services/roster';
 import { OpenLessonsScreen } from './OpenLessonsScreen';
 
 const t = translatorFor('sv');
 const fetchList = jest.mocked(fetchOpenLessons);
 const openLesson = jest.mocked(openLessonForAttendance);
+const queued = jest.mocked(queuedLessonIds);
 
 const LESSON: OpenLesson = {
   lessonId: 'l-1',
@@ -68,6 +75,7 @@ beforeEach(() => {
   mockSetActive.mockReset();
   openLesson.mockReset();
   fetchList.mockReset().mockResolvedValue({ openAfterDays: 2, open: [LESSON] });
+  queued.mockReset().mockResolvedValue(new Set<string>());
 });
 
 afterEach(async () => {
@@ -92,7 +100,7 @@ it('opens the register of the lesson tapped, without a room', async () => {
   await act(async () => row(rendered).props.onPress());
 
   expect(openLesson.mock.calls[0]![0]).toEqual({ id: 'l-1', startTime: LESSON.startsAt, endTime: LESSON.endsAt, subjectName: 'Svenska', roomName: t('common.noValue') });
-  expect(mockSetActive).toHaveBeenCalledWith(lesson, { fromCache: false });
+  expect(mockSetActive).toHaveBeenCalledWith(lesson, { fromCache: false, fromList: true });
   expect(mockPush).toHaveBeenCalledWith('/(app)/attendance');
 });
 
@@ -145,4 +153,32 @@ it('reads the list again on a pull', async () => {
   await settle();
 
   expect(hasText(rendered, t('openLessons.emptyTitle'))).toBe(true);
+});
+
+const pressable = (rendered: Tree) =>
+  rendered.root.findAll((n) => typeof n.props.onPress === 'function' && String(n.props.accessibilityLabel ?? '').includes('Svenska'));
+
+it('says of a register waiting on this phone that it is saved, and does not open it', async () => {
+  queued.mockResolvedValue(new Set(['l-1']));
+  const rendered = await render();
+
+  expect(queued).toHaveBeenCalledWith('t1');
+  expect(hasText(rendered, t('openLessons.queued'))).toBe(true);
+  expect(pressable(rendered)).toHaveLength(0);
+  const spoken = 'Svenska, måndag 12 oktober, 08:10–09:00, 7A, Öppen för länge, Sparad i telefonen, skickas när det finns nät';
+  expect(rendered.root.findAll((n) => n.props.accessibilityLabel === spoken).length).toBeGreaterThan(0);
+});
+
+it('says it also where the list cannot be read again, on the list already shown', async () => {
+  const rendered = await render();
+  expect(pressable(rendered).length).toBeGreaterThan(0);
+  queued.mockResolvedValue(new Set(['l-1']));
+  fetchList.mockRejectedValueOnce(new Error('offline'));
+
+  await act(async () => rendered.root.findByType(RefreshControl).props.onRefresh());
+  await settle();
+
+  expect(hasText(rendered, t('openLessons.loadFailed'))).toBe(true);
+  expect(hasText(rendered, t('openLessons.queued'))).toBe(true);
+  expect(pressable(rendered)).toHaveLength(0);
 });

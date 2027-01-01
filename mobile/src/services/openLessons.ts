@@ -1,3 +1,4 @@
+import { withinTime } from './answerLimit';
 import { ApiError, apiRequest } from './api';
 
 /**
@@ -42,7 +43,8 @@ function oldestFirst(lessons: readonly OpenLesson[]): OpenLesson[] {
  */
 export async function fetchOpenLessons(): Promise<OpenLessons | null> {
   try {
-    const answer = await apiRequest<OpenLessons>('/api/v1/reporting-rate/mine', { noStore: true });
+    // A gateway that does not answer is a failed read, said with a button to try again, not a list that spins.
+    const answer = await withinTime((signal) => apiRequest<OpenLessons>('/api/v1/reporting-rate/mine', { noStore: true, signal }));
     return { openAfterDays: answer.openAfterDays, open: oldestFirst(answer.open ?? []) };
   } catch (error) {
     if (error instanceof ApiError && error.status === 404 && !error.code) return null;

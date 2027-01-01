@@ -1,6 +1,7 @@
 import { getAccessToken } from './supabase';
 import { getPendingAttendanceRecords } from './database/localDatabase';
 import { fetchPrefill } from './registerPrefill';
+import { ANSWER_WITHIN_MS } from './answerLimit';
 import type { PendingAttendanceRecord } from '../types';
 
 jest.mock('./supabase', () => ({ getAccessToken: jest.fn(), getSupabase: jest.fn() }));
@@ -68,6 +69,26 @@ it.each([
   gateway(reported, records);
 
   await expect(fetchPrefill('l-7', 't1')).resolves.toEqual({ reported: new Set(shown), fill: [], unread: true });
+});
+
+it('counts a lesson with only UNKNOWN rows as one nobody has registered, and one real mark among them as registered', async () => {
+  gateway(REPORTED, answer(200, { records: [{ studentId: 's9', status: 'UNKNOWN' }] }));
+  await expect(fetchPrefill('l-7', 't1')).resolves.toMatchObject({ fill: ['s1', 's2'], unread: false });
+
+  gateway(REPORTED, answer(200, { records: [{ studentId: 's9', status: 'UNKNOWN' }, { studentId: 's8', status: 'PRESENT' }] }));
+  await expect(fetchPrefill('l-7', 't1')).resolves.toMatchObject({ fill: [], unread: false });
+});
+
+it('gives a read that is not answered up, and says so', async () => {
+  jest.useFakeTimers();
+  try {
+    fetchMock.mockImplementation(() => new Promise(() => undefined));
+    const read = fetchPrefill('l-7', 't1');
+    await jest.advanceTimersByTimeAsync(ANSWER_WITHIN_MS);
+    await expect(read).resolves.toEqual({ reported: new Set(), fill: [], unread: true });
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 it('fills in nothing and says so where the queue cannot be read', async () => {

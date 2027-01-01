@@ -1,4 +1,5 @@
 import { getAccessToken } from './supabase';
+import { ANSWER_WITHIN_MS } from './answerLimit';
 import { fetchOpenLessons, type OpenLesson } from './openLessons';
 
 jest.mock('./supabase', () => ({ getAccessToken: jest.fn(), getSupabase: jest.fn() }));
@@ -57,4 +58,16 @@ it('says nothing on a gateway that has no such route, and fails on every other r
 
   fetchMock.mockResolvedValue(answer(500, {}));
   await expect(fetchOpenLessons()).rejects.toMatchObject({ status: 500 });
+});
+
+it('gives up a read that is not answered', async () => {
+  jest.useFakeTimers();
+  try {
+    fetchMock.mockImplementation(() => new Promise(() => undefined));
+    const failed = expect(fetchOpenLessons()).rejects.toThrow('No answer in time.');
+    await jest.advanceTimersByTimeAsync(ANSWER_WITHIN_MS);
+    await failed;
+  } finally {
+    jest.useRealTimers();
+  }
 });

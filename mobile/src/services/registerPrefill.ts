@@ -1,3 +1,4 @@
+import { withinTime } from './answerLimit';
 import { apiRequest } from './api';
 import { getPendingAttendanceRecords } from './database/localDatabase';
 
@@ -22,16 +23,25 @@ export interface Prefill {
   readonly unread: boolean;
 }
 
+/* Each read has a time limit: one that is not answered counts as failed, and the register says so. */
+
 function fetchReportedAbsences(lessonId: string): Promise<string[]> {
-  return apiRequest<{ studentIds: string[] }>(`/api/v1/attendance/lessons/${encodeURIComponent(lessonId)}/reported-absences`, {
-    noStore: true,
-  }).then((answer) => answer.studentIds);
+  return withinTime((signal) =>
+    apiRequest<{ studentIds: string[] }>(`/api/v1/attendance/lessons/${encodeURIComponent(lessonId)}/reported-absences`, {
+      noStore: true,
+      signal,
+    }),
+  ).then((answer) => answer.studentIds);
 }
 
 function fetchRegistered(lessonId: string): Promise<boolean> {
-  return apiRequest<{ records: unknown[] }>(`/api/v1/attendance/lessons/${encodeURIComponent(lessonId)}/records`, {
-    noStore: true,
-  }).then((answer) => answer.records.length > 0);
+  return withinTime((signal) =>
+    apiRequest<{ records: { status: string }[] }>(`/api/v1/attendance/lessons/${encodeURIComponent(lessonId)}/records`, {
+      noStore: true,
+      signal,
+    }),
+    // UNKNOWN is no mark (a pupil moved off the lesson, or a mark taken back): the gateway counts such a lesson as open.
+  ).then((answer) => answer.records.some((record) => record.status !== 'UNKNOWN'));
 }
 
 /** Marks of this lesson that the teacher has saved and the phone has not yet sent. */

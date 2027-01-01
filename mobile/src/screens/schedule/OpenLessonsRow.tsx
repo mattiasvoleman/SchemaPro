@@ -6,13 +6,15 @@ import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../context/LocaleContext';
 import { seesOpenLessons } from '../../services/auth/appGate';
 import { fetchOpenLessons } from '../../services/openLessons';
+import { queuedLessonIds } from '../../services/queuedRegisters';
 
 /** How many lessons wait for their register; null when there is nothing to say (not a teacher, or a gateway without the list). */
 export type OpenCount = number | 'FAILED' | null;
 
 /**
  * The count for the row at the top of the schedule, read whenever the schedule
- * is seen: a register saved since has then left it.
+ * is seen: a register saved since has then left it. One still waiting on this
+ * phone to be sent is not counted.
  */
 export function useOpenLessonCount(): { readonly count: OpenCount; readonly reload: () => void } {
   const { authState } = useAuth();
@@ -24,15 +26,17 @@ export function useOpenLessonCount(): { readonly count: OpenCount; readonly relo
   const reload = useCallback((): void => {
     if (!offered) return;
     const read = ++newest.current;
-    void fetchOpenLessons().then(
-      (answer) => {
-        if (read === newest.current) setCount(answer === null ? null : answer.open.length);
-      },
-      () => {
+    // The queue first, as the list reads it (OpenLessonsScreen).
+    void queuedLessonIds(authState.teacherId)
+      .then(async (queued) => {
+        const answer = await fetchOpenLessons();
+        if (read !== newest.current) return;
+        setCount(answer === null ? null : answer.open.filter((lesson) => !queued.has(lesson.lessonId)).length);
+      })
+      .catch(() => {
         if (read === newest.current) setCount('FAILED');
-      },
-    );
-  }, [offered]);
+      });
+  }, [offered, authState.teacherId]);
 
   useFocusEffect(
     useCallback(() => {

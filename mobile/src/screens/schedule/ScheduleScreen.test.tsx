@@ -35,6 +35,7 @@ jest.mock('expo-router', () => ({
   },
 }));
 jest.mock('../../services/openLessons', () => ({ fetchOpenLessons: jest.fn(async () => null) }));
+jest.mock('../../services/queuedRegisters', () => ({ queuedLessonIds: jest.fn(async () => new Set<string>()) }));
 let mockWho = { role: 'TEACHER', teaches: false };
 jest.mock('../../context/AuthContext', () => {
   // One object per person, so that a render does not reload the screen without end.
@@ -80,6 +81,7 @@ jest.mock('../../services/supervisionWeek', () => ({
 
 import { fetchSupervisionWeek } from '../../services/supervisionWeek';
 import { fetchOpenLessons, type OpenLesson } from '../../services/openLessons';
+import { queuedLessonIds } from '../../services/queuedRegisters';
 import { ScheduleScreen } from './ScheduleScreen';
 
 type Tree = TestRenderer.ReactTestRenderer;
@@ -171,6 +173,7 @@ beforeEach(() => {
   mockGroupAsked.length = 0;
   jest.mocked(fetchSupervisionWeek).mockResolvedValue([]);
   jest.mocked(fetchOpenLessons).mockReset().mockResolvedValue({ openAfterDays: 2, open: [] });
+  jest.mocked(queuedLessonIds).mockReset().mockResolvedValue(new Set<string>());
 });
 
 afterEach(async () => {
@@ -225,6 +228,15 @@ describe('ScheduleScreen', () => {
       );
       await act(async () => retry.props.onPress());
       await settle();
+      expect(hasText(tree, '2 lektioner saknar närvaro')).toBe(true);
+    });
+
+    it('does not count a lesson whose register waits on this phone', async () => {
+      jest.mocked(fetchOpenLessons).mockResolvedValue(open(3));
+      jest.mocked(queuedLessonIds).mockResolvedValue(new Set(['l1']));
+      tree = await render();
+
+      expect(queuedLessonIds).toHaveBeenCalledWith('t1');
       expect(hasText(tree, '2 lektioner saknar närvaro')).toBe(true);
     });
 

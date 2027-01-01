@@ -4,6 +4,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { TAB_SCREEN_EDGES } from '../tabScreenEdges';
 import { makeStyles, useAppTheme } from '../../theme/ThemeContext';
+import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../context/LocaleContext';
 import { useSync } from '../../context/SyncContext';
 import { formatDayHeading, formatTimeRange } from '../../i18n/format';
@@ -11,6 +12,10 @@ import type { MessageKey } from '../../i18n';
 import { useColumnLayout } from '../../layout/responsive';
 import { openLessonForAttendance } from '../../services/roster';
 import { fetchOpenLessons, type OpenLesson, type OpenLessons } from '../../services/openLessons';
+import { queuedLessonIds } from '../../services/queuedRegisters';
+
+/** No lesson waiting to be sent. */
+const NONE_WAITING: ReadonlySet<string> = new Set();
 
 /**
  * Öppna lektioner: the teacher's lessons of the last 30 days that nobody has
@@ -20,13 +25,15 @@ import { fetchOpenLessons, type OpenLesson, type OpenLessons } from '../../servi
  *
  * The list says, before the teacher starts, that a late mark tells the home
  * as a mark made in the lesson does. A lesson leaves the list once the gateway
- * has its marks, so the list is read again whenever it is seen.
+ * has its marks, so the list is read again whenever it is seen. One whose
+ * register is still waiting on this phone says so and does not open.
  */
 export function OpenLessonsScreen(): React.JSX.Element {
   const { colors } = useAppTheme();
   const styles = useStyles();
   const { t, locale } = useI18n();
   const { setActiveLesson } = useSync();
+  const { authState } = useAuth();
   const router = useRouter();
   const { gutter } = useColumnLayout();
 
@@ -36,6 +43,8 @@ export function OpenLessonsScreen(): React.JSX.Element {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [openingId, setOpeningId] = useState<string | null>(null);
+  /** The lessons whose register is saved on this phone and not yet sent. */
+  const [waiting, setWaiting] = useState(NONE_WAITING);
   /** The newest read: an older answer arriving late never replaces it. */
   const newest = useRef(0);
   /** One lesson opens at a time: a second tap before the render is dropped. */
@@ -53,6 +62,11 @@ export function OpenLessonsScreen(): React.JSX.Element {
   const load = useCallback(async (): Promise<boolean> => {
     const read = ++newest.current;
     try {
+      // The queue first: a register sent between the two reads is then out of the list as well. Without a network
+      // the queue is all there is to learn, and the list already shown says it.
+      const queued = await queuedLessonIds(authState.teacherId);
+      if (read !== newest.current) return false;
+      setWaiting(queued);
       const answer = await fetchOpenLessons();
       if (read !== newest.current) return false;
       setList(answer ?? 'UNAVAILABLE');
@@ -64,7 +78,7 @@ export function OpenLessonsScreen(): React.JSX.Element {
     } finally {
       if (read === newest.current) setLoading(false);
     }
-  }, [say]);
+  }, [say, authState.teacherId]);
 
   useFocusEffect(
     useCallback(() => {
@@ -96,7 +110,7 @@ export function OpenLessonsScreen(): React.JSX.Element {
           load,
         );
         if (opened.kind === 'OPEN') {
-          setActiveLesson(opened.lesson, { fromCache: opened.fromCache });
+          setActiveLesson(opened.lesson, { fromCache: opened.fromCache, fromList: true });
           router.push('/(app)/attendance');
         } else if (opened.message !== null) {
           say(opened.message);
@@ -152,15 +166,40 @@ export function OpenLessonsScreen(): React.JSX.Element {
           renderItem={({ item }) => {
             const day = formatDayHeading(item.date, locale);
             const time = formatTimeRange(item.startsAt, item.endsAt);
+            const queued = waiting.has(item.lessonId);
             const spoken = [
-              t('schedule.openA11y', { subject: item.subjectName }),
+              queued ? item.subjectName : t('schedule.openA11y', { subject: item.subjectName }),
               day,
               time,
               item.groupName,
               item.overdue ? t('openLessons.overdue') : null,
+              queued ? t('openLessons.queued') : null,
             ]
               .filter(Boolean)
               .join(', ');
+            const body = (
+              <View style={styles.cardBody}>
+                <View style={styles.subjectRow}>
+                  <Text style={styles.subject} numberOfLines={1}>
+                    {item.subjectName}
+                  </Text>
+                  {item.overdue ? <Text style={styles.overdue}>{t('openLessons.overdue')}</Text> : null}
+                </View>
+                <Text style={styles.meta}>{`${day}  ·  ${time}`}</Text>
+                <Text style={styles.meta} numberOfLines={1}>
+                  {item.groupName}
+                </Text>
+                {queued ? <Text style={styles.queued}>{t('openLessons.queued')}</Text> : null}
+              </View>
+            );
+            // Saved and waiting: read as one, and nothing to press.
+            if (queued) {
+              return (
+                <View style={styles.card} accessible accessibilityLabel={spoken}>
+                  {body}
+                </View>
+              );
+            }
             return (
               <TouchableOpacity
                 style={styles.card}
@@ -169,18 +208,7 @@ export function OpenLessonsScreen(): React.JSX.Element {
                 accessibilityRole="button"
                 accessibilityLabel={spoken}
               >
-                <View style={styles.cardBody}>
-                  <View style={styles.subjectRow}>
-                    <Text style={styles.subject} numberOfLines={1}>
-                      {item.subjectName}
-                    </Text>
-                    {item.overdue ? <Text style={styles.overdue}>{t('openLessons.overdue')}</Text> : null}
-                  </View>
-                  <Text style={styles.meta}>{`${day}  ·  ${time}`}</Text>
-                  <Text style={styles.meta} numberOfLines={1}>
-                    {item.groupName}
-                  </Text>
-                </View>
+                {body}
                 {openingId === item.lessonId ? <ActivityIndicator color={colors.primary} /> : <Text style={styles.chevron}>›</Text>}
               </TouchableOpacity>
             );
@@ -234,6 +262,7 @@ const useStyles = makeStyles((c) => ({
   subject: { flexShrink: 1, fontSize: 16, fontWeight: '600', color: c.text },
   overdue: { fontSize: 12, fontWeight: '700', color: c.warning },
   meta: { fontSize: 13, color: c.textMuted },
+  queued: { fontSize: 13, color: c.text, marginTop: 4 },
   chevron: { fontSize: 24, color: c.textMuted, fontWeight: '300' },
   emptyTitle: { fontSize: 18, fontWeight: '700', color: c.text, marginBottom: 8 },
   emptyBody: { fontSize: 14, color: c.textMuted, textAlign: 'center', lineHeight: 22 },
