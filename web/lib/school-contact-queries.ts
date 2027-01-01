@@ -14,7 +14,8 @@ export function useSchoolContact() {
 export function useSaveSchoolContact() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (contact: SchoolContact) => api.put<SchoolContact>(PATH, contact),
+    // All three are sent, so what the reader did not touch is read first: another administrator may have changed it since the card was drawn.
+    mutationFn: async (changes: Partial<SchoolContact>) => api.put<SchoolContact>(PATH, { ...(await api.get<SchoolContact>(PATH)), ...changes }),
     onSuccess: (saved) => queryClient.setQueryData(SCHOOL_CONTACT_KEY, saved),
   });
 }

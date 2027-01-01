@@ -10321,7 +10321,7 @@ Migration `20270501090000_skolans_telefon_och_epost`.
 
 `SchoolContacts` holds at most one row per school: the number absence is reported to, the office's number and the school's address. Each may be empty. They are the school's and no person's, and the form says so. Everyone signed in at the school reads them (`GET /api/v1/school-contact`); an administrator with Drift writes them (`PUT`, on *Skolans dag*), and the database asks the same and stamps who and when. No read or write of them is in the read log: they name nobody.
 
-The web shows them last on every page of a pupil's and a guardian's, in the same place on each (the layouts of `/student` and `/guardian`). A field that is empty is not shown, and with nothing filled in there is no line.
+The web shows them last on every page of a pupil's and a guardian's, in the same place on each (the layouts of `/student` and `/guardian`, and for those two roles of `/notifications` and `/calendar-feed`). One number for both is said once, as the school's telephone that also takes absence reports. A field that is empty is not shown, and with nothing filled in there is no line.
 
 ### 80.2 Order and rollback
 

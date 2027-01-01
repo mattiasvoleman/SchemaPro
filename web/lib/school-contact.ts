@@ -38,5 +38,12 @@ export function contactProblems(form: SchoolContactForm): SchoolContactField[] {
   return wrong;
 }
 
-/** What a telephone link dials: the digits and a leading +, so "+46 (0)8" does not dial the trunk zero abroad. */
-export const dialled = (phone: string): string => phone.replace(/\(0\)/g, "").replace(/(?!^\+)[^0-9]/g, "");
+/**
+ * What a telephone link dials: the digits and a leading +. Abroad ("+…" or "00…") the trunk zero in parentheses is not dialled
+ * ("+46 (0)8", "+46 (08)"); at home it is ("(0)8-…"). "(+46) 8" keeps its +.
+ */
+export const dialled = (phone: string): string => {
+  const marks = phone.replace(/[^0-9+()]/g, "").replace(/^\((\+[0-9]+)\)/, "$1");
+  const abroad = /^(\+|00)/.test(marks);
+  return (abroad ? marks.replace(/\(0/g, "(") : marks).replace(/(?!^\+)[^0-9]/g, "");
+};

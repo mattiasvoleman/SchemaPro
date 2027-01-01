@@ -48,7 +48,7 @@ describe("SchoolContactLine", () => {
 
   it("says one number for both once, however it is written", async () => {
     const line = await shown({ absencePhone: "010-123 45 67", phone: "010 1234567", email: null });
-    expect(line!.textContent).toBe("Skolans telefon:010 1234567");
+    expect(line!.textContent).toBe("Skolans telefon, också för att anmäla frånvaro:010 1234567");
   });
 
   it.each([
@@ -61,11 +61,16 @@ describe("SchoolContactLine", () => {
   });
 
   it("draws nothing where nothing is filled in, and nothing when the read fails", async () => {
-    await shown({ absencePhone: null, phone: null, email: null });
+    expect(await shown({ absencePhone: null, phone: null, email: null })).toBeNull();
     expect(document.body.textContent).toBe("");
     cleanup();
-    await shown(new Error("no"));
+    expect(await shown(new Error("no"))).toBeNull();
     expect(document.body.textContent).toBe("");
+  });
+
+  it("writes to the address as it stands, whatever is in it", async () => {
+    await shown({ absencePhone: null, phone: null, email: "frånvaro?cc=a&b@skolan.example" });
+    expect(links()).toEqual([["frånvaro?cc=a&b@skolan.example", "mailto:fr%C3%A5nvaro%3Fcc%3Da%26b@skolan.example"]]);
   });
 
   it("speaks English to an English reader", async () => {

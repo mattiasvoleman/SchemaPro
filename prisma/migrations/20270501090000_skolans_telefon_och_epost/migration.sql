@@ -49,17 +49,21 @@ ALTER TABLE "SchoolContacts"
     REFERENCES "Users"("id", "schoolId") ON UPDATE NO ACTION ON DELETE SET NULL ("updatedById");
 CREATE INDEX "SchoolContacts_updatedById_schoolId_idx" ON "SchoolContacts"("updatedById", "schoolId");
 
--- Who changed them, and when: the database's word. Only the removal of that person empties the column (ON DELETE SET NULL).
+-- Who changed them, and when: the database's word, whatever a write says of its own. Only the removal of that person empties the
+-- column (ON DELETE SET NULL), and the key does that as the table's owner.
 CREATE FUNCTION app.school_contacts_stamp() RETURNS trigger
 LANGUAGE plpgsql SET search_path = "public", "pg_temp" AS $$
 BEGIN
+  NEW."createdAt" := CASE WHEN TG_OP = 'INSERT' THEN now() ELSE OLD."createdAt" END;
   IF TG_OP = 'INSERT'
      OR (NEW."absencePhone", NEW."phone", NEW."email") IS DISTINCT FROM (OLD."absencePhone", OLD."phone", OLD."email") THEN
     NEW."updatedById" := app.current_user_id();
     NEW."updatedAt" := now();
-  ELSIF NEW."updatedById" IS NOT NULL THEN
-    NEW."updatedById" := OLD."updatedById";
+  ELSE
     NEW."updatedAt" := OLD."updatedAt";
+    IF NEW."updatedById" IS NOT NULL OR current_user <> (SELECT pg_get_userbyid(c.relowner) FROM pg_class c WHERE c.oid = TG_RELID) THEN
+      NEW."updatedById" := OLD."updatedById";
+    END IF;
   END IF;
   RETURN NEW;
 END

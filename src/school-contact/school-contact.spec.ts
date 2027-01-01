@@ -2,10 +2,13 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
+import { AREA_KEY } from '../auth/decorators/area.decorator';
+import { ROLES_KEY } from '../auth/decorators/roles.decorator';
 import { Role } from '../auth/enums/role.enum';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import type { PrismaService } from '../database/prisma.service';
 import { SCHOOL_PHONE, SchoolContactDto } from './dto/school-contact.dto';
+import { SchoolContactController } from './school-contact.controller';
 import { SchoolContactService } from './school-contact.service';
 
 const SCHOOL = '11111111-1111-4111-8111-111111111111';
@@ -37,7 +40,7 @@ describe('SchoolContactDto', () => {
     expect((await read({ absencePhone: null, phone, email: null })).wrong).toEqual(['phone']);
   });
 
-  it.each(['expedition', 'a b@skolan.example', 'expedition@skolan', `${'a'.repeat(250)}@skolan.example`])('refuses %p as an address', async (email) => {
+  it.each(['expedition', 'a b@skolan.example', 'expedition@skolan', `${'a'.repeat(250)}@skolan.example`, '"a b"@skolan.example', '"a@b"@skolan.example', 'a\u2003b@skolan.example'])('refuses %p as an address', async (email) => {
     expect((await read({ absencePhone: null, phone: null, email })).wrong).toEqual(['email']);
   });
 
@@ -48,6 +51,13 @@ describe('SchoolContactDto', () => {
       expect(sql).toContain(`CHECK ("${column}" ~ '${shape}' AND "${column}" ~ '[0-9]')`);
     }
   });
+});
+
+it('is read by everybody at the school and written by an administrator with Drift', () => {
+  const { read: get, save: put } = SchoolContactController.prototype;
+  expect(Reflect.getMetadata(ROLES_KEY, get)).toEqual([Role.SCHOOL_ADMIN, Role.TEACHER, Role.STUDENT, Role.GUARDIAN]);
+  expect(Reflect.getMetadata(ROLES_KEY, put)).toEqual([Role.SCHOOL_ADMIN]);
+  expect([Reflect.getMetadata(AREA_KEY, get), Reflect.getMetadata(AREA_KEY, put)]).toEqual([undefined, { kind: 'area', areas: ['DRIFT'] }]);
 });
 
 describe('SchoolContactService', () => {

@@ -99,6 +99,19 @@ describe("ContactCard", () => {
     expect(save()).toBeEnabled();
   });
 
+  it("says at the field, in Swedish, what the gateway refused, until it is changed", async () => {
+    const user = userEvent.setup();
+    api.put.mockRejectedValue(Object.assign(new ApiError(400, "One or more fields failed validation."), { problems: ["email must be an email"] }));
+    draw();
+    await absence();
+    await user.clear(email());
+    await user.type(email(), "expedition@skola.example.");
+    await user.click(save()!);
+    await waitFor(() => expect(email()).toHaveAccessibleDescription("Måste vara en e-postadress."));
+    await user.type(email(), "{Backspace}");
+    await waitFor(() => expect(email()).not.toHaveAccessibleDescription());
+  });
+
   it.each([
     ["LASARE", false],
     ["REKTOR", true],
@@ -109,6 +122,36 @@ describe("ContactCard", () => {
     expect(await absence()).toHaveAttribute("readonly");
     expect(save()).toBeNull();
     expect(screen.getByText("Du kan läsa uppgifterna men inte ändra dem.")).toBeInTheDocument();
+  });
+
+  it("sends what another administrator has changed meanwhile, and not what stood when the card was drawn", async () => {
+    const user = userEvent.setup();
+    draw();
+    await absence();
+    await user.type(office(), "08-765 43 21");
+    api.get.mockResolvedValue({ ...SAVED, email: "ny@skola.example" });
+    await user.click(save()!);
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    expect(api.put).toHaveBeenCalledExactlyOnceWith("/api/v1/school-contact", { ...SAVED, phone: "08-765 43 21", email: "ny@skola.example" });
+    expect(email()).toHaveValue("ny@skola.example");
+  });
+
+  it("keeps what is typed while a save is on its way", async () => {
+    const user = userEvent.setup();
+    let answer = () => {};
+    api.put.mockImplementation((_path: string, body: SchoolContact) => new Promise<SchoolContact>((resolve) => (answer = () => resolve(body))));
+    draw();
+    await absence();
+    await user.type(office(), "08-765 43 21");
+    await user.click(save()!);
+    await waitFor(() => expect(api.put).toHaveBeenCalled());
+    await user.clear(email());
+    await user.type(email(), "ny@skola.example");
+    answer();
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    expect(email()).toHaveValue("ny@skola.example");
+    expect(office()).toHaveValue("08-765 43 21");
+    expect(save()).toBeEnabled();
   });
 
   it("says when it cannot be read, and draws no empty form over it", async () => {

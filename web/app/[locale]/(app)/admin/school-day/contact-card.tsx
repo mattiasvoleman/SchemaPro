@@ -28,7 +28,7 @@ export function ContactCard() {
         <div aria-busy="true">
           <Skeleton className="h-10 w-full" />
         </div>
-      ) : contact.isError || !contact.data ? (
+      ) : !contact.data ? (
         <LoadError variant="inline" title={t("loadFailed")} hint={t("loadFailedHint")} />
       ) : (
         <ContactForm saved={contact.data} />
@@ -50,10 +50,10 @@ function ContactForm({ saved }: { saved: SchoolContact }) {
   const me = useProfile().profile;
   const writes = profileWrites(me?.adminProfile === undefined ? "FULL" : me.adminProfile, "DRIFT") && !readOnly;
   const save = useSaveSchoolContact();
-  // null until something is typed: the form is then what is saved, also after another tab's save.
-  const [draft, setDraft] = useState<SchoolContactForm | null>(null);
+  // Only the fields something is typed in: the others are what is saved, also after another tab's save.
+  const [draft, setDraft] = useState<Partial<SchoolContactForm>>({});
   const [wrong, setWrong] = useState<SchoolContactField[]>([]);
-  const form = draft ?? contactForm(saved);
+  const form = { ...contactForm(saved), ...draft };
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -64,9 +64,13 @@ function ContactForm({ saved }: { saved: SchoolContact }) {
       document.getElementById(`school-contact-${problems[0]}`)?.focus();
       return;
     }
-    save.mutate(contactOf(form), {
+    const sent = draft;
+    const all = contactOf(form);
+    const changes = Object.fromEntries((Object.keys(sent) as SchoolContactField[]).map((name) => [name, all[name]]));
+    save.mutate(changes, {
       onSuccess: () => {
-        setDraft(null);
+        // What was typed while the answer was on its way stays.
+        setDraft((now) => Object.fromEntries(Object.entries(now).filter(([name, value]) => sent[name as SchoolContactField] !== value)));
         toast.success(t("saved"));
       },
       onError: (error) => toast.error(apiErrorText(error, tCommon)),
@@ -93,7 +97,9 @@ function ContactForm({ saved }: { saved: SchoolContact }) {
               autoComplete="off"
               readOnly={!writes}
               onChange={(event) => {
-                setDraft({ ...form, [name]: event.target.value });
+                setDraft({ ...draft, [name]: event.target.value });
+                // The gateway's sentence was about what stood there before.
+                if (save.isError) save.reset();
                 setWrong((fields) => fields.filter((field) => field !== name));
               }}
             />
@@ -101,7 +107,7 @@ function ContactForm({ saved }: { saved: SchoolContact }) {
         ))}
       </FormProblems>
       {writes ? (
-        <Button type="submit" size="sm" disabled={draft === null || save.isPending} data-writes="DRIFT">
+        <Button type="submit" size="sm" disabled={Object.keys(draft).length === 0 || save.isPending} data-writes="DRIFT">
           {t("save")}
         </Button>
       ) : (

@@ -11073,7 +11073,7 @@ ROLLBACK;
 BEGIN;
 DO $$
 DECLARE
-  a uuid; b uuid;
+  a uuid; b uuid; c uuid;
   subs jsonb := '{}'::jsonb;
   ids jsonb := '{}'::jsonb;
   who text;
@@ -11106,10 +11106,10 @@ BEGIN
       pg_temp.ut_try(format('INSERT INTO "SchoolContacts" ("schoolId", phone) VALUES (%L, ''010-710 00 00'')', a)), '42501');
   END LOOP;
   PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'office')::text, true);
-  INSERT INTO "SchoolContacts" ("schoolId", "absencePhone", phone, email, "updatedById", "updatedAt")
-  VALUES (a, '010-710 00 01', '+46 (0)10 710 00 00', 'skolan@example.com', (ids ->> 'full')::uuid, now() - interval '1 year');
-  PERFORM pg_temp.ut_expect('710o the office fills it in, and the row names who did, whatever it was sent with',
-    (SELECT concat_ws('/', ("updatedById" = (ids ->> 'office')::uuid)::text, ("updatedAt" > now() - interval '1 minute')::text) FROM "SchoolContacts" WHERE "schoolId" = a), 'true/true');
+  INSERT INTO "SchoolContacts" ("schoolId", "absencePhone", phone, email, "updatedById", "createdAt", "updatedAt")
+  VALUES (a, '010-710 00 01', '+46 (0)10 710 00 00', 'skolan@example.com', (ids ->> 'full')::uuid, now() - interval '1 year', now() - interval '1 year');
+  PERFORM pg_temp.ut_expect('710o the office fills it in, and the row names who did and when, whatever it was sent with',
+    (SELECT concat_ws('/', ("updatedById" = (ids ->> 'office')::uuid)::text, ("updatedAt" = now())::text, ("createdAt" = now())::text) FROM "SchoolContacts" WHERE "schoolId" = a), 'true/true/true');
   PERFORM pg_temp.ut_expect('710o a school has one row',
     pg_temp.ut_try(format('INSERT INTO "SchoolContacts" ("schoolId") VALUES (%L)', a)), '23505 SchoolContacts_pkey');
 
@@ -11136,7 +11136,17 @@ BEGIN
   PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'full')::text, true);
   UPDATE "SchoolContacts" SET phone = phone, "updatedById" = (ids ->> 'full')::uuid, "updatedAt" = now() + interval '1 year' WHERE "schoolId" = a;
   PERFORM pg_temp.ut_expect('710o a save that changes nothing rewrites neither who nor when',
-    (SELECT concat_ws('/', ("updatedById" = (ids ->> 'office')::uuid)::text, ("updatedAt" <= now())::text) FROM "SchoolContacts" WHERE "schoolId" = a), 'true/true');
+    (SELECT concat_ws('/', ("updatedById" = (ids ->> 'office')::uuid)::text, ("updatedAt" = now())::text) FROM "SchoolContacts" WHERE "schoolId" = a), 'true/true');
+  UPDATE "SchoolContacts" SET "updatedById" = NULL, "createdAt" = '1999-01-01', "updatedAt" = '1999-01-01' WHERE "schoolId" = a;
+  PERFORM pg_temp.ut_expect('710o nor does one that says it was nobody, long ago',
+    (SELECT concat_ws('/', ("updatedById" = (ids ->> 'office')::uuid)::text, ("createdAt" = now())::text, ("updatedAt" = now())::text) FROM "SchoolContacts" WHERE "schoolId" = a), 'true/true/true');
+  FOREACH bad IN ARRAY ARRAY['absencePhone', 'phone', 'email'] LOOP
+    who := CASE bad WHEN 'phone' THEN 'rektor' ELSE 'full' END;
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    EXECUTE format('UPDATE "SchoolContacts" SET %I = %L, "createdAt" = ''1999-01-01'' WHERE "schoolId" = %L', bad, CASE bad WHEN 'email' THEN 'ny@example.com' ELSE '010-710 11 11' END, a);
+    PERFORM pg_temp.ut_expect('710o a change of ' || bad || ' alone is in the name of who made it',
+      (SELECT concat_ws('/', ("updatedById" = (ids ->> who)::uuid)::text, ("createdAt" = now())::text) FROM "SchoolContacts" WHERE "schoolId" = a), 'true/true');
+  END LOOP;
   PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'reader')::text, true);
   PERFORM pg_temp.ut_expect('710o the reader changes nothing',
     pg_temp.ut_try(format('UPDATE "SchoolContacts" SET phone = NULL WHERE "schoolId" = %L', a)), '42501');
@@ -11186,7 +11196,11 @@ BEGIN
   PERFORM set_config('request.jwt.claims', '', true);
   DELETE FROM "Users" WHERE id = (ids ->> 'office')::uuid;
   PERFORM pg_temp.ut_expect('710o the contact outlives who wrote it',
-    (SELECT concat_ws('/', phone, ("updatedById" IS NULL)::text, ("updatedAt" IS NOT NULL)::text) FROM "SchoolContacts" WHERE "schoolId" = a), '010-710 00 99/true/true');
+    (SELECT concat_ws('/', phone, ("updatedById" IS NULL)::text, ("updatedAt" = now())::text) FROM "SchoolContacts" WHERE "schoolId" = a), '010-710 00 99/true/true');
+  INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ('RLS 710 C', 'rls-710-c', now()) RETURNING id INTO c;
+  INSERT INTO "SchoolContacts" ("schoolId", phone) VALUES (c, '010-710 00 03');
+  DELETE FROM "Schools" WHERE id = c;
+  PERFORM pg_temp.ut_expect('710o and goes with its school', (SELECT count(*)::text FROM "SchoolContacts" WHERE "schoolId" = c), '0');
 
   RAISE NOTICE 'ut 710o: % checks', current_setting('ut.checks');
 END $$;
