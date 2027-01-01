@@ -2981,10 +2981,41 @@ describe("the tray", () => {
     // A press where the card lies, on the tray: down, up on the same spot, and the click the browser then gives. The up was read as a drop on the tray.
     fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 700, clientY: 100 });
     fireEvent.pointerUp(window, { pointerId: 1, clientX: 700, clientY: 100 });
-    fireEvent.click(handle);
+    fireEvent.click(handle, { detail: 1, clientX: 701, clientY: 100 });
 
     expect(await screen.findByText("timetable.editTitle")).toBeTruthy();
     expect(noMutation.mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("does not read a card dragged away and let go over itself again as a press", async () => {
+    state.lessons = parkedSlojd();
+    noMutation.mutateAsync.mockClear();
+    render(<TimetablePage />);
+    const handle = screen.getByRole("button", { name: "timetable.dragToPlace(Slöjd · 5.1 · K. Ek)" });
+    // The click the browser gives after a pointer that went down and up on the card, whatever it did in between.
+    const noDialog = () => expect(screen.findByText("timetable.editTitle", {}, { timeout: 300 })).rejects.toThrow();
+
+    // Off the card over the grid, and back.
+    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 700, clientY: 100 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 200, clientY: 60 });
+    fireEvent.pointerOut(handle, { pointerId: 1, buttons: 1, relatedTarget: document.body });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 700, clientY: 100 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 700, clientY: 100 });
+    fireEvent.click(handle, { detail: 1, clientX: 700, clientY: 100 });
+    await noDialog();
+
+    // Along the card without leaving it.
+    fireEvent.pointerDown(handle, { pointerId: 2, button: 0, clientX: 700, clientY: 100 });
+    fireEvent.pointerUp(window, { pointerId: 2, clientX: 760, clientY: 100 });
+    fireEvent.click(handle, { detail: 1, clientX: 760, clientY: 100 });
+    await noDialog();
+    expect(noMutation.mutateAsync).not.toHaveBeenCalled();
+
+    // Let go beside the card, where no click follows. The keyboard's press after it has no pointer to have travelled, and opens it still.
+    fireEvent.pointerDown(handle, { pointerId: 3, button: 0, clientX: 700, clientY: 100 });
+    fireEvent.pointerUp(window, { pointerId: 3, clientX: 760, clientY: 100 });
+    fireEvent.click(handle);
+    expect(await screen.findByText("timetable.editTitle")).toBeTruthy();
   });
 
   it("puts a lesson from the tray back at the time picked in the suggestions, locked in sight, when the drop was refused (g554)", async () => {

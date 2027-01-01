@@ -599,6 +599,8 @@ export default function TimetablePage() {
     onlyGroup !== null && lunchSettings?.lunchEnabled === true && shownYear != null;
   const lunchMode = placingLunch && canPlaceLunch;
   const trayRef = useRef<HTMLDivElement>(null);
+  /** Where the pointer went down on a tray card, to tell a press from a drag that comes back to it. */
+  const trayPress = useRef<{ x: number; y: number } | null>(null);
   const gridRef = useRef<TimetableGridHandle>(null);
   /** The board's own box, which the first schedule's list of what was left scrolls to. */
   const boardRef = useRef<HTMLDivElement>(null);
@@ -2014,9 +2016,24 @@ export default function TimetablePage() {
                     shownView === "board" ? "cursor-grab" : "cursor-pointer",
                   )}
                   // A press opens the lesson: its day and time are changed there without dragging (WCAG 2.5.7), and Sätt tillbaka places it.
-                  onClick={readOnly ? undefined : () => openEditor(lesson.id)}
+                  onClick={
+                    readOnly
+                      ? undefined
+                      : (event) => {
+                          const from = trayPress.current;
+                          trayPress.current = null;
+                          // A pointer that travelled dragged: let go over its own card it presses nothing. The keyboard's click (detail 0) has no pointer behind it.
+                          if (event.detail && from && Math.abs(event.clientX - from.x) + Math.abs(event.clientY - from.y) >= 5) return;
+                          openEditor(lesson.id);
+                        }
+                  }
                   onPointerDown={(event) => {
+                    trayPress.current = { x: event.clientX, y: event.clientY };
                     if (shownView === "board") beginTrayDrag(lesson, event);
+                  }}
+                  // Off the card with the button held is farther than any press.
+                  onPointerLeave={(event) => {
+                    if (event.buttons && trayPress.current) trayPress.current.x = Infinity;
                   }}
                 >
                   <span className="font-medium">{lessonName(lesson)}</span>
