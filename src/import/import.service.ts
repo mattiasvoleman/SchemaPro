@@ -23,6 +23,7 @@ import { holdPupils, holdTheSchoolsPeople, lockGroups } from '../common/lock-ord
 import { decidedTimplanConflict, rethrowPrismaError } from '../common/utils/prisma-errors';
 import { parseDateString } from '../common/utils/time';
 import { readYearBoundsForShare } from '../resources/academic-year-bounds';
+import { PLANNED_START } from '../users/placement';
 import {
   CREATE_DEFAULT_SHAPE,
   LESSON_LENGTHS_TOO_MANY_KINDS,
@@ -433,6 +434,29 @@ async function writeHeldBlocks(
       }
     }
   }
+}
+
+/**
+ * The first day of each pupil of a membership file whose start is planned, where the file's läsår is the active one: they
+ * are put in none of its teaching groups before the day (E3b, student-groups.service). Only a pupil in no class can have a
+ * start planned, and those rows are held before the plans are read, as a plan of one holds the pupil's.
+ */
+async function startsAwaited(
+  tx: PrismaClient,
+  schoolId: string,
+  academicYearId: string,
+  students: ReadonlyArray<{ id: string; studentGroupId: string | null }>,
+): Promise<Map<string, string>> {
+  const classless = students.filter((student) => student.studentGroupId === null).map((student) => student.id);
+  if (classless.length === 0) return new Map();
+  await holdPupils(tx, classless);
+  const waiting = await tx.pupilChange.findMany({
+    where: { schoolId, studentId: { in: classless }, ...PLANNED_START },
+    select: { studentId: true, date: true },
+  });
+  if (waiting.length === 0) return new Map();
+  const active = await tx.academicYear.findFirst({ where: { id: academicYearId, schoolId, isActive: true }, select: { id: true } });
+  return active ? new Map(waiting.map((row) => [row.studentId, row.date.toISOString().slice(0, 10)])) : new Map();
 }
 
 /**
@@ -1695,6 +1719,7 @@ export class ImportService {
       });
       const studentByEmail = idsByAddress(students);
       const homeOf = new Map(students.map((student) => [student.id, student.studentGroupId]));
+      const notStarted = await startsAwaited(tx, schoolId, dto.academicYearId, students);
 
       // Groups by name; a missing teaching group is created on the fly — the
       // group IS what this file defines, unlike a student class reference.
@@ -1727,6 +1752,14 @@ export class ImportService {
           report.errors.push({
             row: index + 1,
             message: `Ingen aktiv elev med e-postadressen "${row.email}". Importera eleverna först.`,
+          });
+          continue;
+        }
+        const firstDay = notStarted.get(studentId);
+        if (firstDay) {
+          report.errors.push({
+            row: index + 1,
+            message: `Eleven med e-postadressen "${row.email}" börjar den ${firstDay} och läggs i undervisningsgrupper från den dagen.`,
           });
           continue;
         }

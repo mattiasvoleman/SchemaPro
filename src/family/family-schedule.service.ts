@@ -105,6 +105,11 @@ export interface FamilySchedule {
    * läsår is the active one or its first day has come, and for a pupil in this year's class.
    */
   upcomingClass: { name: string; from: string } | null;
+  /**
+   * A class change or a start planned for a later day (PupilChanges), as the family is told it: never a last day, and
+   * nothing for the administrator, who has the person's row. Present only where there is one.
+   */
+  classChange?: PlannedClassChange;
   week: { from: string; to: string; isoWeek: string };
   /** The school's today, so the reader's "i dag" is the school's and not the device's. */
   today: string;
@@ -118,6 +123,15 @@ export interface FamilySchedule {
   lessons: FamilyLesson[];
   lunches: FamilyMeal[];
   rasts: FamilyRast[];
+}
+
+export interface PlannedClassChange {
+  kind: 'START' | 'MOVE';
+  /** The first day in the class. */
+  date: string;
+  className: string;
+  /** The class the pupil is in until then; null before a start. */
+  currentClassName: string | null;
 }
 
 interface StaffRow {
@@ -318,6 +332,20 @@ async function homeClassDays(tx: PrismaClient, studentId: string, home: string |
   return days;
 }
 
+/**
+ * The database says which change the family may see (app.family_planned_class_changes: a waiting start or move of their
+ * own, or a linked child's, class; the planned end never). A day that has come is the job's, and no news.
+ */
+async function plannedClassChange(tx: PrismaClient, studentId: string, today: string): Promise<PlannedClassChange | undefined> {
+  const rows = await tx.$queryRaw<Array<{ kind: 'START' | 'MOVE'; day: Date; class_name: string; current_class_name: string | null }>>(
+    Prisma.sql`SELECT kind, day, class_name, current_class_name FROM app.family_planned_class_changes() WHERE student_id = ${studentId}::uuid`,
+  );
+  const row = rows?.[0];
+  if (!row) return undefined;
+  const date = asDay(row.day);
+  return date > today ? { kind: row.kind, date, className: row.class_name, currentClassName: row.current_class_name } : undefined;
+}
+
 type HomeClass = { name: string; academicYear: { isActive: boolean; startDate: Date } } | null | undefined;
 
 function upcomingClassOf(home: HomeClass, today: string): FamilySchedule['upcomingClass'] {
@@ -355,6 +383,8 @@ export class FamilyScheduleService {
       const timezone = await schoolTimezone(tx, schoolId);
       const today = await this.schoolToday(tx, timezone);
       const upcomingClass = upcomingClassOf(child.studentGroup, today);
+      const classChange =
+        user.role === Role.STUDENT || user.role === Role.GUARDIAN ? await plannedClassChange(tx, child.id, today) : undefined;
       const { from, to } = isoWeekOf(query.week ?? today);
       const { bounds, pastYear } = await this.assertWeekInRange(tx, from, to, today, user.role === Role.STUDENT);
       if (pastYear) {
@@ -364,6 +394,7 @@ export class FamilyScheduleService {
         return {
           student: { id: child.id, firstName: child.firstName },
           upcomingClass,
+          ...(classChange ? { classChange } : {}),
           week: { from, to, isoWeek: isoWeekLabel(from) },
           today,
           bounds,
@@ -416,6 +447,7 @@ export class FamilyScheduleService {
       return {
         student: { id: child.id, firstName: child.firstName },
         upcomingClass,
+        ...(classChange ? { classChange } : {}),
         week: { from, to, isoWeek: isoWeekLabel(from) },
         today,
         bounds,

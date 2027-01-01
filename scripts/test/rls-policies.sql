@@ -75044,3 +75044,83 @@ BEGIN
   RAISE NOTICE 'ut 760: % checks', current_setting('vo.checks');
 END $$;
 ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Section 770: en start faller när eleven får en klass (20270509090000).
+--
+-- A waiting START is for a pupil in no class: any class given by hand takes it
+-- away, of whichever läsår, refused or not, and the last day stays. The planned
+-- class given on its day is the plan done. A waiting MOVE keeps the rule of
+-- 20270508090000 (section 760): a class of another läsår leaves it.
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+SELECT set_config('vo.checks', '0', true);
+CREATE FUNCTION pg_temp.e770_pupil(p_school uuid, p_name text, p_class uuid) RETURNS uuid LANGUAGE sql AS $f$
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "studentGroupId", "updatedAt")
+  VALUES (p_school, format('e770-%s@example.invalid', p_name), 'E770', p_name, 'STUDENT', gen_random_uuid(), true, p_class, now())
+  RETURNING id;
+$f$;
+CREATE FUNCTION pg_temp.e770_plan(p_school uuid, p_pupil uuid, p_kind text, p_day date, p_class uuid) RETURNS text LANGUAGE sql AS $f$
+  SELECT pg_temp.vo_did(format('INSERT INTO "PupilChanges" ("schoolId", "studentId", kind, date, "studentGroupId", "createdById") VALUES (%L, %L, %L, %L, %L, app.current_user_id())',
+                               p_school, p_pupil, p_kind, p_day, p_class));
+$f$;
+CREATE FUNCTION pg_temp.e770_plans(p_pupil uuid) RETURNS text LANGUAGE sql AS $f$
+  SELECT coalesce(string_agg(kind::text || CASE WHEN "doneAt" IS NOT NULL THEN ' done' ELSE ' waiting' END, ', ' ORDER BY kind), '-')
+    FROM "PupilChanges" WHERE "studentId" = p_pupil;
+$f$;
+
+DO $$
+DECLARE
+  full_admin constant text := '00000000-0000-4000-8000-000000000105';
+  today date := (now() AT TIME ZONE 'Europe/Stockholm')::date;
+  s uuid;
+  yr uuid; yr_next uuid;
+  class_a uuid; class_b uuid; class_n uuid;
+  later uuid; here uuid; due uuid; refused uuid; moved uuid;
+BEGIN
+  PERFORM pg_temp.vo_as(full_admin);
+  s := app.current_school_id();
+  UPDATE "AcademicYears" SET "isActive" = false WHERE "schoolId" = s AND "isActive";
+  INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt")
+  VALUES (s, 'E770', today - 100, today + 200, true, now()) RETURNING id INTO yr;
+  INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt")
+  VALUES (s, 'E770 next', today + 201, today + 500, false, now()) RETURNING id INTO yr_next;
+  INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "gradeLevel", "updatedAt") VALUES (s, yr, '770 A', 7, now()) RETURNING id INTO class_a;
+  INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "gradeLevel", "updatedAt") VALUES (s, yr, '770 B', 7, now()) RETURNING id INTO class_b;
+  INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "gradeLevel", "updatedAt") VALUES (s, yr_next, '770 N', 8, now()) RETURNING id INTO class_n;
+  later := pg_temp.e770_pupil(s, 'later', NULL);
+  here := pg_temp.e770_pupil(s, 'here', NULL);
+  due := pg_temp.e770_pupil(s, 'due', NULL);
+  refused := pg_temp.e770_pupil(s, 'refused', NULL);
+  moved := pg_temp.e770_pupil(s, 'moved', class_a);
+  PERFORM pg_temp.vo_expect('770 a start is planned', pg_temp.e770_plan(s, later, 'START', today + 3, class_a), '1');
+  PERFORM pg_temp.vo_expect('770 and a last day with it', pg_temp.e770_plan(s, later, 'END', today + 30, NULL), '1');
+  PERFORM pg_temp.vo_expect('770 a second start', pg_temp.e770_plan(s, here, 'START', today + 3, class_a), '1');
+  PERFORM pg_temp.vo_expect('770 a start today', pg_temp.e770_plan(s, due, 'START', today, class_a), '1');
+  PERFORM pg_temp.vo_expect('770 a start the job will refuse', pg_temp.e770_plan(s, refused, 'START', today, class_a), '1');
+  PERFORM pg_temp.vo_expect('770 a move', pg_temp.e770_plan(s, moved, 'MOVE', today + 3, class_b), '1');
+
+  UPDATE "Users" SET "studentGroupId" = class_n WHERE id = later;
+  PERFORM pg_temp.vo_expect('770 a class of next läsår takes the start and leaves the last day', pg_temp.e770_plans(later), 'END waiting');
+  UPDATE "Users" SET "studentGroupId" = class_b WHERE id = here;
+  PERFORM pg_temp.vo_expect('770 another class of this läsår takes the start', pg_temp.e770_plans(here), '-');
+  UPDATE "Users" SET "studentGroupId" = class_a WHERE id = due;
+  PERFORM pg_temp.vo_expect('770 the planned class on its day is the start done', pg_temp.e770_plans(due), 'START done');
+
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('app.sync_school_id', s::text, true);
+  PERFORM pg_temp.vo_expect('770 the job refuses a start',
+    pg_temp.vo_did(format('UPDATE "PupilChanges" SET "refusedAt" = now(), "refusedCode" = %L, "updatedAt" = now() WHERE "studentId" = %L',
+                          'PUPIL_CHANGE_CLASS_GONE', refused)), '1');
+  PERFORM set_config('app.sync_school_id', '', true);
+  PERFORM pg_temp.vo_as(full_admin);
+  UPDATE "Users" SET "studentGroupId" = class_n WHERE id = refused;
+  PERFORM pg_temp.vo_expect('770 a refused start falls too', pg_temp.e770_plans(refused), '-');
+
+  UPDATE "Users" SET "studentGroupId" = class_n WHERE id = moved;
+  PERFORM pg_temp.vo_expect('770 a move stays past a class of another läsår', pg_temp.e770_plans(moved), 'MOVE waiting');
+
+  RAISE NOTICE 'ut 770: % checks', current_setting('vo.checks');
+END $$;
+ROLLBACK;

@@ -13,7 +13,7 @@ const planned = (over: Partial<PupilChange> = {}): PupilChange =>
 const removed = (change: PupilChange, from: string | null, to: string | null) =>
   removedByClassChange([change], { from, to, groups: GROUPS, activeYearId: "this", today: "2027-02-01" }).length === 1;
 
-// The database's rule (pupil_changes_follow_users, 20270508090000), as the form says it before the save.
+// The database's rule (pupil_changes_follow_users, 20270509090000), as the form says it before the save.
 describe("removedByClassChange", () => {
   it.each([
     ["a class kept takes nothing", planned(), "7a", "7a", false],
@@ -23,6 +23,8 @@ describe("removedByClassChange", () => {
     ["out of this läsår's class takes the move", planned(), "7a", null, true],
     ["out of an earlier läsår's class does not", planned(), "6a", null, false],
     ["a class of another läsår than the plan's does not", planned(), "7a", "8a", false],
+    ["a start goes with a class of another läsår too", planned({ kind: "START" }), null, "8a", true],
+    ["a start made by hand on its day is done", planned({ kind: "START", date: "2027-02-01" }), null, "7b", false],
     ["a plan whose class is gone goes", planned({ studentGroup: null }), "7a", "7b", true],
     ["a move made by hand on its day is done, not taken away", planned({ date: "2027-02-01" }), "7a", "7b", false],
     ["a move made by hand before its day is taken away", planned({ date: "2027-02-02" }), "7a", "7b", true],

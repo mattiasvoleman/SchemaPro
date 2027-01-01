@@ -3978,6 +3978,27 @@ describe('UsersService', () => {
     });
   });
 
+  describe('the people list says a planned start', () => {
+    const pupil = (id: string, studentGroupId: string | null) => ({
+      id, role: 'STUDENT', firstName: 'Nora', lastName: 'Ny', email: null, phone: null, isActive: true, studentGroupId, invitedAt: null, teaches: false,
+      adultDate: null, pupilChanges: [{ date: new Date('2099-03-15T00:00:00Z'), studentGroup: { name: '7B' } }],
+    });
+
+    it('where the pupil is in no class, and from a waiting start alone', async () => {
+      tx.user.findMany.mockResolvedValue([pupil('n', null), pupil('c', 'g-7a')]);
+      const people = await service.list(testUser());
+      expect(people.map((person) => (person as { start?: unknown }).start)).toEqual([{ date: '2099-03-15', className: '7B' }, undefined]);
+      expect(people.every((person) => !('pupilChanges' in person))).toBe(true);
+      expect(tx.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          select: expect.objectContaining({
+            pupilChanges: { where: { kind: 'START', doneAt: null, refusedAt: null, studentGroupId: { not: null } }, select: { date: true, studentGroup: { select: { name: true } } } },
+          }),
+        }),
+      );
+    });
+  });
+
   describe('the people lists carry whether an administrator teaches', () => {
     const row = (overrides: Record<string, unknown> = {}) => ({
       id: 'p1', role: 'SCHOOL_ADMIN', firstName: 'Ola', lastName: 'Rektor', email: 'ola@example.test', phone: null,
@@ -4005,7 +4026,7 @@ describe('UsersService', () => {
       // Everybody but a pupil who is only placed in a läsår that has not started.
       expect(tx.user.groupBy).toHaveBeenCalledWith({
         by: ['role', 'teaches'],
-        where: { OR: [{ studentGroupId: null }, { studentGroup: { academicYear: { OR: [{ isActive: true }, { startDate: { lte: expect.any(Date) } }] } } }] },
+        where: { OR: [{ studentGroupId: null }, { studentGroup: { academicYear: { OR: [{ isActive: true }, { startDate: { lte: expect.any(Date) } }] } } }], NOT: { pupilChanges: { some: { kind: 'START', doneAt: null, date: { gt: expect.any(Date) } } } } },
         _count: { _all: true },
       });
     });
