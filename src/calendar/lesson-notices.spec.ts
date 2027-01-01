@@ -107,17 +107,18 @@ describe('substituteWeeks', () => {
     { lesson: wednesday, recipients: ['ada', 'bo', 'guardian'] },
   ];
 
-  it('names no child in the e-mail: lessons that are not about the same children add that the schedule shows which', () => {
+  it('names no child in the e-mail: lessons that are not about the same children end with the schedule showing which', () => {
     const { notices } = substituteWeeks({ told: ofChildren, named, timezone: TZ, idempotencyKey: 'key' });
     const guardians = notices.find((notice) => notice.userIds.includes('guardian'))!;
-    expect(guardians.email!.body).toBe(`${lines}\n\nSchemat i Rastra Schema visar vilket barn varje lektion gäller.${see}`);
+    // In place of the usual last line, never beside it.
+    expect(guardians.email!.body).toBe(`${lines}\n\nSchemat i Rastra Schema visar vilket barn varje lektion gäller.`);
     // The names are for Rastra: before the notice, from the row's `children`.
     expect(guardians.children!.get('guardian')!.map((child) => child.id)).toEqual(['ada', 'bo']);
     // The child's own notice is about the child alone.
     expect(notices.find((notice) => notice.userIds.includes('ada'))!.email!.body).toBe(`${lines}${see}`);
   });
 
-  it('adds nothing when every lesson is about the same children', () => {
+  it('ends as usual when every lesson is about the same children', () => {
     const both = [monday, wednesday].map((one) => ({ lesson: one, recipients: ['ada', 'bo', 'guardian'] }));
     const { notices } = substituteWeeks({ told: both, named, timezone: TZ, idempotencyKey: 'key' });
     expect(notices).toHaveLength(1);

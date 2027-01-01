@@ -117,8 +117,7 @@ export function substituteWeeks<L extends WeekLessonNamed>(options: {
         body:
           `${count} lektioner har vikarie vecka ${week.week}:\n\n` +
           week.lessons.map((lesson) => `${lesson.subject.name} ${swedishWhen(lesson.startsAt, timezone)}`).join('\n') +
-          (byChild ? '\n\nSchemat i Rastra Schema visar vilket barn varje lektion gäller.' : '') +
-          '\n\nSe schemat i Rastra Schema.',
+          (byChild ? '\n\nSchemat i Rastra Schema visar vilket barn varje lektion gäller.' : '\n\nSe schemat i Rastra Schema.'),
       },
       idempotencyKey: `${options.idempotencyKey}:WEEK:${week.monday}:CLASS`,
     };
