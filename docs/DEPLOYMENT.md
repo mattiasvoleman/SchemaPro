@@ -3426,6 +3426,8 @@ The three packages with a lockfile (the API at the root, `web/` and `mobile/`) e
 
   While a version the lockfile holds is younger than seven days, a bare `npm update` in that package can stop with `ETARGET`; that is the rule working. From npm 11.18.0, when `npm audit fix` meets the rule it keeps the vulnerable version, says so and exits non-zero. Waiting is the other way: until the fix is seven days old, an entry with an end date in `scripts/security/audit-allowlist.json` keeps the security job green, which is the owner's decision and not a step of the fix. Dependabot's security updates run with `--min-release-age=0` (read in `dependabot-core`, 2026-12-23), so this file does not hold them back: check the publish time of what such a pull request brings in.
 
+**The engine** has no lockfile. `optimization-engine/requirements.txt` names an exact version of every package its image installs, also of those the others bring with them, and the Dockerfile names pip's: Railway builds the image anew on every merge, and an unnamed one would be whatever PyPI held that minute. Nothing here holds pip to an age (pip 26.1 and later has `--uploaded-prior-to P7D`, which the build does not pass), so whoever changes a version reads its upload date on PyPI and takes one at least seven days old (a security fix that cannot wait: alone, with the reason in the pull request). `optimization-engine/tests/test_requirements_pinned.py` fails when a package comes along that the file does not name. The tools CI alone uses (`requirements-dev.txt`) are not pinned, and not in the image.
+
 ## 11. School-account sign-in ("Logga in med skolkonto")
 
 Staff sign in with the account they already have in their organisation's
