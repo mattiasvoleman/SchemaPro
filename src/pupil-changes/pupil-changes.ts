@@ -1,7 +1,7 @@
 /**
  * A change of a pupil's class, or the end of their time at school, planned for a day (PupilChanges, 20270508090000).
- * MOVE: the date is the first day in the class. END: the date is the last day at school, and the change is made the day
- * after. START (a pupil who begins on a day) is E3b's.
+ * START: the date is the pupil's first day, in the class, and the pupil is in no class until then. MOVE: the date is the
+ * first day in the new class. END: the date is the last day at school, and the change is made the day after.
  */
 
 export const PUPIL_CHANGES_JOB = 'pupil-changes';
@@ -18,6 +18,7 @@ export const PUPIL_CHANGE_DATE_OUTSIDE = 'PUPIL_CHANGE_DATE_OUTSIDE';
 export const PUPIL_CHANGE_NEEDS_A_CLASS_NOW = 'PUPIL_CHANGE_NEEDS_A_CLASS_NOW';
 export const PUPIL_CHANGE_ALREADY_IN_CLASS = 'PUPIL_CHANGE_ALREADY_IN_CLASS';
 export const PUPIL_CHANGE_ENDS_BEFORE_IT_STARTS = 'PUPIL_CHANGE_ENDS_BEFORE_IT_STARTS';
+export const PUPIL_CHANGE_START_HAS_A_CLASS = 'PUPIL_CHANGE_START_HAS_A_CLASS';
 
 /** A rule's no when the change is made: kept on the row (refusedCode), which the job then leaves for a person. */
 export const PUPIL_CHANGE_CLASS_GONE = 'PUPIL_CHANGE_CLASS_GONE';
@@ -38,6 +39,7 @@ export const PUPIL_CHANGE_MESSAGES: Record<string, string> = {
   [PUPIL_CHANGE_NEEDS_A_CLASS_NOW]: 'A class change is planned for a pupil who is in a class this läsår.',
   [PUPIL_CHANGE_ALREADY_IN_CLASS]: 'The pupil is already in that class.',
   [PUPIL_CHANGE_ENDS_BEFORE_IT_STARTS]: 'The last day at school is before the day of the class change.',
+  [PUPIL_CHANGE_START_HAS_A_CLASS]: 'A start is planned for a pupil who is in no class.',
   [PUPIL_CHANGE_CLASS_GONE]: 'The class no longer exists.',
   [PUPIL_CHANGE_CLASS_NOT_THIS_YEAR]: 'The class is not in the active läsår.',
 };

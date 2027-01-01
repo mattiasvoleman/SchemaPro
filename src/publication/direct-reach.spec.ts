@@ -140,7 +140,7 @@ describe('DirectReachService', () => {
     });
     // Only active pupils are counted, by role: no list, no name.
     expect(tx['user']!['count']).toHaveBeenCalledWith({
-      where: { role: 'STUDENT', isActive: true, email: { not: null }, OR: [{ studentGroupId: null }, { studentGroup: { academicYear: { OR: [{ isActive: true }, { startDate: { lte: expect.any(Date) } }] } } }] },
+      where: { role: 'STUDENT', isActive: true, email: { not: null }, OR: [{ studentGroupId: null }, { studentGroup: { academicYear: { OR: [{ isActive: true }, { startDate: { lte: expect.any(Date) } }] } } }], NOT: { pupilChanges: { some: { kind: 'START', doneAt: null, date: { gt: expect.any(Date) } } } } },
     });
   });
 
@@ -183,7 +183,7 @@ describe('DirectReachService', () => {
     answers('DIRECT', [row()], 5);
     await service.read(testUser({ schoolId: SCHOOL }));
     expect(tx['user']!['count']).toHaveBeenCalledWith({
-      where: { role: 'STUDENT', isActive: true, email: { not: null }, OR: [{ studentGroupId: null }, { studentGroup: { academicYear: { OR: [{ isActive: true }, { startDate: { lte: expect.any(Date) } }] } } }] },
+      where: { role: 'STUDENT', isActive: true, email: { not: null }, OR: [{ studentGroupId: null }, { studentGroup: { academicYear: { OR: [{ isActive: true }, { startDate: { lte: expect.any(Date) } }] } } }], NOT: { pupilChanges: { some: { kind: 'START', doneAt: null, date: { gt: expect.any(Date) } } } } },
     });
     const guardians = (tx.$queryRaw.mock.calls as Array<[{ sql?: string }]>).map(([query]) => query.sql ?? '').find((text) => /GuardianStudents/.test(text));
     expect(guardians).toMatch(/g\."email" IS NOT NULL/);

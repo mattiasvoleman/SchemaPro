@@ -274,6 +274,7 @@
       "PUBLIC_LINK_NOT_FOUND": "The link no longer exists.",
       "PUBLIC_SCHEDULE_NOT_FOUND": "The timetable does not exist.",
       "PUPIL_CHANGE_ALREADY_IN_CLASS": "The student is already in that class.",
+      "PUPIL_CHANGE_START_HAS_A_CLASS": "A first day is planned for a student who is in no class.",
       "PUPIL_CHANGE_CLASS_GONE": "The class no longer exists.",
       "PUPIL_CHANGE_CLASS_NOT_THIS_YEAR": "The class is not in the active school year.",
       "PUPIL_CHANGE_DATE_OUTSIDE": "The day is outside the active school year or has passed. A class change starts tomorrow at the soonest.",
@@ -4971,6 +4972,8 @@
     "passHandedOver": "A substitute takes it",
     "passNoCover": "Left uncovered",
     "passesLoadFailed": "Your break duties could not be loaded. The lessons below are right; try again in a while for the break duties.",
+    "classMove": "From {date} you are in {className}. Until then the timetable shows {current}'s lessons for the days after too.",
+    "classStart": "You start in {className} on {date}. The timetable appears from that day.",
     "upcomingClass": "Class {className} from {date}. The timetable appears once the school has opened the new school year and published it."
   },
   "teacherAttendance": {
@@ -5149,6 +5152,8 @@
       "emptyWeek": "Nothing on the schedule this week.",
       "topic": "Topic",
       "homework": "Homework",
+      "classMove": "From {date} {name} is in {className}. Until then the timetable shows {current}'s lessons for the days after too.",
+      "classStart": "{name} starts in {className} on {date}. The timetable appears from that day.",
       "upcomingClass": "Class {className} from {date}. The timetable appears once the school has opened the new school year and published it."
     },
     "loadFailed": "Your children could not be loaded",

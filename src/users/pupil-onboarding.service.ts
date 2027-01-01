@@ -7,7 +7,7 @@ import { requireSchoolId } from '../common/utils/request-context';
 import { todayInZone } from '../common/utils/time';
 import { PrismaService } from '../database/prisma.service';
 import { ROLLOVER_NOT_ACTIVATED, rostersOfYear } from '../year-rollover/projected-rosters';
-import { placementYearsOf } from './placement';
+import { PLANNED_START, placementYearsOf } from './placement';
 import { readClassGaps, readClassInYear, type ClassGaps } from './pupil-gaps.read';
 import { remainingOf, type OnboardingFacts, type PupilOnboarding } from './pupil-onboarding';
 
@@ -91,6 +91,12 @@ export class PupilOnboardingService {
               select: { studentGroup: { select: { id: true, name: true, halfOfId: true } } },
             });
       const adultFrom = pupil.adultDate ? dayOf(pupil.adultDate.adultFrom) : null;
+      const planned = home
+        ? null
+        : await tx.pupilChange.findFirst({
+            where: { schoolId, studentId, ...PLANNED_START },
+            select: { date: true, studentGroup: { select: { id: true, name: true } } },
+          });
 
       const facts: OnboardingFacts = {
         pupil: {
@@ -115,6 +121,7 @@ export class PupilOnboardingService {
               starts: !home.academicYear.isActive && home.academicYear.startDate.getTime() > now.getTime() ? dayOf(home.academicYear.startDate) : null,
             }
           : null,
+        start: planned?.studentGroup ? { date: dayOf(planned.date), classId: planned.studentGroup.id, className: planned.studentGroup.name } : null,
         year: year && { id: year.id, name: year.name, isActive: year.isActive },
         years: shown.map((row) => ({ id: row.id, name: row.name, isActive: row.isActive })),
         yearClass,

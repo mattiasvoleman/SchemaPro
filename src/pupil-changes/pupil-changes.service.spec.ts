@@ -292,4 +292,77 @@ describe('PupilChangesService', () => {
     expect(tx.pupilChange!.update).not.toHaveBeenCalled();
     expect(tx.user!.update).not.toHaveBeenCalled();
   });
+
+  describe('a start', () => {
+    const start = (date: string): PlanPupilChangeDto => ({ kind: 'START', date, studentGroupId: TO });
+    const classless = { role: 'STUDENT', isActive: true, studentGroupId: null };
+
+    it('is planned for a pupil in no class, from tomorrow, in place of a waiting class change', async () => {
+      const { tx, service, events } = world({ pupil: classless });
+      await service.plan(PUPIL, start('2027-01-13'), admin);
+      expect(events).toEqual(['school lock', 'class lock', 'pupil']);
+      expect(tx.pupilChange!.create).toHaveBeenCalledWith({
+        data: { schoolId: SCHOOL, studentId: PUPIL, kind: 'START', date: day('2027-01-13'), studentGroupId: TO, createdById: admin.userId },
+      });
+    });
+
+    it('is not planned for today, nor for a pupil who is in a class', async () => {
+      await expect(world({ pupil: classless }).service.plan(PUPIL, start('2027-01-12'), admin)).rejects.toMatchObject({
+        response: { code: 'PUPIL_CHANGE_DATE_OUTSIDE' },
+      });
+      const placed = world();
+      await expect(placed.service.plan(PUPIL, start('2027-01-13'), admin)).rejects.toMatchObject({
+        response: { code: 'PUPIL_CHANGE_START_HAS_A_CLASS' },
+      });
+      expect(placed.tx.pupilChange!.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('massflytt from a day', () => {
+    const OTHER = '55555555-5555-4555-8555-555555555555';
+    const HERE = '66666666-6666-4666-8666-666666666666';
+    const ids = [PUPIL, OTHER, HERE].sort();
+    const run = (rows: unknown[], options: { dryRun?: boolean; ending?: string[] } = {}) => {
+      const built = world();
+      const { tx } = built;
+      tx.$queryRaw = jest.fn(async () => rows);
+      tx.studentGroup!.findMany!.mockResolvedValue([
+        { id: FROM, academicYearId: YEAR },
+        { id: TO, academicYearId: YEAR },
+      ]);
+      tx.pupilChange!.findMany!.mockResolvedValue((options.ending ?? []).map((studentId) => ({ studentId })));
+      tx.pupilChange!.createMany!.mockResolvedValue({ count: 0 });
+      return { ...built, answer: built.service.planMoves({ ids, studentGroupId: TO, date: '2027-02-01', dryRun: options.dryRun === true }, admin) };
+    };
+    const pupil = (id: string, over: Record<string, unknown> = {}) => ({ id, role: 'STUDENT', isActive: true, studentGroupId: FROM, ...over });
+
+    it('plans a move for every pupil, and leaves the one who is in the class already', async () => {
+      const { tx, answer } = run([pupil(PUPIL), pupil(OTHER), pupil(HERE, { studentGroupId: TO })]);
+      await expect(answer).resolves.toMatchObject({ applied: true, done: ids, refused: [] });
+      const moved = ids.filter((id) => id !== HERE);
+      expect(tx.pupilChange!.deleteMany).toHaveBeenCalledWith({
+        where: { schoolId: SCHOOL, studentId: { in: moved }, doneAt: null, kind: { in: ['START', 'MOVE'] } },
+      });
+      expect(tx.pupilChange!.createMany).toHaveBeenCalledWith({
+        data: moved.map((studentId) => ({ schoolId: SCHOOL, studentId, kind: 'MOVE', date: day('2027-02-01'), studentGroupId: TO, createdById: admin.userId })),
+      });
+      expect(recordedReads(tx)).toEqual([{ kind: 'PEOPLE', channel: 'WEB', ids: moved }]);
+    });
+
+    it('writes none when one is refused, and says why for each', async () => {
+      const { tx, answer } = run([pupil(PUPIL, { studentGroupId: null }), pupil(OTHER)], { ending: [OTHER] });
+      const result = await answer;
+      expect(result.applied).toBe(false);
+      expect(result.refused.map((refusal) => [refusal.id, refusal.code])).toEqual(
+        ids.map((id) => [id, id === PUPIL ? 'PUPIL_CHANGE_NEEDS_A_CLASS_NOW' : id === OTHER ? 'PUPIL_CHANGE_ENDS_BEFORE_IT_STARTS' : 'BULK_ROW_NOT_FOUND']),
+      );
+      expect(tx.pupilChange!.createMany).not.toHaveBeenCalled();
+      expect(tx.pupilChange!.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('is a dry run that writes nothing', async () => {
+      const { answer } = run([pupil(PUPIL), pupil(OTHER), pupil(HERE)], { dryRun: true });
+      await expect(answer).resolves.toMatchObject({ applied: false, dryRun: true, done: ids, refused: [] });
+    });
+  });
 });

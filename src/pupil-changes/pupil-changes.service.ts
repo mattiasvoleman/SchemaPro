@@ -1,8 +1,9 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { Prisma, type PrismaClient, type PupilChangeKind } from '@prisma/client';
 import { recordRead } from '../access-log/access-log';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { parseUtcDate, toDateString } from '../calendar/publish-days';
+import { bulkTransaction, notFound as rowNotFound, runBulk, uniqueIds, type BulkRefusal, type BulkResult } from '../common/bulk';
 import { holdTheSchoolsPeople, lockGroups } from '../common/lock-order';
 import { rethrowPrismaError } from '../common/utils/prisma-errors';
 import { requireSchoolId, requireUserId } from '../common/utils/request-context';
@@ -12,7 +13,7 @@ import { PrismaService } from '../database/prisma.service';
 import { tellNewMentors } from '../family/leave-notices';
 import { NotificationsService } from '../notifications/notifications.service';
 import { applyPupilChange, type PupilRow } from './apply';
-import type { PlanPupilChangeDto } from './dto/pupil-change.dto';
+import type { BulkPlanMoveDto, PlanPupilChangeDto } from './dto/pupil-change.dto';
 import {
   PUPIL_CHANGE_ALREADY_IN_CLASS,
   PUPIL_CHANGE_CLASS_NOT_THIS_YEAR,
@@ -23,6 +24,7 @@ import {
   PUPIL_CHANGE_NEEDS_AN_ACTIVE_PUPIL,
   PUPIL_CHANGE_NO_ACTIVE_YEAR,
   PUPIL_CHANGE_NOT_FOUND,
+  PUPIL_CHANGE_START_HAS_A_CLASS,
 } from './pupil-changes';
 
 export interface PupilChangeView {
@@ -93,20 +95,20 @@ export class PupilChangesService {
       return await this.prisma.withRls(user, async (tx) => {
         await holdTheSchoolsPeople(tx, schoolId);
         // The class before the pupil, the one order of src/common/lock-order.ts: the plan's row holds both by their keys.
-        if (dto.kind === 'MOVE') await lockGroups(tx, [dto.studentGroupId!], 'SHARE');
+        if (dto.kind !== 'END') await lockGroups(tx, [dto.studentGroupId!], 'SHARE');
         const pupil = await lockPupil(tx, schoolId, studentId);
         if (!pupil) throw new NotFoundException('The requested record does not exist.');
         if (pupil.role !== 'STUDENT' || !pupil.isActive) throw conflict(PUPIL_CHANGE_NEEDS_AN_ACTIVE_PUPIL);
 
-        const year = await tx.academicYear.findFirst({ where: { schoolId, isActive: true }, select: { id: true, endDate: true } });
-        if (!year) throw conflict(PUPIL_CHANGE_NO_ACTIVE_YEAR);
-        const today = todayInZone(await schoolTimezone(tx, schoolId));
-        const date = parseUtcDate(dto.date);
-        // A class change starts tomorrow at the soonest; today can be a pupil's last day.
-        const tooSoon = dto.kind === 'MOVE' ? date <= today : date < today;
-        if (tooSoon || date > year.endDate) throw badRequest(PUPIL_CHANGE_DATE_OUTSIDE);
+        const year = await activeYear(tx, schoolId);
+        const date = await dayWithin(tx, schoolId, year, dto.kind, dto.date);
 
-        const studentGroupId = dto.kind === 'MOVE' ? await classToMoveTo(tx, schoolId, year.id, pupil, dto.studentGroupId!) : null;
+        const studentGroupId =
+          dto.kind === 'END'
+            ? null
+            : dto.kind === 'MOVE'
+              ? await classToMoveTo(tx, schoolId, year.id, pupil, dto.studentGroupId!)
+              : await classToStartIn(tx, schoolId, year.id, pupil, dto.studentGroupId!);
 
         const other = await tx.pupilChange.findFirst({
           where: {
@@ -127,6 +129,81 @@ export class PupilChangesService {
         return waiting(tx, schoolId, studentId);
       });
     } catch (error) {
+      rethrowPrismaError(error);
+    }
+  }
+
+  /**
+   * Massflytt from a day: the same class change planned for many pupils, all or nothing (common/bulk.ts). Each pupil is
+   * judged as the single plan judges them; one who is in the class already is left as they are, as the direct move leaves
+   * them. The plans are written when no row is refused.
+   */
+  async planMoves(dto: BulkPlanMoveDto, user: AuthenticatedUser): Promise<BulkResult> {
+    const schoolId = requireSchoolId(user);
+    const createdById = requireUserId(user);
+    const ids = uniqueIds(dto.ids);
+    const { studentGroupId } = dto;
+    try {
+      return await runBulk(bulkTransaction(this.prisma, user), dto.dryRun === true, async (tx) => {
+        await holdTheSchoolsPeople(tx, schoolId);
+        await lockGroups(tx, [studentGroupId], 'SHARE');
+        const year = await activeYear(tx, schoolId);
+        const date = await dayWithin(tx, schoolId, year, 'MOVE', dto.date);
+        await classThisYear(tx, schoolId, year.id, studentGroupId);
+
+        const rows = await tx.$queryRaw<Array<PupilRow & { id: string }>>`
+          SELECT "id", "role"::text AS "role", "isActive", "studentGroupId"
+            FROM "Users"
+           WHERE "id" = ANY(${ids}::uuid[]) AND "schoolId" = ${schoolId}::uuid
+           ORDER BY "id"
+             FOR NO KEY UPDATE`;
+        const byId = new Map(rows.map((row) => [row.id, row]));
+        const homes = await tx.studentGroup.findMany({
+          where: { schoolId, id: { in: [...new Set(rows.flatMap((row) => (row.studentGroupId ? [row.studentGroupId] : [])))] } },
+          select: { id: true, academicYearId: true },
+        });
+        const yearOf = new Map(homes.map((group) => [group.id, group.academicYearId]));
+        const ending = await tx.pupilChange.findMany({
+          where: { schoolId, studentId: { in: ids }, doneAt: null, kind: 'END', date: { lt: date } },
+          select: { studentId: true },
+        });
+        const endsFirst = new Set(ending.map((row) => row.studentId));
+
+        const refused: BulkRefusal[] = [];
+        const done: string[] = [];
+        const writing: string[] = [];
+        for (const id of ids) {
+          const row = byId.get(id);
+          const code = !row
+            ? null
+            : row.role !== 'STUDENT' || !row.isActive
+              ? PUPIL_CHANGE_NEEDS_AN_ACTIVE_PUPIL
+              : yearOf.get(row.studentGroupId ?? '') !== year.id
+                ? PUPIL_CHANGE_NEEDS_A_CLASS_NOW
+                : row.studentGroupId !== studentGroupId && endsFirst.has(id)
+                  ? PUPIL_CHANGE_ENDS_BEFORE_IT_STARTS
+                  : null;
+          if (!row) refused.push(rowNotFound(id));
+          else if (code) refused.push({ id, code, message: PUPIL_CHANGE_MESSAGES[code]! });
+          else {
+            done.push(id);
+            if (row.studentGroupId !== studentGroupId) writing.push(id);
+          }
+        }
+
+        if (writing.length > 0 && refused.length === 0) {
+          await tx.pupilChange.deleteMany({
+            where: { schoolId, studentId: { in: writing }, doneAt: null, kind: { in: ['START', 'MOVE'] } },
+          });
+          await tx.pupilChange.createMany({
+            data: writing.map((studentId) => ({ schoolId, studentId, kind: 'MOVE' as const, date, studentGroupId, createdById })),
+          });
+          await recordRead(tx, 'PEOPLE', writing, user.channel);
+        }
+        return { done, refused };
+      });
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
       rethrowPrismaError(error);
     }
   }
@@ -190,6 +267,47 @@ async function lockPupil(tx: PrismaClient, schoolId: string, studentId: string):
   return row ?? null;
 }
 
+async function activeYear(tx: PrismaClient, schoolId: string): Promise<{ id: string; endDate: Date }> {
+  const year = await tx.academicYear.findFirst({ where: { schoolId, isActive: true }, select: { id: true, endDate: true } });
+  if (!year) throw conflict(PUPIL_CHANGE_NO_ACTIVE_YEAR);
+  return year;
+}
+
+/** The day of a plan, within the active läsår: a start and a class change from tomorrow, a last day from today. */
+async function dayWithin(
+  tx: PrismaClient,
+  schoolId: string,
+  year: { endDate: Date },
+  kind: 'START' | 'MOVE' | 'END',
+  day: string,
+): Promise<Date> {
+  const today = todayInZone(await schoolTimezone(tx, schoolId));
+  const date = parseUtcDate(day);
+  const tooSoon = kind === 'END' ? date < today : date <= today;
+  if (tooSoon || date > year.endDate) throw badRequest(PUPIL_CHANGE_DATE_OUTSIDE);
+  return date;
+}
+
+/** A class of the active läsår, or the refusal of what the plan names. */
+async function classThisYear(tx: PrismaClient, schoolId: string, yearId: string, studentGroupId: string): Promise<void> {
+  const group = await tx.studentGroup.findFirst({ where: { id: studentGroupId, schoolId }, select: { kind: true, academicYearId: true } });
+  if (!group) throw new NotFoundException('The requested record does not exist.');
+  if (group.kind !== 'CLASS' || group.academicYearId !== yearId) throw badRequest(PUPIL_CHANGE_CLASS_NOT_THIS_YEAR);
+}
+
+/** The class a START names: a class of the active läsår, for a pupil who is in no class. */
+async function classToStartIn(
+  tx: PrismaClient,
+  schoolId: string,
+  yearId: string,
+  pupil: PupilRow,
+  studentGroupId: string,
+): Promise<string> {
+  await classThisYear(tx, schoolId, yearId, studentGroupId);
+  if (pupil.studentGroupId !== null) throw conflict(PUPIL_CHANGE_START_HAS_A_CLASS);
+  return studentGroupId;
+}
+
 /** The class a MOVE names: a class of the active läsår, other than the one the pupil is in, from one of that läsår. */
 async function classToMoveTo(
   tx: PrismaClient,
@@ -198,9 +316,7 @@ async function classToMoveTo(
   pupil: PupilRow,
   studentGroupId: string,
 ): Promise<string> {
-  const group = await tx.studentGroup.findFirst({ where: { id: studentGroupId, schoolId }, select: { kind: true, academicYearId: true } });
-  if (!group) throw new NotFoundException('The requested record does not exist.');
-  if (group.kind !== 'CLASS' || group.academicYearId !== yearId) throw badRequest(PUPIL_CHANGE_CLASS_NOT_THIS_YEAR);
+  await classThisYear(tx, schoolId, yearId, studentGroupId);
   const home = pupil.studentGroupId
     ? await tx.studentGroup.findFirst({ where: { id: pupil.studentGroupId, schoolId }, select: { academicYearId: true } })
     : null;

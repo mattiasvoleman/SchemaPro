@@ -4005,7 +4005,7 @@ describe('UsersService', () => {
       // Everybody but a pupil who is only placed in a läsår that has not started.
       expect(tx.user.groupBy).toHaveBeenCalledWith({
         by: ['role', 'teaches'],
-        where: { OR: [{ studentGroupId: null }, { studentGroup: { academicYear: { OR: [{ isActive: true }, { startDate: { lte: expect.any(Date) } }] } } }] },
+        where: { OR: [{ studentGroupId: null }, { studentGroup: { academicYear: { OR: [{ isActive: true }, { startDate: { lte: expect.any(Date) } }] } } }], NOT: { pupilChanges: { some: { kind: 'START', doneAt: null, date: { gt: expect.any(Date) } } } } },
         _count: { _all: true },
       });
     });

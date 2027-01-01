@@ -274,6 +274,7 @@
       "PUBLIC_LINK_NOT_FOUND": "Länken finns inte längre.",
       "PUBLIC_SCHEDULE_NOT_FOUND": "Schemat finns inte.",
       "PUPIL_CHANGE_ALREADY_IN_CLASS": "Eleven går redan i den klassen.",
+      "PUPIL_CHANGE_START_HAS_A_CLASS": "En startdag planeras för en elev som inte går i någon klass.",
       "PUPIL_CHANGE_CLASS_GONE": "Klassen finns inte längre.",
       "PUPIL_CHANGE_CLASS_NOT_THIS_YEAR": "Klassen hör inte till det aktiva läsåret.",
       "PUPIL_CHANGE_DATE_OUTSIDE": "Dagen ligger utanför det aktiva läsåret eller har passerat. Ett klassbyte börjar tidigast i morgon.",
@@ -4971,6 +4972,8 @@
     "passHandedOver": "Vikarie tar passet",
     "passNoCover": "Utan ersättare",
     "passesLoadFailed": "Dina rastvaktspass kunde inte hämtas. Lektionerna nedan stämmer; försök igen om en stund för passen.",
+    "classMove": "Från den {date} går du i {className}. Till dess visas {current}:s lektioner även för dagarna därefter.",
+    "classStart": "Du börjar i {className} den {date}. Schemat visas från den dagen.",
     "upcomingClass": "Klass {className} från {date}. Schemat visas när skolan har öppnat det nya läsåret och publicerat schemat."
   },
   "teacherAttendance": {
@@ -5149,6 +5152,8 @@
       "emptyWeek": "Inget på schemat den här veckan.",
       "topic": "Ämne",
       "homework": "Läxa",
+      "classMove": "Från den {date} går {name} i {className}. Till dess visas {current}:s lektioner även för dagarna därefter.",
+      "classStart": "{name} börjar i {className} den {date}. Schemat visas från den dagen.",
       "upcomingClass": "Klass {className} från {date}. Schemat visas när skolan har öppnat det nya läsåret och publicerat schemat."
     },
     "loadFailed": "Dina barn kunde inte hämtas",
