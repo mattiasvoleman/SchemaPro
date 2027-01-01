@@ -10276,7 +10276,7 @@ No migration.
 | Page | Read |
 | --- | --- |
 | `/student` | `GET /api/v1/family/schedule` with the pupil's own id, as the app. The class history, the day's moves and replacing groups apply, and teachers are named as the school chose for Schemavisaren. Ämne och läxa under the week come from the same answer. |
-| `/student/attendance` | `GET /api/v1/attendance/mine`: the latest 200 marks, each with the lesson's day, start and end (HH:MM on the school's clock, as `family/schedule`) and subject and nothing else of the mark, and the day the school has purged before. |
+| `/student/attendance` | Until section 83: `GET /api/v1/attendance/mine`: the latest 200 marks, each with the lesson's day, start and end (HH:MM on the school's clock, as `family/schedule`) and subject and nothing else of the mark, and the day the school has purged before. |
 
 A pupil pages `family/schedule` back to the first week of the active läsår, on the web and in the app; a guardian and an administrator from last week as before. The class's lessons, lunch and rasts are shown from the day the class history has the pupil in the class, so earlier weeks can be empty of them. Both new reads are of the caller's own data and write no row in the read log. `/student` and `/student/attendance` send anyone who is not a pupil to their own start page.
 
@@ -10313,3 +10313,29 @@ The migration stays. Revert the code of the merge (`student-attendance.service.t
 ### 77.4 Tests
 
 `src/attendance/student-attendance.service.spec.ts` and `test/student-attendance.e2e-spec.ts`. On a real database: section 690 of `scripts/test/rls-policies.sql` (who gets what, the 200 latest and their order, PostgREST's role) with sections 126 and 127, and `scripts/test/probe-elevens-narvaro.ts`, run by the adapter probe.
+
+## 83. A pupil sees their whole läsår of attendance
+
+Migration `20270505090000_elevens_narvaro_for_en_period`.
+
+### 83.1 The rule
+
+`/student/attendance` shows a läsår by months, as the guardian's page does: excused and unexcused minutes, late arrivals, the days with an absence or a late arrival, and the attendance rate of the läsår. Every figure says how many marked lessons it is counted on. A lesson nobody has marked is not in the answer, and the page says so.
+
+`GET /api/v1/attendance/mine/year` answers it, for a pupil about themselves. `yearId` chooses the läsår; without it the running one is shown, or the latest that has ended. A pupil may choose among the läsår that have begun and that their class history has them in; any other is a 404.
+
+`app.pupil_own_attendance_between(from, to)` answers the marks: a signed-in, active pupil's own, on the lessons held in the period, without a limit. The marks nobody has taken and the lessons that were not held are left out. It takes no person, and it is the API role's to execute.
+
+`GET /api/v1/attendance/mine` and `app.pupil_own_attendance()` stay for a page that was open when the release came.
+
+### 83.2 Order
+
+Apply the migration before merging. It adds one function, changes no row and locks no table, and the running API does not call it. A web that is ahead of the API shows the attendance page's *could not be read* until the API has the route.
+
+### 83.3 Rollback
+
+Revert the merge. The function can stay, unused; to remove it: `DROP FUNCTION app.pupil_own_attendance_between(date, date);`.
+
+### 83.4 Tests
+
+`src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `web/app/[locale]/(app)/student/attendance/page.test.tsx` and `web/lib/own-attendance.contract.test.ts`. On a real database: section 690 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-elevens-narvaro.ts` (en4, en5), run by the adapter probe.

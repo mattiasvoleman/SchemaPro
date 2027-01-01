@@ -23,7 +23,6 @@ import type {
   RoomType,
   AcademicYear,
   AttendanceRecordRow,
-  OwnAttendance,
   AvailabilityConstraint,
   BreakKind,
   CalendarLessonRow,
@@ -682,14 +681,6 @@ export function useTeacherLessons(teacherId: string, fromDate: string, toDate: s
         .map((row) => ({ ...row.lesson, assignmentRole: row.role }))
         .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
     },
-  });
-}
-
-export function useStudentAttendance() {
-  return useQuery({
-    queryKey: ["studentAttendance"],
-    // Through the gateway: whose marks they are is the token's to say.
-    queryFn: () => api.get<OwnAttendance>("/api/v1/attendance/mine"),
   });
 }
 

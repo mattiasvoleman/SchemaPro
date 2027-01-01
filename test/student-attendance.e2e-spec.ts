@@ -2,7 +2,7 @@ import request from 'supertest';
 import { asUser, createTestApp, type TestHarness } from './utils/test-app';
 
 /**
- * GET /api/v1/attendance/mine over HTTP: who may ask, and that nothing in the
+ * GET /api/v1/attendance/mine and .../mine/year over HTTP: who may ask, and that nothing in the
  * request says whose marks are read. That the database answers a pupil their
  * own marks alone is the RLS suite's and the adapter probe's, against Postgres.
  */
@@ -43,8 +43,25 @@ describe('the pupil’s own attendance (e2e)', () => {
     expect(markCalls()[0]).toHaveLength(1);
   });
 
+  it('answers a läsår of the pupil’s own, and refuses a request that names a person or something that is no läsår', async () => {
+    const student = asUser({ role: 'STUDENT' as never, userId: PUPIL, schoolId: SCHOOL });
+    const year = (query = '') => request(http()).get(`/api/v1/attendance/mine/year${query}`).set('x-test-user', student);
+    harness.tx.$queryRaw.mockImplementation((text: TemplateStringsArray) => Promise.resolve(String(text).includes('school_today') ? [{ today: '2026-11-03' }] : []));
+    harness.tx.academicYear.findMany.mockResolvedValue([]);
+    harness.tx.academicYear.findFirst.mockResolvedValue(null);
+    const response = await year().expect(200);
+    expect(response.body).toEqual({ year: null, years: [], purgedBefore: null, marked: 0, attended: 0, months: [] });
+    expect(response.headers['cache-control']).toBe('private, no-store');
+    await year(`?yearId=${OTHER}`).expect(404);
+    harness.prisma.withRls.mockClear();
+    await year(`?studentId=${OTHER}`).expect(400);
+    await year('?yearId=2026').expect(400);
+    expect(harness.prisma.withRls).not.toHaveBeenCalled();
+  });
+
   it.each(['GUARDIAN', 'TEACHER', 'SCHOOL_ADMIN'])('refuses a %s with 403 before reading anything', async (role) => {
     await get(asUser({ role: role as never, schoolId: SCHOOL })).expect(403);
+    await request(http()).get('/api/v1/attendance/mine/year').set('x-test-user', asUser({ role: role as never, schoolId: SCHOOL })).expect(403);
     // No transaction at all: the one door to the database, whatever the read would have been called.
     expect(harness.prisma.withRls).not.toHaveBeenCalled();
   });

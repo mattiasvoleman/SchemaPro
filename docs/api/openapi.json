@@ -3619,6 +3619,61 @@
         ]
       }
     },
+    "/api/v1/attendance/mine/year": {
+      "get": {
+        "tags": [
+          "StudentAttendance"
+        ],
+        "operationId": "StudentAttendanceController_mineOfYear",
+        "parameters": [
+          {
+            "name": "yearId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/SchoolId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-roles": [
+          "STUDENT"
+        ]
+      }
+    },
     "/api/v1/attendance/missing": {
       "get": {
         "tags": [

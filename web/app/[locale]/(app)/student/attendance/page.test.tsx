@@ -1,13 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import sv from "@/messages/sv.json";
 import { api } from "@/lib/api";
-import type { OwnAttendance } from "@/lib/types";
+import type { OwnAttendanceYear } from "@/lib/own-attendance";
 import StudentAttendancePage from "./page";
 
-/** The pupil's own attendance, drawn from the gateway's one answer (GET /api/v1/attendance/mine). */
+/** The pupil's own attendance, drawn from the gateway's one answer (GET /api/v1/attendance/mine/year). */
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
@@ -21,20 +22,27 @@ vi.mock("@/utils/supabase/client", () => ({
 }));
 const get = api.get as unknown as Mock;
 
-const lesson = (date: string, subject: string) => ({
-  date,
-  start: "08:00",
-  end: "08:45",
-  subject,
-});
+const NOW = { id: "y1", name: "2026/2027" };
+const THEN = { id: "y0", name: "2025/2026" };
+const lesson = (subject: string, mark: "ABSENT" | "EXCUSED" | "LATE", start = "08:00", end = "08:45") => ({ start, end, subject, mark, cover: null });
 
-const answer = (over: Partial<OwnAttendance> = {}): OwnAttendance => ({
+const answer = (over: Partial<OwnAttendanceYear> = {}): OwnAttendanceYear => ({
+  year: { ...NOW, from: "2026-08-17", to: "2026-11-03" },
+  years: [NOW],
   purgedBefore: null,
-  records: [
-    { status: "PRESENT", lesson: lesson("2026-10-20", "Matematik") },
-    { status: "LATE", lesson: lesson("2026-10-19", "Svenska") },
-    { status: "ABSENT", lesson: null },
-    { status: "UNKNOWN", lesson: lesson("2026-10-16", "Engelska") },
+  marked: 60,
+  attended: 57,
+  months: [
+    {
+      month: "2026-11",
+      lessons: 10,
+      unreported: 0,
+      sums: { excusedMinutes: 0, unexcusedMinutes: 45, lateCount: 1 },
+      days: [
+        { date: "2026-11-02", sums: { excusedMinutes: 0, unexcusedMinutes: 45, lateCount: 1 }, lessons: [lesson("Matematik", "ABSENT"), lesson("Svenska", "LATE", "09:00", "09:40")] },
+      ],
+    },
+    { month: "2026-10", lessons: 1, unreported: 0, sums: { excusedMinutes: 0, unexcusedMinutes: 0, lateCount: 0 }, days: [] },
   ],
   ...over,
 });
@@ -50,48 +58,88 @@ function renderPage() {
   );
 }
 
+const month = (name: string) => screen.getByRole("heading", { level: 2, name }).closest("section")!;
+
 beforeEach(() => vi.resetAllMocks());
 
 describe("/student/attendance", () => {
-  it("lists the marks as they came, with the lesson's day and subject, and a dash where the lesson is not said", async () => {
+  it("asks for today's läsår and names nobody", async () => {
     get.mockResolvedValue(answer());
     renderPage();
-    const table = await screen.findByRole("table");
-    const rows = within(table).getAllByRole("row").slice(1);
-    expect(rows).toHaveLength(4);
-    expect(rows[0]).toHaveTextContent("tis 20 okt.");
-    // The school's clock as it came: the reader's own zone is not applied to it.
-    expect(rows[0]).toHaveTextContent("08:00–08:45");
-    expect(rows[0]).toHaveTextContent("Matematik");
-    expect(rows[1]).toHaveTextContent("Svenska");
-    expect(within(rows[2]!).getAllByText("—")).toHaveLength(3);
-    expect(get).toHaveBeenCalledWith("/api/v1/attendance/mine");
-    expect(get).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText("Läsåret 2026/2027: 17 augusti 2026 – 3 november 2026")).toBeInTheDocument();
+    expect(get.mock.calls).toEqual([["/api/v1/attendance/mine/year"]]);
+    // One läsår is no choice.
+    expect(screen.queryByRole("group", { name: "Välj läsår" })).not.toBeInTheDocument();
   });
 
-  it("counts present and late of the marks taken, the unhidden and the hidden alike", async () => {
+  it("says the rate with what it is counted on, and that lessons nobody marked are not in it", async () => {
     get.mockResolvedValue(answer());
     renderPage();
-    // PRESENT and LATE of PRESENT, LATE and ABSENT; UNKNOWN is left out.
-    expect(await screen.findByText("67 %")).toBeInTheDocument();
+    expect(await screen.findByText("95 %")).toBeInTheDocument();
+    expect(screen.getByText("57 av 60 registrerade lektioner")).toBeInTheDocument();
+    expect(screen.getByText(/Lektioner utan registrering räknas inte/)).toBeInTheDocument();
     expect(screen.queryByText(/gallrad/)).not.toBeInTheDocument();
   });
 
-  it("says how far the school has purged, over a list and over an empty one", async () => {
+  it("shows each month with its sums, what they rest on and the lessons away or late", async () => {
+    get.mockResolvedValue(answer());
+    renderPage();
+    await screen.findByText("95 %");
+    const november = month("November 2026");
+    // Late is there: one away of ten.
+    expect(november).toHaveTextContent("Du var med på 9 av 10 registrerade lektioner.");
+    expect(november).toHaveTextContent("Ogiltig frånvaro45 min");
+    const day = within(november).getByRole("region", { name: "Måndag 2 november" });
+    expect(within(day).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["08:00–08:45MatematikOgiltig frånvaro", "09:00–09:40SvenskaSen ankomst"]);
+    const october = month("Oktober 2026");
+    expect(october).toHaveTextContent("Du var med på 1 av 1 registrerad lektion.");
+    expect(within(october).queryByRole("listitem")).not.toBeInTheDocument();
+    // The guardian's words about lessons not reported are not the pupil's: the answer does not know of them.
+    expect(document.body).not.toHaveTextContent(/rapporterad/);
+  });
+
+  it("shows an earlier läsår when it is chosen, and keeps the choice while it is fetched", async () => {
+    const user = userEvent.setup();
+    get.mockResolvedValueOnce(answer({ years: [NOW, THEN] }));
+    renderPage();
+    const choice = await screen.findByRole("group", { name: "Välj läsår" });
+    expect(within(choice).getByRole("button", { name: "2026/2027" })).toHaveAttribute("aria-pressed", "true");
+    let settle: (value: OwnAttendanceYear) => void = () => undefined;
+    get.mockReturnValueOnce(new Promise((resolve) => (settle = resolve)));
+    await user.click(within(choice).getByRole("button", { name: "2025/2026" }));
+    expect(get).toHaveBeenLastCalledWith("/api/v1/attendance/mine/year?yearId=y0");
+    // Nothing of the one left stands under the other's name.
+    expect(screen.queryByText("95 %")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "2025/2026" })).toHaveAttribute("aria-pressed", "true");
+    settle(answer({ year: { ...THEN, from: "2025-08-18", to: "2026-06-12" }, years: [NOW, THEN], marked: 4, attended: 2, months: [] }));
+    expect(await screen.findByText("50 %")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "2026/2027" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("says how far the school has purged, over a läsår with marks and over one with none", async () => {
     get.mockResolvedValue(answer({ purgedBefore: "2025-10-12" }));
     const { unmount } = renderPage();
     expect(await screen.findByText(/före 12 oktober 2025/)).toBeInTheDocument();
     unmount();
-    get.mockResolvedValue(answer({ purgedBefore: "2025-10-12", records: [] }));
+    get.mockResolvedValue(answer({ purgedBefore: "2025-10-12", marked: 0, attended: 0, months: [] }));
     renderPage();
-    expect(await screen.findByText(/före 12 oktober 2025/)).toBeInTheDocument();
-    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 2, name: "Ingen närvaro registrerad" })).toBeInTheDocument();
+    expect(screen.getByText(/före 12 oktober 2025/)).toBeInTheDocument();
+    expect(screen.queryByText("Närvarograd")).not.toBeInTheDocument();
   });
 
-  it("says when the read failed", async () => {
-    get.mockRejectedValue(new Error("network"));
+  it("says when the school has had no läsår yet", async () => {
+    get.mockResolvedValue(answer({ year: null, years: [], marked: 0, attended: 0, months: [] }));
     renderPage();
-    expect(await screen.findByRole("heading", { level: 2 })).toBeInTheDocument();
-    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 2, name: "Inget läsår att visa" })).toBeInTheDocument();
+  });
+
+  it("says when the read failed, and asks again when told to", async () => {
+    const user = userEvent.setup();
+    get.mockRejectedValueOnce(new Error("network")).mockResolvedValueOnce(answer());
+    renderPage();
+    expect(await screen.findByRole("heading", { level: 2, name: "Din närvaro kunde inte hämtas" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Försök igen" }));
+    await waitFor(() => expect(screen.getByText("95 %")).toBeInTheDocument());
   });
 });

@@ -331,6 +331,7 @@ export const NOT_FOUND_ANSWERS: ReadonlySet<string> = new Set<string>([
   'StaffingSearchController_proposal',
   'StaffingSearchController_start',
   'StaffingWeekController_weekOfProposal',
+  'StudentAttendanceController_mineOfYear',
   'StudentGroupsController_bulkRemove',
   'StudentGroupsController_bulkUpdate',
   'StudentGroupsController_create',
