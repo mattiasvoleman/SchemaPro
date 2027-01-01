@@ -75,7 +75,10 @@ async function main(): Promise<void> {
 
     const [klass] = (await q<{ id: string }>(`SELECT id FROM "StudentGroups" WHERE "schoolId" = $1 ORDER BY name LIMIT 1`, [school])) as [{ id: string }];
     const pupil = await one<string>(`SELECT id FROM "Users" WHERE "studentGroupId" = $1 ORDER BY email LIMIT 1`, [klass.id]);
-    const month = `${last.slice(0, 7)}-01`;
+    // The month with the most school days of those written: the month of the latest day holds one day early in a month, too few to tell the forms apart.
+    const perMonth = new Map<string, number>();
+    for (const day of days) perMonth.set(day.slice(0, 7), (perMonth.get(day.slice(0, 7)) ?? 0) + 1);
+    const month = `${[...perMonth.entries()].sort((a, b) => b[1] - a[1])[0]![0]}-01`;
     const yesterday = await one<string>(`SELECT ((now() AT TIME ZONE 'Europe/Stockholm')::date - 1)::text`);
 
     /** What a call reads and what it answers, each in a savepoint of its own: a count that writes starts from the same rows every time. */
@@ -107,6 +110,12 @@ async function main(): Promise<void> {
     ];
 
     await q(`DELETE FROM pg_statistic WHERE starelid = ANY (SELECT format('public.%I', t)::regclass FROM unnest($1::text[]) t)`, [TABLES]);
+    // The sizes the planner scales from are not statistics of their own: what an earlier run, probe or autovacuum left in pg_class decides the plan (rows 0 with pages
+    // left over estimates every table at one row). Both as a table never analyzed has them. Transactional, and ANALYZE below writes into the new row versions, so
+    // the rollback also takes back what ANALYZE would otherwise leave in place.
+    // First the lock that keeps autovacuum out: it waits for the row this updates while it holds the lock ANALYZE needs, a deadlock otherwise.
+    await q(`LOCK TABLE ${TABLES.map((t) => `"${t}"`).join(', ')} IN SHARE UPDATE EXCLUSIVE MODE`);
+    await q(`UPDATE pg_class SET reltuples = -1, relpages = 0, relallvisible = 0 WHERE oid = ANY (SELECT format('public.%I', t)::regclass FROM unnest($1::text[]) t)`, [TABLES]);
     const without = [];
     for (const door of DOORS) without.push(await run(door.call, door.values, door.asAdmin, door.left));
     await q(`ANALYZE ${TABLES.map((t) => `"${t}"`).join(', ')}`);
