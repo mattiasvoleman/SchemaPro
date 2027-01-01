@@ -390,6 +390,8 @@ export interface Person {
   teaches?: boolean;
   /** The day a pupil is of age (PupilAdultDates, YYYY-MM-DD): GET /users answers an administrator with it. */
   adultFrom?: string | null;
+  /** A pupil in no class whose first day is planned: the day (YYYY-MM-DD) and the class. Only where there is one. */
+  start?: { date: string; className: string };
 }
 
 /** A parallel block of one läsår: "Språkval åk 7". Its posts carry its id. */
@@ -1371,6 +1373,8 @@ export interface ActivationPreview {
   inLaterYear: number;
   otherOrNone: number;
   inactiveUntouched: number;
+  /** Planned class changes and ends that wait; the class changes are not made once this year is active. */
+  plannedChanges?: { classChanges: number; ends: number };
   problems: ActivationProblem[];
   blocking: boolean;
   planHash: string;

@@ -39,6 +39,7 @@ import {
   type TemplateFields,
   type TemplatePairing,
 } from './restore-calendar';
+import { taughtChange, tellTeachers } from './teacher-notices';
 import { clearTrayNotes, noteTrayRows, takeTrayRows, trayWeeksOf, trayWouldTakeAny, type CalendarWeeks, type TrayHold } from './tray-rows';
 import { reconcilableRowsSql } from './propagate-template';
 import { putLessonsBack, type LessonAsHeld } from '../publication/draft-discard';
@@ -472,7 +473,7 @@ export class ScheduleVersionsService {
     // Passes the restore's move left with nobody because a day's decision keeps the new teacher off them (Direkt: Utkast writes no row).
     let leftOpen = 0;
     if (mode === 'DIRECT') {
-      ({ joinedHalves, leftOpen, ...calendar } = await this.replaceCarryingCalendar(tx, version, rows, accepted));
+      ({ joinedHalves, leftOpen, ...calendar } = await this.replaceCarryingCalendar(tx, version, rows, accepted, user.userId));
     } else {
       ({ joinedHalves, ...masters } = await this.replaceKeepingIds(tx, version, rows));
     }
@@ -537,6 +538,7 @@ export class ScheduleVersionsService {
     version: { id: string; schoolId: string; academicYearId: string; createdAt: Date },
     rows: ReadonlyArray<RestoreRow>,
     accepted: RestoreAcceptance,
+    actorId: string | undefined,
   ): Promise<RestoredCalendar & { joinedHalves: number; leftOpen: number }> {
     // The lessons are held since the restore began (replaceWithVersion), before they are read and before a row moves: a publication in Direkt takes no lock on the year (restore-calendar.ts).
     const read = await readYearLessons(tx, version.academicYearId);
@@ -636,6 +638,21 @@ export class ScheduleVersionsService {
       ...[...swept.lessons, ...since.lessons].map((id) => currentOf.get(id)!),
     ];
     const told = await tellFamilies(tx, this.notifications, version.schoolId, reached);
+    // The lessons' teachers too, before and after (teacher-notices.ts): of halves that were put together, whoever held any of them.
+    const heldBefore = new Map(bandedRuns.map((run) => [run.first.id, [run.first, ...run.later].flatMap((half) => [half.teacherId, half.coTeacherId])]));
+    await tellTeachers(tx, this.notifications, {
+      schoolId: version.schoolId,
+      actorId,
+      changes: [
+        ...pairing.from.flatMap((match, index) => {
+          if (match === null || match.exact || !reachedNow.has(match.id)) return [];
+          const before = currentOf.get(match.id)!;
+          return [taughtChange(match.id, restored[index]!, [before.teacherId, before.coTeacherId])];
+        }),
+        ...band.reachedBy.map((lesson) => taughtChange(lesson.id, lesson, heldBefore.get(lesson.id))),
+        ...[...swept.lessons, ...since.lessons].map((id) => taughtChange(id, currentOf.get(id)!)),
+      ],
+    });
 
     // What the restore put on the board and the calendar does not have (asked after the moves: a lesson lifted from the tray may have rows that followed it).
     const lifted = pairing.from.flatMap((match, index) => (match !== null && !restored[index]!.isParked && currentOf.get(match.id)!.isParked ? [match.id] : []));

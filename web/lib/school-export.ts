@@ -42,6 +42,8 @@ export interface SubjectAccessAnswer {
   subjectIsMarked: boolean;
   relatedIncluded: number;
   relatedHeldOut: number;
+  /** A planned last day at school waits for a pupil of the extract. */
+  plannedLastDay: boolean;
 }
 
 /**

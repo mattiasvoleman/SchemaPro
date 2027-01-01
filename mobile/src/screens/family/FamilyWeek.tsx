@@ -57,6 +57,8 @@ const VIEW_LABELS = { today: 'childSchedule.today', week: 'childSchedule.week', 
 export interface FamilyWeekProps {
   /** Whose week: a guardian's child, or the pupil themselves. */
   readonly studentId: string;
+  /** The pupil's own week: a planned change is said to them, not about them. */
+  readonly own?: boolean;
   readonly title: string;
   readonly subtitle: string;
   /** Drawn under the title: the guardian's choice of child, or a pupil of age's way to their absence report. */
@@ -70,7 +72,13 @@ export interface FamilyWeekProps {
   readonly ofAgeName?: string;
 }
 
-export function FamilyWeek({ studentId, title, subtitle, selector, reload, comingAsked, listName, ofAgeName }: FamilyWeekProps): React.JSX.Element {
+/** The sentence of a planned change: a move from a class the pupil is in, or a start. */
+function classChangeKey(change: NonNullable<FamilySchedule['classChange']>, own: boolean) {
+  if (change.kind === 'MOVE' && change.currentClassName) return own ? 'childSchedule.classMoveOwn' : 'childSchedule.classMove';
+  return own ? 'childSchedule.classStartOwn' : 'childSchedule.classStart';
+}
+
+export function FamilyWeek({ studentId, own, title, subtitle, selector, reload, comingAsked, listName, ofAgeName }: FamilyWeekProps): React.JSX.Element {
   const { colors } = useAppTheme();
   const styles = useStyles();
   const { t, locale } = useI18n();
@@ -253,6 +261,19 @@ export function FamilyWeek({ studentId, title, subtitle, selector, reload, comin
             <View style={styles.body}>
               <Text style={styles.emptyBody}>
                 {t('childSchedule.upcomingClass', { className: shown.upcomingClass.name, date: formatDate(shown.upcomingClass.from, locale) })}
+              </Text>
+            </View>
+          ) : null}
+
+          {view !== 'coming' && shown?.classChange ? (
+            <View style={styles.body}>
+              <Text style={styles.emptyBody}>
+                {t(classChangeKey(shown.classChange, own === true), {
+                  name: shown.student.firstName,
+                  className: shown.classChange.className,
+                  current: shown.classChange.currentClassName ?? '',
+                  date: formatDate(shown.classChange.date, locale),
+                })}
               </Text>
             </View>
           ) : null}

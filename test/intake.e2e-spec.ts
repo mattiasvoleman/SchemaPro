@@ -31,6 +31,7 @@ describe('/api/v1/intake (e2e)', () => {
     harness.tx['user']!['count']!.mockResolvedValue(10);
     harness.tx['teachingRequirement']!['count']!.mockResolvedValue(30);
     harness.tx['teacherEmployment']!['count']!.mockResolvedValue(10);
+    harness.tx['pupilChange']!['count']!.mockResolvedValue(0);
     harness.tx['staffingPolicy']!['findUnique']!.mockResolvedValue(null);
     // What the school has turned on and set up beyond what Generera asks: no row of any of them is "off", as it is for a school that never touched them.
     for (const model of ['lunchSetting', 'absenceWatchSetting', 'ackSetting', 'publicationSettings', 'coverSettings']) {

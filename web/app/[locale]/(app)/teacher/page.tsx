@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useProfile } from "@/components/profile-context";
 import { useRouter } from "@/i18n/navigation";
@@ -21,6 +22,19 @@ import { Page } from "@/components/layout/page";
 import { Notice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/layout/page-header";
 import { WeekSchedule } from "@/components/schedule/week-schedule";
+
+/**
+ * `?week=YYYY-MM-DD` opens the week that day is in: the link of the notice that the schedule has changed. A part of its own, in a
+ * Suspense of its own, so that reading the address keeps the page static; and read again when the address changes, as it does when
+ * the notice is opened from this page.
+ */
+function WeekFromAddress({ onWeek }: { onWeek: (weekStart: Date) => void }) {
+  const day = useSearchParams()?.get("week") ?? null;
+  useEffect(() => {
+    if (day !== null && /^\d{4}-\d{2}-\d{2}$/.test(day) && !Number.isNaN(Date.parse(day))) onWeek(startOfIsoWeek(new Date(`${day}T12:00:00`)));
+  }, [day, onWeek]);
+  return null;
+}
 
 export default function TeacherSchedulePage() {
   const t = useTranslations("schedule");
@@ -117,6 +131,9 @@ export default function TeacherSchedulePage() {
 
   return (
     <Page>
+      <Suspense fallback={null}>
+        <WeekFromAddress onWeek={setWeekStart} />
+      </Suspense>
       <PageHeader title={t("title")} subtitle={t("subtitleTeacher")} />
       {passesQuery.isError ? <Notice tone="warning">{t("passesLoadFailed")}</Notice> : null}
       {/* A failed read is said as one, under the week's own arrows, never

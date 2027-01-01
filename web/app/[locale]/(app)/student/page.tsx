@@ -126,6 +126,15 @@ export default function StudentSchedulePage() {
       {data?.upcomingClass ? (
         <Notice tone="neutral">{t("upcomingClass", { className: data.upcomingClass.name, date: dayWithYear(data.upcomingClass.from, locale) })}</Notice>
       ) : null}
+      {data?.classChange ? (
+        <Notice tone="neutral">
+          {t(data.classChange.kind === "MOVE" && data.classChange.currentClassName ? "classMove" : "classStart", {
+            className: data.classChange.className,
+            current: data.classChange.currentClassName ?? "",
+            date: dayWithYear(data.classChange.date, locale),
+          })}
+        </Notice>
+      ) : null}
       {/* A failed read is said as one, under the week's own arrows, never
           drawn as an empty week. */}
       <WeekSchedule

@@ -2855,6 +2855,37 @@ describe('UsersService', () => {
         expect(told()).toEqual([]);
       });
 
+      it('a dry run says for how many pupils a planned change would go, by what the database left, and writes nothing', async () => {
+        table = [pupil(P1), pupil(P2), pupil(P3)];
+        tx.pupilChange!.findMany!
+          .mockResolvedValueOnce([
+            { id: 'a', studentId: P1 },
+            { id: 'b', studentId: P1 },
+            { id: 'c', studentId: P2 },
+          ])
+          .mockResolvedValueOnce([{ id: 'c' }]);
+
+        const result = await service.bulkUpdateStudents({ ids: [P1, P2, P3], changes: { isActive: false }, dryRun: true }, user);
+
+        // P1 loses two and is one pupil; P2 keeps theirs; P3 had none.
+        expect(result).toEqual({ applied: false, dryRun: true, done: [P1, P2, P3], refused: [], consequences: { plannedChanges: 1 } });
+        expect(tx.pupilChange!.findMany).toHaveBeenNthCalledWith(1, { where: { studentId: { in: [P1, P2, P3] }, doneAt: null }, select: { id: true, studentId: true } });
+        expect(tx.pupilChange!.findMany).toHaveBeenNthCalledWith(2, { where: { id: { in: ['a', 'b', 'c'] } }, select: { id: true } });
+        await expectRolledBack();
+      });
+
+      it('counts no plans when the call writes, and reads none again where there were none', async () => {
+        table = [pupil(P1)];
+        tx.pupilChange!.findMany!.mockResolvedValue([]);
+
+        await service.bulkUpdateStudents({ ids: [P1], changes: { isActive: false }, dryRun: false }, user);
+        expect(tx.pupilChange!.findMany).not.toHaveBeenCalled();
+
+        const dry = await service.bulkUpdateStudents({ ids: [P1], changes: { isActive: false }, dryRun: true }, user);
+        expect(dry).not.toHaveProperty('consequences');
+        expect(tx.pupilChange!.findMany).toHaveBeenCalledTimes(1);
+      });
+
       it('refuses a member of staff, a administrator and a guardian as no pupil, and writes nothing', async () => {
         table = [pupil(P1), staff(TEACHER, 'TEACHER'), staff(P2, 'SCHOOL_ADMIN'), staff(P3, 'GUARDIAN')];
 
@@ -3947,6 +3978,27 @@ describe('UsersService', () => {
     });
   });
 
+  describe('the people list says a planned start', () => {
+    const pupil = (id: string, studentGroupId: string | null) => ({
+      id, role: 'STUDENT', firstName: 'Nora', lastName: 'Ny', email: null, phone: null, isActive: true, studentGroupId, invitedAt: null, teaches: false,
+      adultDate: null, pupilChanges: [{ date: new Date('2099-03-15T00:00:00Z'), studentGroup: { name: '7B' } }],
+    });
+
+    it('where the pupil is in no class, and from a waiting start alone', async () => {
+      tx.user.findMany.mockResolvedValue([pupil('n', null), pupil('c', 'g-7a')]);
+      const people = await service.list(testUser());
+      expect(people.map((person) => (person as { start?: unknown }).start)).toEqual([{ date: '2099-03-15', className: '7B' }, undefined]);
+      expect(people.every((person) => !('pupilChanges' in person))).toBe(true);
+      expect(tx.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          select: expect.objectContaining({
+            pupilChanges: { where: { kind: 'START', doneAt: null, refusedAt: null, studentGroupId: { not: null } }, select: { date: true, studentGroup: { select: { name: true } } } },
+          }),
+        }),
+      );
+    });
+  });
+
   describe('the people lists carry whether an administrator teaches', () => {
     const row = (overrides: Record<string, unknown> = {}) => ({
       id: 'p1', role: 'SCHOOL_ADMIN', firstName: 'Ola', lastName: 'Rektor', email: 'ola@example.test', phone: null,
@@ -3974,7 +4026,7 @@ describe('UsersService', () => {
       // Everybody but a pupil who is only placed in a läsår that has not started.
       expect(tx.user.groupBy).toHaveBeenCalledWith({
         by: ['role', 'teaches'],
-        where: { OR: [{ studentGroupId: null }, { studentGroup: { academicYear: { OR: [{ isActive: true }, { startDate: { lte: expect.any(Date) } }] } } }] },
+        where: { OR: [{ studentGroupId: null }, { studentGroup: { academicYear: { OR: [{ isActive: true }, { startDate: { lte: expect.any(Date) } }] } } }], NOT: { pupilChanges: { some: { kind: 'START', doneAt: null, date: { gt: expect.any(Date) } } } } },
         _count: { _all: true },
       });
     });

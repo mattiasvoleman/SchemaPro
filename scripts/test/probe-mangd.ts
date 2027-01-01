@@ -188,6 +188,8 @@ async function main() {
   /** How many lessons each request asked the people of (what a request tells the classes of, lesson by lesson, before it says it once to each person). */
   const told: number[] = [];
   const people = ['00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000a2'];
+  /** What the two people of the class are told: the lessons' teachers are told of a change too (teacher-notices.ts), by a notice of their own. */
+  const familyNotices = () => sent.filter((notice) => notice.userIds.some((id) => people.includes(id))).map((notice) => [notice.type, notice.userIds]);
   const notifications = {
     childrenToName: async () => new Map(),
     recipientsForLessons: async () => people,
@@ -466,7 +468,7 @@ async function main() {
       assert.deepEqual([sent.length, asked.told], [0, 0], 'a question tells nobody');
       const done = await mass.edit({ items } as never, g.caller);
       assert.equal(done.going, 3);
-      assert.deepEqual(sent.map((notice) => [notice.type, notice.userIds]), [['SCHEDULE_CHANGED', people]], 'one notice for the two people, and not one for each of the three lessons');
+      assert.deepEqual(familyNotices(), [['SCHEDULE_CHANGED', people]], 'one notice for the two people, and not one for each of the three lessons');
       assert.equal(done.told, 2);
       await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-besked`]);
     });
@@ -706,7 +708,7 @@ async function main() {
       const done = await mass.edit({ items: card } as never, k.caller);
       assert.equal(done.going, 2);
       assert.ok(done.lessons.every((lesson) => lesson.card === true));
-      assert.deepEqual(sent.map((notice) => [notice.type, notice.userIds]), [['SCHEDULE_CHANGED', people]], 'one notice for the two people');
+      assert.deepEqual(familyNotices(), [['SCHEDULE_CHANGED', people]], 'one notice for the two people');
       const moved = Number((await owner.query<{ n: string }>(`SELECT count(*) AS n FROM "CalendarLessons" WHERE "schoolId" = $1 AND to_char("startsAt" AT TIME ZONE 'Europe/Stockholm', 'HH24:MI') = '09:00' AND "masterLessonId" = ANY($2::uuid[])`, [k.school, [kid('S1'), kid('S2')]])).rows[0]!.n);
       assert.ok(moved > 0, 'the published lessons followed the card');
       await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-kort`]);

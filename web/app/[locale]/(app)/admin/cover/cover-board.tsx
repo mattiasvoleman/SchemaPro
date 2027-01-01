@@ -91,6 +91,9 @@ const CandidatesDialog = lazy(() =>
 const ProposalDialog = lazy(() =>
   import("./proposal-dialog").then((module) => ({ default: module.ProposalDialog })),
 );
+const WeekProposalDialog = lazy(() =>
+  import("./week-proposal-dialog").then((module) => ({ default: module.WeekProposalDialog })),
+);
 const BulkSubstituteDialog = lazy(() =>
   import("./bulk-substitute-dialog").then((module) => ({ default: module.BulkSubstituteDialog })),
 );
@@ -356,6 +359,8 @@ export function CoverBoard({ initialDate, initialView }: { initialDate: string |
   };
   const dayText = (day: string) =>
     new Date(`${day}T12:00:00`).toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" });
+  const absentName = (lessonId: string, absenceId: string) =>
+    nameOf(items.find((item) => item.lessonId === lessonId && item.absenceId === absenceId)?.absentTeacherId ?? "");
 
   const failed = (error: unknown) => {
     const code = errorCode(error);
@@ -452,6 +457,7 @@ export function CoverBoard({ initialDate, initialView }: { initialDate: string |
   /** The week's rastvaktspass are below the lessons, and only a week shows all of them. */
   const showWeekPasses = () => {
     setSubstituteFor(null);
+    setProposalOpen(false);
     setView("week");
     // The panel is drawn after the week is read.
     setTimeout(() => document.getElementById("cover-passes")?.scrollIntoView({ block: "start" }), 300);
@@ -655,19 +661,17 @@ export function CoverBoard({ initialDate, initialView }: { initialDate: string |
         title={t("title")}
         subtitle={t("subtitle")}
         actions={
-          view === "day" ? (
-            <Button
-              onClick={() => {
-                setProposalMounted(true);
-                setProposalOpen(true);
-              }}
-              disabled={!summary || summary.open === 0}
-              data-writes="DRIFT"
-            >
-              <Sparkles />
-              {t("distributeDay")}
-            </Button>
-          ) : null
+          <Button
+            onClick={() => {
+              setProposalMounted(true);
+              setProposalOpen(true);
+            }}
+            disabled={!summary || summary.open === 0}
+            data-writes="DRIFT"
+          >
+            <Sparkles />
+            {view === "day" ? t("distributeDay") : t("distributeWeek")}
+          </Button>
         }
       />
 
@@ -972,17 +976,29 @@ export function CoverBoard({ initialDate, initialView }: { initialDate: string |
 
       {proposalMounted ? (
         <Suspense fallback={null}>
-          <ProposalDialog
-            open={proposalOpen}
-            onOpenChange={setProposalOpen}
-            date={date}
-            dateText={dayText(date)}
-            lessonText={lessonText}
-            absentName={(lessonId, absenceId) =>
-              nameOf(items.find((item) => item.lessonId === lessonId && item.absenceId === absenceId)?.absentTeacherId ?? "")
-            }
-            nameOf={nameOf}
-          />
+          {view === "day" ? (
+            <ProposalDialog
+              open={proposalOpen}
+              onOpenChange={setProposalOpen}
+              date={date}
+              dateText={dayText(date)}
+              lessonText={lessonText}
+              absentName={absentName}
+              nameOf={nameOf}
+            />
+          ) : (
+            <WeekProposalDialog
+              open={proposalOpen}
+              onOpenChange={setProposalOpen}
+              date={date}
+              week={week}
+              dayText={dayText}
+              lessonText={lessonText}
+              absentName={absentName}
+              nameOf={nameOf}
+              onShowPasses={showWeekPasses}
+            />
+          )}
         </Suspense>
       ) : null}
     </Page>

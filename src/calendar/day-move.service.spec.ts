@@ -227,6 +227,13 @@ describe('DayMoveService.move', () => {
     });
   });
 
+  it('does not tell the teacher who moves their own lesson', async () => {
+    const world = setup();
+    world.user.userId = 'teacher-1';
+    await world.move();
+    expect(world.notifications.notifyUsers).toHaveBeenCalledWith(world.tx, expect.objectContaining({ userIds: ['pupil-1', 'guardian-1', 'teacher-2'] }));
+  });
+
   it('says the board changed for both days, earliest first, and sends the lesson to the apps', async () => {
     const world = setup({ lesson: standing({ date: '2099-03-27', startsAt: at('2099-03-27', '09:00'), endsAt: at('2099-03-27', '10:00') }) });
     await world.move();

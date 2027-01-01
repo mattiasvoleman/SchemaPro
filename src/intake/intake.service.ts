@@ -4,7 +4,8 @@ import { recordRead } from '../access-log/access-log';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { requireSchoolId } from '../common/utils/request-context';
 import { unstaffedRequirementsWhere } from '../staffing/unstaffed-requirements';
-import { placementYearsOf } from '../users/placement';
+import { todayInZone } from '../common/utils/time';
+import { plannedStartFrom, placementYearsOf, startsAfter } from '../users/placement';
 import { pupilsOutsideDivisions, pupilsWithoutHalf, readClassGaps } from '../users/pupil-gaps.read';
 import { PrismaService } from '../database/prisma.service';
 import { assess, sortGapPupils, type IntakeFacts, type IntakeGapPupils, type IntakeView, type Named, type PupilGapCode } from './intake';
@@ -104,6 +105,7 @@ export async function readFacts(
     teachers,
     students,
     studentsWithoutClass,
+    plannedChangesRefused,
     policy,
     lunch,
     lunchServings,
@@ -120,8 +122,10 @@ export async function readFacts(
     tx.rast.count(),
     tx.frameTime.findMany({ select: { minGradeLevel: true, maxGradeLevel: true } }),
     tx.user.count({ where: TEACHES }),
-    tx.user.count({ where: { role: 'STUDENT', isActive: true, ...notYet } }),
-    tx.user.count({ where: { role: 'STUDENT', isActive: true, studentGroupId: null } }),
+    // A pupil whose first day is planned ahead has not started, and one with a planned start is not without a class.
+    tx.user.count({ where: { role: 'STUDENT', isActive: true, ...notYet, NOT: { pupilChanges: { some: startsAfter(new Date()) } } } }),
+    tx.user.count({ where: { role: 'STUDENT', isActive: true, studentGroupId: null, pupilChanges: { none: plannedStartFrom(todayInZone('Europe/Stockholm')) } } }),
+    tx.pupilChange.count({ where: { doneAt: null, refusedAt: { not: null } } }),
     tx.staffingPolicy.findUnique({ where: { schoolId }, select: { unstaffedGeneration: true } }),
     // The switches and settings below are each a row of the school's with no row meaning off (their defaults are all off), and each is
     // read by every administrator: a läsare sees the same as a full administrator. Only the one flag of each is selected.
@@ -162,6 +166,7 @@ export async function readFacts(
     teachers,
     students,
     studentsWithoutClass,
+    plannedChangesRefused,
     unstaffedMode: (policy?.unstaffedGeneration === 'REFUSE' ? 'REFUSE' : 'ALLOW') as IntakeFacts['unstaffedMode'],
     switches: { absenceWatch: watch?.enabled === true, ack: ack?.enabled === true, viewer: viewerOn, sickReport: cover?.teacherSelfReport === true },
   };

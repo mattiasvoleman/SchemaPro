@@ -117,6 +117,10 @@ vi.mock("@/lib/queries", () => ({
 
 /** The classes the page hands the skolenheter card (tested on its own, school-units-card.test.tsx). */
 const unitCard = vi.hoisted(() => ({ classes: [] as Array<{ name: string }> }));
+const arrivals = vi.hoisted(() => ({ byClass: {} as Record<string, number> }));
+vi.mock("@/lib/pupil-change-queries", () => ({
+  useWaitingArrivals: () => ({ data: arrivals }),
+}));
 vi.mock("./school-units-card", () => ({
   SchoolUnitsCard: ({ classes }: { classes: Array<{ name: string }> }) => {
     unitCard.classes = classes;
@@ -592,6 +596,18 @@ describe("Halvklasser: what the placement will not do", () => {
 
     expect(screen.queryByRole("button", { name: "halves.splitTitle(6A)" })).toBeNull();
     expect(screen.getAllByRole("button", { name: "halves.placeTitle(7A)" }).length).toBeGreaterThan(0);
+  });
+
+  it("says how many wait to start in a class before it is deleted (E3a)", async () => {
+    const user = userEvent.setup();
+    arrivals.byClass = { "g-7a": 2 };
+    try {
+      render(<GroupsPage />);
+      await user.click(screen.getByRole("button", { name: "deleteNamed(7A)" }));
+      expect(await screen.findByRole("dialog")).toHaveTextContent("deleteArrivals(2)");
+    } finally {
+      arrivals.byClass = {};
+    }
   });
 
   it("says what goes with a split class, and what a half leaves behind, before deleting", async () => {

@@ -1,5 +1,5 @@
 import { getSupabase } from './supabase';
-import { fetchNotifications, markAllRead } from './notifications';
+import { fetchNoticeDay, fetchNotifications, markAllRead } from './notifications';
 
 jest.mock('./supabase', () => ({ getSupabase: jest.fn() }));
 
@@ -14,7 +14,7 @@ jest.mock('./supabase', () => ({ getSupabase: jest.fn() }));
 function stub(rows: unknown[] | null, error: string | null = null) {
   const calls: Array<[string, unknown[]]> = [];
   const builder: Record<string, unknown> = {};
-  for (const method of ['select', 'eq', 'order', 'limit', 'update', 'is']) {
+  for (const method of ['select', 'eq', 'order', 'limit', 'update', 'is', 'maybeSingle']) {
     builder[method] = (...args: unknown[]) => {
       calls.push([method, args]);
       return builder;
@@ -55,5 +55,26 @@ describe('the inbox', () => {
     stub(null, 'permission denied');
     await expect(fetchNotifications('u-1')).rejects.toThrow('permission denied');
     await expect(markAllRead('u-1')).rejects.toThrow('permission denied');
+  });
+});
+
+describe('the day a notice of a changed schedule names', () => {
+  it.each([
+    ['the day a weekly change first shows', { date: '2027-03-09' }, '2027-03-09'],
+    ['the new time of a lesson moved for its date', { startsAt: '2027-03-10T07:10:00.000Z' }, '2027-03-10'],
+    ['the day a handover of lessons begins', { fromDate: '2027-04-05' }, '2027-04-05'],
+    ['no day at all', { dayOfWeek: 2 }, null],
+    ['a value that is no day', { date: 'tisdag' }, null],
+  ])('is %s', async (_what, meta, day) => {
+    stub({ meta } as unknown as unknown[]);
+    await expect(fetchNoticeDay('n-1')).resolves.toBe(day);
+  });
+
+  it('is none where the row cannot be read, and asks for the row by its id', async () => {
+    stub(null, 'offline');
+    await expect(fetchNoticeDay('n-1')).resolves.toBeNull();
+    const calls = stub(null);
+    await expect(fetchNoticeDay('n-2')).resolves.toBeNull();
+    expect(calls).toEqual([['from', ['Notifications']], ['select', ['meta']], ['eq', ['id', 'n-2']], ['maybeSingle', []]]);
   });
 });

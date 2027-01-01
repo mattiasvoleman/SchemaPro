@@ -406,5 +406,12 @@ describe("a child who has not started yet", () => {
     renderCard();
     expect(await screen.findByText("guardian.schedule.upcomingClass(7A|16 augusti 2027)")).toBeInTheDocument();
   });
+
+  it("says a planned move of the child's by name", async () => {
+    state.answer = () =>
+      Promise.resolve({ ...week(ALVA, "Alva"), classChange: { kind: "MOVE" as const, date: "2027-03-15", className: "7B", currentClassName: "7A" } });
+    renderCard();
+    expect(await screen.findByText("guardian.schedule.classMove(Alva|7B|7A|15 mars 2027)")).toBeInTheDocument();
+  });
 });
 

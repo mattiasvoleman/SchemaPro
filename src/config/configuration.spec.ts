@@ -89,6 +89,7 @@ describe('loadConfiguration', () => {
       // Unset: Kommande's daily summary ticks (and tells nobody until a school turns it on).
       comingDigest: { background: true },
       absenceStats: { background: true },
+      pupilChanges: { background: true },
       // Unset: the reminder pass of Kvittens ticks.
       ack: { background: true },
       // Unset: the pass over the leave requests that wait for consent ticks.
@@ -176,6 +177,12 @@ describe('loadConfiguration', () => {
     expect(loadConfiguration(env({ ACK_BACKGROUND: 'off' })).ack.background).toBe(false);
     expect(loadConfiguration(env({ ACK_BACKGROUND: 'on' })).ack.background).toBe(true);
     expect(loadConfiguration(env({})).ack.background).toBe(true);
+  });
+
+  it('turns the planned changes tick off only for PUPIL_CHANGES_BACKGROUND=off', () => {
+    expect(loadConfiguration(env({ PUPIL_CHANGES_BACKGROUND: 'off' })).pupilChanges.background).toBe(false);
+    expect(loadConfiguration(env({ PUPIL_CHANGES_BACKGROUND: 'on' })).pupilChanges.background).toBe(true);
+    expect(loadConfiguration(env({})).pupilChanges.background).toBe(true);
   });
 
   it('turns the absence stats tick off only for ABSENCE_STATS_BACKGROUND=off', () => {

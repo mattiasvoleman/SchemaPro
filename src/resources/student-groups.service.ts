@@ -38,6 +38,7 @@ import type {
   UpdateStudentGroupDto,
 } from './dto/student-group.dto';
 import { STUDENTS_NOT_ACTIVE, STUDENT_GROUP_NOT_FOUND, SUBJECT_NOT_FOUND } from '../common/problems';
+import { PLANNED_START } from '../users/placement';
 import { HALF_NAMES_NOT_TWO } from '../common/problems';
 
 /** The problem codes of "Dela klassen" and of placing pupils in halves. */
@@ -45,10 +46,47 @@ export const NOT_A_CLASS = 'NOT_A_CLASS';
 export const CLASS_ALREADY_SPLIT = 'CLASS_ALREADY_SPLIT';
 export const GROUP_NAME_TAKEN = 'GROUP_NAME_TAKEN';
 export const NOT_THE_CLASS_HALVES = 'NOT_THE_CLASS_HALVES';
+/** A pupil whose start is planned is put in no teaching group of the active läsår before the day (E3b). */
+export const GROUP_PUPIL_NOT_STARTED = 'GROUP_PUPIL_NOT_STARTED';
 export const PUPIL_IN_TWO_HALVES = 'PUPIL_IN_TWO_HALVES';
 export const PUPIL_NOT_IN_CLASS = 'PUPIL_NOT_IN_CLASS';
 /** The problem code of a class or a half asked to replace a subject (Ersättande grupper). */
 export const REPLACING_GROUP_NOT_A_TEACHING_GROUP = 'REPLACING_GROUP_NOT_A_TEACHING_GROUP';
+
+/**
+ * A pupil whose start is planned is in no teaching group of the active läsår before the day: the lists of the group's lessons
+ * would name somebody who is not here yet (E3b). One who is a member already, by the register's own sync, is left so.
+ * Called with the pupils' rows held, which a plan of a start takes too (pupil-changes.service), so neither passes the other.
+ */
+async function refuseBeforeStart(
+  tx: Prisma.TransactionClient,
+  schoolId: string,
+  groupId: string,
+  studentIds: readonly string[],
+): Promise<void> {
+  if (studentIds.length === 0) return;
+  const waiting = await tx.pupilChange.findMany({
+    where: { schoolId, studentId: { in: [...studentIds] }, ...PLANNED_START },
+    select: { studentId: true, date: true },
+    orderBy: { date: 'asc' },
+  });
+  if (waiting.length === 0) return;
+  const group = await tx.studentGroup.findFirst({ where: { id: groupId, academicYear: { isActive: true } }, select: { id: true } });
+  if (!group) return;
+  const members = await tx.studentGroupMember.findMany({
+    where: { studentGroupId: groupId, studentId: { in: waiting.map((row) => row.studentId) } },
+    select: { studentId: true },
+  });
+  const already = new Set(members.map((row) => row.studentId));
+  const added = waiting.filter((row) => !already.has(row.studentId));
+  if (added.length === 0) return;
+  const date = added[0]!.date.toISOString().slice(0, 10);
+  throw new ConflictException({
+    message: `Eleven har inte börjat än (${date}). Undervisningsgrupper väljs från startdagen.`,
+    code: GROUP_PUPIL_NOT_STARTED,
+    params: { count: added.length, date },
+  });
+}
 
 /**
  * Ersättande grupper (20261211090000): a group may replace a subject only as
@@ -118,12 +156,13 @@ async function groupRemovalConsequences(
     select: { id: true },
   });
   const all = [...named, ...halves.map((half) => half.id)];
-  const byKey = await countByKind(tx as PrismaClient, GROUP_KEYS, all, ['halves', 'successors']);
+  const byKey = await countByKind(tx as PrismaClient, GROUP_KEYS, all, ['halves', 'successors', 'plannedArrivals']);
   const inGroups = { studentGroupId: { in: all } };
   return {
     ...byKey,
     halves: halves.length,
     successors: await tx.studentGroup.count({ where: { predecessorId: { in: all }, id: { notIn: all } } }),
+    plannedArrivals: await tx.pupilChange.count({ where: { studentGroupId: { in: all }, doneAt: null } }),
     attendanceMarks: await tx.attendanceRecord.count({ where: { calendarLesson: inGroups } }),
     lessonLogs: await tx.lessonLog.count({ where: { calendarLesson: inGroups } }),
     lessonMoves: await tx.lessonPupilMove.count({ where: { OR: [{ fromLesson: inGroups }, { toLesson: inGroups }] } }),
@@ -801,6 +840,10 @@ export class StudentGroupsService {
         }
 
         if (classPupils) await holdPupils(tx, classPupils);
+        else {
+          await holdPupils(tx, unique);
+          await refuseBeforeStart(tx, schoolId, groupId, unique);
+        }
         await tx.studentGroupMember.deleteMany({
           where: classPupils ? { studentGroupId: groupId, studentId: { in: [...classPupils] } } : { studentGroupId: groupId },
         });
@@ -853,6 +896,7 @@ export class StudentGroupsService {
           }
         }
         await holdPupils(tx, [studentId]);
+        if (member) await refuseBeforeStart(tx, schoolId, groupId, [studentId]);
         // A half's list is its class's pupils': setMembers leaves anyone else's row where it is, and so does this.
         if (!member && classPupils && !classPupils.has(studentId)) {
           return { member: (await tx.studentGroupMember.count({ where: { studentGroupId: groupId, studentId } })) > 0 };
