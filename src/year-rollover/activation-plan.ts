@@ -400,7 +400,9 @@ export function planActivation(source: ActivationSource, today: string): Activat
       params: { year: runsUntil.name, endDate: runsUntil.date },
     });
   }
-  if (moves.supersededBy) {
+  // Not for the year that is active already (its stragglers' run): pupils of the next läsår are placed there ahead
+  // of the shift (users/placement.ts), and the run only moves pupils into the year.
+  if (moves.supersededBy && !year.isActive) {
     problems.push({
       code: 'YEAR_IS_SUPERSEDED',
       blocking: true,
