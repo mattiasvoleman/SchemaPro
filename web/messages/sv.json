@@ -3666,7 +3666,9 @@
     "judgeOk": "Kontrollen hittar inget som hindrar.",
     "judgeOkStaffing": "Lärarens behörighet för ämnet prövas först när du sparar.",
     "judgeRefused": "Det går inte att spara så här:",
+    "judgeRefusedPlace": "Det går inte att lägga lektionen så här:",
     "judgeFailed": "Kontrollen svarade inte. Spara prövar ändå.",
+    "judgeFailedPlace": "Kontrollen svarade inte. Lägg på schemat prövar ändå.",
     "exemptRuleFRAME": "ramtiden",
     "exemptRuleLUNCH": "klassens lunch",
     "exemptMark": "Undantag",
@@ -3829,17 +3831,18 @@
     "sharedCardTitle": "Blockets lektioner tillhör flera klasser",
     "sharedCardBody": "Flyttar du {name} flyttas lektionerna för {classes}. Elever i de klasserna får den nya tiden i sina scheman.",
     "trayTitle": "Parkering",
-    "trayHint": "Dra en lektion hit för att lyfta ut den tillfälligt — till exempel för att byta plats på två. En parkerad lektion upptar ingen tid, publiceras inte och skickas inte till motorn. Dra tillbaka den till schemat, eller sätt tillbaka den där den stod.",
+    "trayHint": "Dra en lektion hit för att lyfta ut den tillfälligt — till exempel för att byta plats på två. En parkerad lektion upptar ingen tid, publiceras inte och skickas inte till motorn. Dra tillbaka den till schemat, eller sätt tillbaka den där den stod. Utan att dra: tryck på den parkerade lektionen, välj dag och tid och tryck på Lägg på schemat.",
     "trayEmpty": "Inga parkerade lektioner.",
     "park": "Parkera",
     "putBack": "Sätt tillbaka",
+    "placeLesson": "Lägg på schemat",
     "parkedAll": "{lesson} parkerad för alla veckor, inte bara perioden",
     "parked": "{lesson} parkerad",
     "putBackDone": "{lesson} tillbaka i schemat",
     "putBackCalendar": "{count, plural, one {# kalenderlektion flyttades med} other {# kalenderlektioner flyttades med}}",
     "putBackAudience": "{count, plural, one {# lektion fick nya deltagare} other {# lektioner fick nya deltagare}}",
     "parkedFrom": "från {day} {start}–{end}",
-    "dragToPlace": "Dra {lesson} till schemat",
+    "dragToPlace": "{lesson}: byt tid eller dra till schemat",
     "noSittingsYear": "Ingen lunch är lagd för läsåret ännu. Raster ritas direkt när de deklarerats, men lunchen läggs av motorn och syns först efter en generering.",
     "noSittingsYearLink": "Generera schemat",
     "noSittingsPlace": "Placera lunchen själv",
@@ -4075,6 +4078,7 @@
       "kept": {
         "WEEKS": "Låst för motorn: andra veckor gör lektionen handgjord, och Generera låter den stå.",
         "MOVED": "Låst för motorn: Spara låser en flyttad lektion, och Generera låter den stå där du lägger den.",
+        "PLACING": "Låst för motorn: en lektion som läggs från Parkering låses, och Generera låter den stå där du lägger den.",
         "LOCKED": "Låst för motorn: Generera låter lektionen stå där den är.",
         "HANDMADE": "Låst för motorn: lektionen är handgjord, och Generera låter den stå.",
         "PUPILS": "Låst för motorn: lektionen har en extra klass eller utvalda elever, och Generera låter den stå."
@@ -9862,7 +9866,10 @@
   "pupilAbsence": {
     "deleteNamed": "Ta bort anmälan, {date}",
     "deleteTitle": "Ta bort anmälan, {date}?",
-    "deleteBody": "Skolan och dina lärare ser inte längre anmälan. Är du ändå borta den dagen behöver du anmäla igen."
+    "deleteBody": "Skolan och dina lärare ser inte längre anmälan. Är du ändå borta den dagen behöver du anmäla igen.",
+    "loadFailed": "Frånvaroanmälan kunde inte hämtas",
+    "leaveLoadFailed": "Ledighetsansökan kunde inte hämtas",
+    "loadFailedHint": "Ladda om sidan om en stund."
   },
   "pupilLeave": {
     "body": "Rektor beslutar, eller din mentor när rektor har delegerat beslut om kortare ledighet. Du är myndig och ansöker själv: dina vårdnadshavare tillfrågas inte och ser inte din ledighet.",
@@ -14471,7 +14478,47 @@
     "noUndoNothing": "Körningen skrev ingenting, så det finns inget att ångra.",
     "noUndoNoVersion": "Versionen Före första schemat har tagits bort, så körningen går inte att ångra.",
     "noUndoNoVersionContinue": "Versionen Före första schemat har tagits bort, så körningen går varken att ångra eller fortsätta. En ny körning sparar en ny version.",
-    "noUndoOther": "Ångra allt går inte för den här körningen."
+    "noUndoOther": "Ångra allt går inte för den här körningen.",
+    "before": {
+      "reading": "Kontrollerar vad som är inlagt…",
+      "title": "Innan du startar",
+      "gaps": {
+        "NO_REQUIREMENTS": "Läsåret har inga timplansposter, så det finns inget att lägga.",
+        "NO_ROOMS": "Inga salar är inlagda, så lektionerna läggs utan sal.",
+        "ROOM_TYPE_WITHOUT_ROOM": "{count, plural, one {# ämne kräver} other {# ämnen kräver}} en salstyp som ingen sal har. De lektionerna läggs utan sal.",
+        "NO_FRAME_TIMES": "Inga ramtider är inlagda. Lektioner kan då läggas måndag till fredag mellan 07.00 och 18.00.",
+        "FRAME_TIMES_MISSING": "{count, plural, one {En årskurs med klasser saknar ramtid. Den läggs} other {# årskurser med klasser saknar ramtid. De läggs}} inom de tider som skolans övriga ramtider spänner över.",
+        "LUNCH_OFF": "Lunchen är av, så ingen tid hålls fri för klassernas lunch.",
+        "CLASSES_WITHOUT_POSTS": "{count, plural, one {# klass nås av ingen timplanspost och får} other {# klasser nås av ingen timplanspost och får}} inga lektioner.",
+        "CLASSES_WITHOUT_GRADE": "{count, plural, one {# klass saknar årskurs, så ingen årskurs raster gäller den. Den läggs} other {# klasser saknar årskurs, så ingen årskurs raster gäller dem. De läggs}} inom de tider som skolans ramtider spänner över (utan ramtider 07.00–18.00).",
+        "TEACHING_GROUPS_WITHOUT_MEMBERS": "{count, plural, one {# undervisningsgrupp saknar årskurs, så ingen årskurs raster gäller dess lektioner. De läggs} other {# undervisningsgrupper saknar årskurs, så ingen årskurs raster gäller deras lektioner. De läggs}} inom de tider som skolans ramtider spänner över (utan ramtider 07.00–18.00)."
+      },
+      "shared": "{count, plural, one {# lektion läggs inte: en del av en delad post saknar lärare.} other {# lektioner läggs inte: delar av delade poster saknar lärare.}}",
+      "block": "{count, plural, one {# lektion i ett parallellblock läggs inte} other {# lektioner i parallellblock läggs inte}} av körningen.",
+      "untaught": "{count, plural, one {# lektion läggs utan lärare, och ingen lärarkrock prövas för den.} other {# lektioner läggs utan lärare, och inga lärarkrockar prövas för dem.}}",
+      "untaughtRefuse": "Skolans val Generering utan lärare: Vägra gäller knappen Generera schema, inte den här körningen.",
+      "lowersSummary": "{count, plural, one {# sak kan ge ett sämre resultat} other {# saker kan ge ett sämre resultat}}",
+      "otherYear": "Läsåret är inte det aktiva. Här kontrolleras bara lektionerna, salarna och lunchen.",
+      "failed": "Allt kunde inte kontrolleras just nu.",
+      "failedStart": "Du kan starta ändå.",
+      "intake": "Allt som saknas står i Vad kom in"
+    },
+    "next": {
+      "openBrick": "Öppna brickan",
+      "openBrickFor": "Öppna brickan för {subject} i {group}",
+      "prepare": "Förbered en ny körning med krysset",
+      "pressContinue": "Tryck Fortsätt nedanför för att försöka igen.",
+      "pressNew": "Tryck Ny körning nedanför för att försöka igen.",
+      "hint": {
+        "NO_FREE_START": "Brickan visar möjliga tider. Finns ingen: skriv en tid och tryck Lägg, så erbjuds Gör plats om något går att flytta. Se också ramtiderna, de stängda tiderna och tjänsterna.",
+        "NO_ROOM": "I brickan kan du välja Utan sal.",
+        "BLOCK": "Förläggningen lägger hela blocket, och det gör knappen Generera schema också."
+      },
+      "gone": "{subject} i {group} är redan lagd. Det finns ingen bricka kvar att öppna.",
+      "ofABlock": "{subject} i {group} ligger i ett parallellblock och läggs under Förlägg i veckan.",
+      "noTeacher": "{subject} i {group} har en del utan lärare. Bemanna posten, så får brickan ett formulär.",
+      "readFailed": "Brickorna kunde inte läsas. Försök igen."
+    }
   },
   "teacherHandover": {
     "title": "Överlämna en tjänst",

@@ -299,10 +299,11 @@ export function RoomPreferencesCard({ kind = "WISH" }: { kind?: RoomRuleKind }) 
                 {(rooms ?? []).map((room) => (
                   <label
                     key={room.id}
-                    className="flex cursor-pointer items-center gap-2 text-sm"
+                    className="flex min-h-6 cursor-pointer items-center gap-2 text-sm"
                   >
                     <input
                       type="checkbox"
+                      className="size-4"
                       checked={roomIds.includes(room.id)}
                       onChange={() =>
                         setRoomIds((prev) =>

@@ -53,7 +53,7 @@ export function StatusBadge({ status }: { status: LoadStatus }) {
 /**
  * Teachers down the side, subjects across the top, minutes (or the SCB
  * share) in the cells, and the six figures that answer "is this post full"
- * pinned to the right.
+ * to the right, pinned there on a wide screen.
  *
  * The cells are read-only; the row opens a drawer about the person, and the
  * drawer is where a row's teacher is changed (Fas 2) — a cell sums several
@@ -64,7 +64,7 @@ export function StatusBadge({ status }: { status: LoadStatus }) {
  * row is the problem.
  *
  * STICKY, like the timplan: the container scrolls, the header is pinned to its
- * top, the name column to its left and the six figures to its right, so a
+ * top, the name column to its left and, from xl up, the six figures to its right, so a
  * school with fifteen subjects can scroll sideways without losing whose row
  * it is reading or what the row adds up to. The offsets of the right-hand
  * columns are fixed widths and have to move together — see admin/requirements
@@ -143,7 +143,7 @@ export function StaffingMatrix({
   };
 
   return (
-    <div className="max-h-[70vh] overflow-auto rounded-lg border bg-card">
+    <div className="max-h-[70vh] scroll-pt-16 overflow-auto rounded-lg border bg-card">
       <table className="w-full text-sm">
         <caption className="sr-only">{t("tableCaption")}</caption>
         <thead>
@@ -172,18 +172,20 @@ export function StaffingMatrix({
               </th>
             ))}
             {/*
-              Six pinned columns. Widths are the offsets of the ones to their
-              left: bar 11rem (right-0), saldo 5rem (right-44), uppdrag 5rem
-              (right-64), undervisning 6rem (right-84), mål 5rem (right-108),
-              tjänst 5rem (right-128).
+              Six columns, pinned to the right from xl up. Together they are
+              37rem: on a phone they lay over the names, which could then be
+              neither read nor pressed. Widths are the offsets of the ones to
+              their left: bar 11rem (right-0), saldo 5rem (right-44), uppdrag
+              5rem (right-64), undervisning 6rem (right-84), mål 5rem
+              (right-108), tjänst 5rem (right-128).
             */}
-            <th scope="col" className="sticky right-[32rem] top-0 z-30 min-w-20 max-w-20 border-l bg-card px-2 py-2.5 text-right text-xs font-medium text-muted-foreground">
+            <th scope="col" className="sticky top-0 z-20 xl:right-[32rem] xl:z-30 min-w-20 max-w-20 border-l bg-card px-2 py-2.5 text-right text-xs font-medium text-muted-foreground">
               {t("employmentHeader")}
             </th>
-            <th scope="col" className="sticky right-[27rem] top-0 z-30 min-w-20 max-w-20 border-l bg-card px-2 py-2.5 text-right text-xs font-medium text-muted-foreground">
+            <th scope="col" className="sticky top-0 z-20 xl:right-[27rem] xl:z-30 min-w-20 max-w-20 border-l bg-card px-2 py-2.5 text-right text-xs font-medium text-muted-foreground">
               {t("targetHeader")}
             </th>
-            <th scope="col" className="sticky right-[21rem] top-0 z-30 min-w-24 max-w-24 border-l bg-card px-2 py-2.5 text-right text-xs font-medium text-muted-foreground">
+            <th scope="col" className="sticky top-0 z-20 xl:right-[21rem] xl:z-30 min-w-24 max-w-24 border-l bg-card px-2 py-2.5 text-right text-xs font-medium text-muted-foreground">
               {/* Under the Faktor model the column is räknad tid (minutes ×
                   the subject's factor), not lesson minutes: said in the header. */}
               {report.loadModel === "FACTOR"
@@ -194,13 +196,13 @@ export function StaffingMatrix({
                   ? t("teachingPeakHeader")
                   : t("teachingHeader")}
             </th>
-            <th scope="col" className="sticky right-64 top-0 z-30 min-w-20 max-w-20 border-l bg-card px-2 py-2.5 text-right text-xs font-medium text-muted-foreground">
+            <th scope="col" className="sticky top-0 z-20 xl:right-64 xl:z-30 min-w-20 max-w-20 border-l bg-card px-2 py-2.5 text-right text-xs font-medium text-muted-foreground">
               {week === "peak" ? t("dutyPeakHeader") : t("dutyHeader")}
             </th>
-            <th scope="col" className="sticky right-44 top-0 z-30 min-w-20 max-w-20 border-l bg-card px-2 py-2.5 text-right text-xs font-medium text-muted-foreground">
+            <th scope="col" className="sticky top-0 z-20 xl:right-44 xl:z-30 min-w-20 max-w-20 border-l bg-card px-2 py-2.5 text-right text-xs font-medium text-muted-foreground">
               {t("balanceHeader")}
             </th>
-            <th scope="col" className="sticky right-0 top-0 z-30 min-w-44 max-w-44 border-l bg-card px-3 py-2.5 text-left text-xs font-medium text-muted-foreground">
+            <th scope="col" className="sticky top-0 z-20 xl:right-0 xl:z-30 min-w-44 max-w-44 border-l bg-card px-3 py-2.5 text-left text-xs font-medium text-muted-foreground">
               {t("barHeader")}
             </th>
           </tr>
@@ -278,21 +280,21 @@ export function StaffingMatrix({
                     </td>
                   );
                 })}
-                <td className="sticky right-[32rem] z-10 min-w-20 max-w-20 border-l bg-card px-2 py-2 text-right tabular-nums text-foreground">
+                <td className="xl:sticky xl:right-[32rem] xl:z-10 min-w-20 max-w-20 border-l bg-card px-2 py-2 text-right tabular-nums text-foreground">
                   {teacher.employment ? (
                     percentCell(teacher)
                   ) : (
                     <span className="text-xs text-muted-foreground">{t("noPost")}</span>
                   )}
                 </td>
-                <td className="sticky right-[27rem] z-10 min-w-20 max-w-20 border-l bg-card px-2 py-2 text-right tabular-nums text-foreground">
+                <td className="xl:sticky xl:right-[27rem] xl:z-10 min-w-20 max-w-20 border-l bg-card px-2 py-2 text-right tabular-nums text-foreground">
                   {teacher.targetMinutesPerWeek ?? "—"}
                 </td>
-                <td className="sticky right-[21rem] z-10 min-w-24 max-w-24 border-l bg-card px-2 py-2 text-right font-medium tabular-nums text-foreground">
+                <td className="xl:sticky xl:right-[21rem] xl:z-10 min-w-24 max-w-24 border-l bg-card px-2 py-2 text-right font-medium tabular-nums text-foreground">
                   {teaching(teacher)}
                 </td>
                 <td
-                  className="sticky right-64 z-10 min-w-20 max-w-20 border-l bg-card px-2 py-2 text-right tabular-nums text-foreground"
+                  className="xl:sticky xl:right-64 xl:z-10 min-w-20 max-w-20 border-l bg-card px-2 py-2 text-right tabular-nums text-foreground"
                   title={
                     duties(teacher).counted > 0
                       ? t("dutyCellCounted", { minutes: duties(teacher).counted })
@@ -314,10 +316,10 @@ export function StaffingMatrix({
                     </span>
                   )}
                 </td>
-                <td className="sticky right-44 z-10 min-w-20 max-w-20 border-l bg-card px-2 py-2 text-right tabular-nums text-foreground">
+                <td className="xl:sticky xl:right-44 xl:z-10 min-w-20 max-w-20 border-l bg-card px-2 py-2 text-right tabular-nums text-foreground">
                   {balanceText(teacher)}
                 </td>
-                <td className="sticky right-0 z-10 min-w-44 max-w-44 border-l bg-card px-3 py-2">
+                <td className="xl:sticky xl:right-0 xl:z-10 min-w-44 max-w-44 border-l bg-card px-3 py-2">
                   <LoadBar teacher={teacher} week={week} />
                 </td>
               </tr>

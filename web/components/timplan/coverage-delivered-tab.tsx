@@ -440,7 +440,7 @@ function DeliveredDrillDown({ yearId, summary, overview, name, lineName, groupNa
     <section
       id="tackning-delivered-group"
       aria-labelledby="tackning-delivered-title"
-      className="scroll-mt-4 space-y-4 rounded-lg border bg-card p-4"
+      className="scroll-mt-20 space-y-4 rounded-lg border bg-card p-4"
     >
       <div className="flex flex-wrap items-center gap-2">
         <h2 id="tackning-delivered-title" className="text-base font-semibold">

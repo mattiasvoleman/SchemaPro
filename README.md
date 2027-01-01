@@ -106,7 +106,7 @@ the demo school ([`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) §37).
 
 - Node.js 24+ and npm 11 (`engines` in `package.json`); 11.10 or later for the seven-day rule on new versions (`docs/DEPLOYMENT.md` §10)
 - A [Supabase](https://supabase.com) project (Auth + Postgres)
-- Python 3.11+ (for the engine)
+- Python 3.11+ (for the engine; CI and its image run 3.12)
 
 ### 1. Database + API
 

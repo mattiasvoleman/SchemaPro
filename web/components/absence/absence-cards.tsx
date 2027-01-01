@@ -48,21 +48,11 @@ export interface AbsenceStudent {
 }
 
 /*
- * "Anmäl frånvaro" and what has been reported: the guardian's page, about their children, and the page of a pupil of age,
- * about themself. Two cards, which take a cell each in the grid they stand in.
+ * What the two cards hold: the list, the writes and what the reader has filled in. The page calls this itself, outside any
+ * skeleton or load error it draws in the cards' place, so that a form half filled in is still there when the cards come back,
+ * and the list is asked for beside the page's own reads.
  */
-export function AbsenceCards({
-  students,
-  onPastDay,
-}: {
-  students: AbsenceStudent[];
-  /** The gateway said the day has passed: answers true once today can be read again, and the form then goes there. */
-  onPastDay: () => Promise<boolean>;
-}) {
-  const t = useTranslations("guardian");
-  const tOwn = useTranslations("pupilAbsence");
-  const tCommon = useTranslations("common");
-  const locale = useLocale();
+export function useAbsenceForm() {
   const reportsQuery = useAbsenceReports();
   const absenceActions = useAbsenceReportActions();
 
@@ -83,6 +73,37 @@ export function AbsenceCards({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmUsed, setConfirmUsed] = useState(false);
   const [confirmLoad, setConfirmLoad] = useState(0);
+
+  return {
+    reportsQuery, absenceActions, chosen, setChosen, date, setDate, until, setUntil, fullDay, setFullDay, startTime, setStartTime,
+    endTime, setEndTime, type, setType, note, setNote, deleting, setDeleting, confirmOpen, setConfirmOpen, confirmUsed, setConfirmUsed,
+    confirmLoad, setConfirmLoad,
+  };
+}
+
+/*
+ * "Anmäl frånvaro" and what has been reported: the guardian's page, about their children, and the page of a pupil of age,
+ * about themself. Two cards, which take a cell each in the grid they stand in.
+ */
+export function AbsenceCards({
+  students,
+  onPastDay,
+  form,
+}: {
+  students: AbsenceStudent[];
+  /** The gateway said the day has passed: answers true once today can be read again, and the form then goes there. */
+  onPastDay: () => Promise<boolean>;
+  form: ReturnType<typeof useAbsenceForm>;
+}) {
+  const t = useTranslations("guardian");
+  const tOwn = useTranslations("pupilAbsence");
+  const tCommon = useTranslations("common");
+  const locale = useLocale();
+  const {
+    reportsQuery, absenceActions, chosen, setChosen, date, setDate, until, setUntil, fullDay, setFullDay, startTime, setStartTime,
+    endTime, setEndTime, type, setType, note, setNote, deleting, setDeleting, confirmOpen, setConfirmOpen, confirmUsed, setConfirmUsed,
+    confirmLoad, setConfirmLoad,
+  } = form;
 
   const byId = new Map(students.map((student) => [student.id, student]));
   // The one student who is not named is the reader, whose page shows their own rows.

@@ -39,7 +39,7 @@ for (const size of [{ width: 320, height: 700 }, { width: 1280, height: 800 }]) 
       await expect(page.getByText(/^Visar vecka \d+–\d+/)).toBeVisible();
       await expect(page.getByText(/Dra en lektion eller ett blockkort för att flytta det bara under perioden/)).toBeVisible();
       expect(await sideways(page), "the page scrolls sideways").toBeLessThanOrEqual(0);
-      expect((await scanBothSchemes(page, "Veckor på brädet", true)).join("\n"), "WCAG 2.1 AA violations").toBe("");
+      expect((await scanBothSchemes(page, "Veckor på brädet", true)).join("\n"), "WCAG 2.2 AA violations").toBe("");
       expect(misses, MISSES).toEqual([]);
     });
   }
@@ -89,7 +89,7 @@ for (const size of [{ width: 320, height: 700 }, { width: 1280, height: 800 }]) 
     await dialog.getByRole("button", { name: "Pröva" }).click();
     await expect(dialog.getByText(/går, .* krockar/)).toBeVisible();
     expect(asked.at(-1)).toMatchObject({ dryRun: true, from: await dialog.getByRole("combobox", { name: "Gäller" }).inputValue() });
-    expect((await scanBothSchemes(page, "Byt lärare från en vecka", true)).join("\n"), "WCAG 2.1 AA violations").toBe("");
+    expect((await scanBothSchemes(page, "Byt lärare från en vecka", true)).join("\n"), "WCAG 2.2 AA violations").toBe("");
     expect(misses, MISSES).toEqual([]);
   });
 }

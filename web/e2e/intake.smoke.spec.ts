@@ -74,7 +74,7 @@ for (const school of SCHOOLS) {
       await page.reload();
       await settle(page);
       results.push(...(await scanBothSchemes(page, "mobile", true)));
-      expect(results.join("\n"), "WCAG 2.1 AA violations").toBe("");
+      expect(results.join("\n"), "WCAG 2.2 AA violations").toBe("");
       expect(misses, MISSES).toEqual([]);
       if (SHOTS) await page.screenshot({ path: join(SHOTS, `${school.scenario ?? "standard"}-390.png`), fullPage: true });
     });

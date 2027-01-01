@@ -110,6 +110,7 @@ export function BulkSelectionBar({ entity, count, shown, onClear, onEdit, onDele
   return (
     <div
       data-writes={writes}
+      data-pinned-footer={count > 0 ? "" : undefined}
       className={cn(
         count > 0
           ? "sticky bottom-4 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border bg-card px-4 py-2.5 shadow-md"

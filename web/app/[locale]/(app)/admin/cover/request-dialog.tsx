@@ -225,7 +225,7 @@ export function RequestDialog({ items, describe, nameOf, now, onOpenChange, onSe
           <legend className="text-sm font-medium">{t("expiryLabel")}</legend>
           <div className="flex flex-wrap gap-x-4 gap-y-1">
             {choices.map((choice) => (
-              <label key={choice.id} className="flex cursor-pointer items-center gap-1.5 text-sm">
+              <label key={choice.id} className="flex min-h-6 cursor-pointer items-center gap-1.5 text-sm">
                 <input
                   type="radio"
                   name="cover-request-expiry"

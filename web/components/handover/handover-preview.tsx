@@ -183,7 +183,7 @@ export function HandoverPreview({ preview, checking, onPosts, onLessons, onDutie
           <ul className="space-y-1 text-sm">
             {outside.map((lesson) => (
               <li key={lesson.lessonId}>
-                <label className="flex items-center gap-2">
+                <label className="flex min-h-6 items-center gap-2">
                   {onLessons ? (
                     <input
                       type="checkbox"
