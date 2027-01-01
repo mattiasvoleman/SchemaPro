@@ -713,6 +713,26 @@ describe('a filing that got no answer', () => {
 });
 
 describe('a list that cannot be read', () => {
+  it('says so at the list, as a live region and aloud on iOS, until a read succeeds', async () => {
+    jest.mocked(fetchLeaveRequests).mockRejectedValue(new Error('No answer in time.'));
+    tree = await render();
+    const words = sv('common.loadError');
+    const node = tree.root.find((n) => isHostOf(n, 'Text') && textOf(n) === words);
+    expect(ancestorWhere(node, (n) => n.props.accessibilityLiveRegion === 'polite')).not.toBeNull();
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith(words);
+    read([leave('l1')]);
+    await act(async () => {
+      mockFocusEffect!();
+    });
+    await settle();
+    expect(hasText(tree, words)).toBe(false);
+  });
+
+  it('says nothing of it when the list is read and holds nothing', async () => {
+    tree = await render();
+    expect(hasText(tree, sv('common.loadError'))).toBe(false);
+  });
+
   it('still gives the form its children, so that a request can be sent', async () => {
     jest.mocked(fetchLeaveRequests).mockRejectedValue(new Error('No answer in time.'));
     tree = await render();
