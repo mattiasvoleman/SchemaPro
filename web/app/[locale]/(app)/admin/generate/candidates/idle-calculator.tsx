@@ -11,7 +11,8 @@ export interface IdleCalculatorProps {
   current: readonly MasterLesson[];
   /** Each candidate's grundschema as it would stand after an apply. */
   candidates: ReadonlyArray<{ id: string; week: readonly MasterLesson[] }>;
-  onResult: (result: IdleComparison) => void;
+  /** `of` is the current week the result was counted from: the page shows a figure only under the week it belongs to. */
+  onResult: (result: IdleComparison, of: readonly MasterLesson[]) => void;
 }
 
 /*
@@ -25,27 +26,34 @@ export interface IdleCalculatorProps {
  * also means the table is never torn down and rebuilt when the module lands,
  * and a reader's focus inside it stays put.
  *
- * In an effect, not in render: findIdleGaps over a whole school takes tens
- * of milliseconds per week, five weeks at most, and the page should paint
- * before that is spent. A week already measured against the same school is
- * not measured again when another candidate's lessons arrive.
+ * One week a task, not all in the effect: a whole school takes up to a second
+ * per week, five weeks at most, and the date field must paint and take its
+ * next key in between. A newer week ends the count it replaces.
  */
 export default function IdleCalculator({ inputs, current, candidates, onResult }: IdleCalculatorProps) {
   const context = useMemo(() => idleContextOf(inputs), [inputs]);
   const measured = useMemo(() => new WeakMap<readonly MasterLesson[], IdleSummary>(), [context]);
 
   useEffect(() => {
-    const measure = (week: readonly MasterLesson[]) => {
-      const known = measured.get(week);
-      if (known) return known;
-      const summary = idleOf(week, context);
-      measured.set(week, summary);
-      return summary;
+    const queue = [current, ...candidates.map((candidate) => candidate.week)].filter((week) => !measured.has(week));
+    let timer = 0;
+    const step = () => {
+      const week = queue.shift();
+      if (week) {
+        measured.set(week, idleOf(week, context));
+        timer = window.setTimeout(step, 0);
+        return;
+      }
+      onResult(
+        {
+          current: measured.get(current)!,
+          byCandidate: new Map(candidates.map((candidate) => [candidate.id, measured.get(candidate.week)!])),
+        },
+        current,
+      );
     };
-    onResult({
-      current: measure(current),
-      byCandidate: new Map(candidates.map((candidate) => [candidate.id, measure(candidate.week)])),
-    });
+    timer = window.setTimeout(step, 0);
+    return () => window.clearTimeout(timer);
   }, [context, measured, current, candidates, onResult]);
 
   return null;

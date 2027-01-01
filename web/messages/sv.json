@@ -10702,6 +10702,7 @@
       "movedOf": "{moved} av {of}",
       "notApplicable": "Ej tillämpligt",
       "notMeasured": "Inte mätt",
+      "outside": "Räknas inte",
       "computing": "Räknar…",
       "failed": "Kunde inte räknas"
     },
@@ -10738,9 +10739,16 @@
     "deviations": {
       "daysHidden": "En lärares gräns för hur många dagar i veckan hen undervisar gav vika i det här schemat. Dagarna visas för rektor, en fullständig administratör och den som har HR-läs."
     },
+    "idleWeek": {
+      "label": "En dag i veckan som håltimmarna räknas för",
+      "number": "Vecka {week}.",
+      "hint": "Lektioner har datum i det här läsåret. Håltimmarna räknar de lektioner vars datum gäller vecka {week}.{parity, select, yes { Minuterna är ett snitt av udda och jämna veckor i den delen av läsåret där vecka {week} ligger; antalet och värst räknar båda veckorna.} other {}} Resten av tabellen gäller hela schemat.",
+      "outside": "Dagen ligger utanför läsåret, så inga håltimmar räknas."
+    },
     "worse": {
       "title": "Blir sämre för",
       "hint": "Lärarna vars håltimmar ökar mest mot nuvarande, i minuter en vanlig vecka.",
+      "hintWeek": "Lärarna vars håltimmar ökar mest mot nuvarande, i minuter för vecka {week}.",
       "row": "{name}: {before} → {after} min",
       "none": "Ingen lärare får fler håltimmar.",
       "failed": "Håltimmarna kunde inte räknas, eftersom något av det de räknas från inte kunde hämtas."

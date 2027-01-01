@@ -1957,6 +1957,26 @@ describe("the generator's number", () => {
     );
   });
 
+  it("counts nothing with a parked lesson: it is on the tray, not on the schedule", async () => {
+    // In the middle of 7A's and Karin's hole on Wednesday, and one with a date on a Saturday morning.
+    state.lessons = [
+      ...WEEK,
+      { ...lesson("p1", "g-7a", "t-karin", "r-a12", 3, "09:00", "10:20"), isParked: true },
+      { ...lesson("p2", "g-7a", "t-karin", "r-a12", 6, "07:00", "08:00"), isParked: true, startDate: "2026-08-17" },
+    ];
+    const user = userEvent.setup();
+    render(<GapsPage />);
+
+    expect(screen.getByTestId("generator-pupil-minutes").textContent).toBe("gaps.generatorFigure(360|120) gaps.generatorFigureOff");
+    expect(reportNames()).toHaveLength(4);
+    // No lesson on the schedule has a date, so there is no week to choose.
+    expect(screen.queryByLabelText("gaps.week.label")).not.toBeInTheDocument();
+    await check(user, "7A");
+    await searchFree(user);
+    expect(onDay("gaps.freeTitle", 3)[0]).toBe("days.3 | 09:00–10:20 | gaps.durationHours(1|20) | timetable.recurrenceAll");
+    expect(onDay("gaps.freeTitle", 6)).toEqual([]);
+  });
+
   it("says Generera holds to them once the school's Skolregler turn it on", () => {
     state.lunch = { ...LUNCH, generatorKeepsPupilGapsDown: true };
     render(<GapsPage />);
