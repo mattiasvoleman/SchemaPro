@@ -974,6 +974,28 @@ describe('taking a request back', () => {
     expect(hasText(tree, sv('leave.status.PENDING'))).toBe(true);
     expect(buttonsLabelled(tree, TAKE)[0]!.props.disabled).toBe(false);
   });
+
+  it('says it is taken back where the gateway had it before the answer was lost, and says it only once the list is read', async () => {
+    jest.mocked(withdrawLeaveRequest).mockRejectedValue(new TypeError('Network request failed'));
+    read([own()]);
+    tree = await render();
+    await press(buttonsLabelled(tree, TAKE)[0]!);
+    read([own({ status: 'WITHDRAWN' })]);
+    await answerYes();
+    expect(jest.mocked(Alert.alert).mock.calls).toHaveLength(2);
+    expect(lastSaid()).toEqual([sv('leave.alertTitle'), sv('leave.withdraw.done')]);
+    expect(buttonsLabelled(tree, TAKE)).toHaveLength(0);
+  });
+
+  it('says that no answer came, and to look first, where the list cannot be read either', async () => {
+    jest.mocked(withdrawLeaveRequest).mockRejectedValue(new TypeError('Network request failed'));
+    read([own()]);
+    tree = await render();
+    await press(buttonsLabelled(tree, TAKE)[0]!);
+    jest.mocked(fetchLeaveRequests).mockRejectedValue(new TypeError('Network request failed'));
+    await answerYes();
+    expect(lastSaid()).toEqual([sv('leave.alertTitle'), sv('leave.withdraw.noAnswer')]);
+  });
 });
 
 describe('reading again', () => {

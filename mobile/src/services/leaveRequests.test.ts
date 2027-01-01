@@ -12,6 +12,7 @@ import {
   filingErrorText,
   omitKey,
   requestLeave,
+  unansweredWithdrawText,
   withConsentAnswer,
   withdrawErrorText,
   withdrawLeaveRequest,
@@ -412,6 +413,15 @@ describe('withdrawLeaveRequest', () => {
       method: 'POST',
       headers: { 'X-SchemaPro-Client': 'app', Authorization: 'Bearer jwt-guardian' },
     });
+  });
+
+  it('says what the list says where no answer came', () => {
+    expect(unansweredWithdrawText('WITHDRAWN', sv)).toBe(sv('leave.withdraw.done'));
+    expect(unansweredWithdrawText('PENDING', sv)).toBe(sv('leave.withdraw.offline'));
+    expect(unansweredWithdrawText(undefined, sv)).toBe(sv('leave.withdraw.noAnswer'));
+    for (const decided of ['APPROVED', 'REJECTED', 'GUARDIAN_DECLINED'] as const) {
+      expect(unansweredWithdrawText(decided, sv)).toBe(sv('leave.withdraw.decided'));
+    }
   });
 
   it('says each refusal in the reader’s language', async () => {

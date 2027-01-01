@@ -332,6 +332,7 @@ export const en: Messages = {
       gone: 'The leave request no longer exists.',
       notHere: 'It cannot be withdrawn here yet.',
       offline: 'The request was not withdrawn. Check the connection and try again.',
+      noAnswer: 'The app got no answer. Check whether the request is still waiting before you try again.',
       failed: 'The request was not withdrawn. Try again.',
     },
     error: {

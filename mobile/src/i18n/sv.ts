@@ -336,6 +336,7 @@ export const sv = {
       gone: 'Ledighetsansökan finns inte längre.',
       notHere: 'Det går inte att dra tillbaka här ännu.',
       offline: 'Ansökan gick inte att dra tillbaka. Kontrollera anslutningen och försök igen.',
+      noAnswer: 'Appen fick inget svar. Se om ansökan fortfarande väntar innan du försöker igen.',
       failed: 'Ansökan gick inte att dra tillbaka. Försök igen.',
     },
     error: {

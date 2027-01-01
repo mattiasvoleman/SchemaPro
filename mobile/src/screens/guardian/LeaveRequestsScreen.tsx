@@ -19,6 +19,7 @@ import { TAB_SCREEN_EDGES } from '../tabScreenEdges';
 import { makeStyles, useAppTheme } from '../../theme/ThemeContext';
 import { DISABLED_OPACITY, type Tone } from '../../theme/tokens';
 import { fetchChildren } from '../../services/children';
+import { ApiError } from '../../services/api';
 import {
   DEFAULT_LEAVE_POLICY,
   answerLeaveConsent,
@@ -30,6 +31,7 @@ import {
   filingErrorText,
   omitKey,
   requestLeave,
+  unansweredWithdrawText,
   withConsentAnswer,
   withdrawErrorText,
   withdrawLeaveRequest,
@@ -129,16 +131,18 @@ export function LeaveRequestsScreen(): React.JSX.Element {
     };
   }, []);
 
-  const load = useCallback(async () => {
-    if (!authState.teacherId) return;
+  /** Returns the requests as read, for the one who has to know what the gateway says now. */
+  const load = useCallback(async (): Promise<readonly LeaveRequestRow[] | undefined> => {
+    if (!authState.teacherId) return undefined;
     const mine = ++newest.current;
     const [kids, rows, read] = await Promise.all([fetchChildren(), fetchLeaveRequests(), readPolicy()]);
-    if (!alive.current || mine !== newest.current) return;
+    if (!alive.current || mine !== newest.current) return rows;
     setChildren(kids);
     setLeaves(rows);
     if (read) setPolicy(read);
     // A child of age applies for their own leave (K6b): the form never stands on one.
     setSelectedChild((current) => (kids.some((kid) => kid.id === current && !kid.ofAge) ? current : (kids.find((kid) => !kid.ofAge)?.id ?? null)));
+    return rows;
   }, [authState.teacherId]);
 
   // A tab stays mounted once opened, and a push about a request opens it: read again whenever it is seen.
@@ -283,7 +287,8 @@ export function LeaveRequestsScreen(): React.JSX.Element {
       if (inFlight.current.has(leave.id)) return;
       inFlight.current.add(leave.id);
       setWithdrawing((current) => ({ ...current, [leave.id]: true }));
-      let said: string;
+      /** Null where no answer came. */
+      let said: string | null;
       try {
         await withdrawLeaveRequest(leave.id);
         // Over the list at once; the read after it is the gateway's own word.
@@ -291,12 +296,14 @@ export function LeaveRequestsScreen(): React.JSX.Element {
         said = t('leave.withdraw.done');
       } catch (failure) {
         console.warn(`[Leave] Withdrawal failed: ${failure instanceof Error ? failure.name : 'unknown'}`);
-        said = withdrawErrorText(failure, t);
+        said = failure instanceof ApiError ? withdrawErrorText(failure, t) : null;
       }
       // An alert is heard on both platforms, and is still there when the row is not.
-      Alert.alert(t('leave.alertTitle'), said);
+      if (said !== null) Alert.alert(t('leave.alertTitle'), said);
       // Read again whichever way it went: a refusal says the row is stale.
-      await load().catch(() => undefined);
+      const rows = await load().catch(() => undefined);
+      // No answer is no refusal: the gateway may have taken it back before the answer was lost, so the list says which.
+      if (said === null) Alert.alert(t('leave.alertTitle'), unansweredWithdrawText(rows?.find((row) => row.id === leave.id)?.status, t));
       inFlight.current.delete(leave.id);
       if (alive.current) setWithdrawing((current) => omitKey(current, leave.id));
     },

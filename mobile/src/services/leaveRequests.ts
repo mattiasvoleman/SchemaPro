@@ -182,6 +182,23 @@ export function withdrawErrorText(error: unknown, t: Translate): string {
   return isNetworkError(error) ? t('leave.withdraw.offline') : t('leave.withdraw.failed');
 }
 
+/**
+ * What to say where no answer came: the network can drop after the gateway has taken the request back, so the list is
+ * read first and `status` is what it says now. Undefined: the list could not be read either, or no longer has it.
+ */
+export function unansweredWithdrawText(status: LeaveRequestStatus | undefined, t: Translate): string {
+  switch (status) {
+    case 'WITHDRAWN':
+      return t('leave.withdraw.done');
+    case 'PENDING':
+      return t('leave.withdraw.offline');
+    case undefined:
+      return t('leave.withdraw.noAnswer');
+    default:
+      return t('leave.withdraw.decided');
+  }
+}
+
 /** The record without `key`: a per-request flag or note taken off when its request is done with. */
 export function omitKey<T>(record: Readonly<Record<string, T>>, key: string): Record<string, T> {
   const { [key]: _dropped, ...rest } = record;
