@@ -1,4 +1,5 @@
 import { createPrismaMock, createTxMock, testUser, type PrismaMock, type TxMock } from '../../test/utils/prisma-mock';
+import { withManyNotices } from '../../test/utils/notice-mocks';
 import { CalendarLessonsService } from '../calendar/calendar-lessons.service';
 import type { PrismaService } from '../database/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
@@ -32,13 +33,13 @@ describe('CoverService: the time of the notices', () => {
     tx = createTxMock();
     prisma = createPrismaMock(tx);
     const realtime = { notifyLessonChanged: jest.fn(), notifyLessonsChanged: jest.fn().mockResolvedValue(undefined), notifyCoverBoardChanged: jest.fn() };
-    notifications = { notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue(['pupil']), outboxMark: jest.fn().mockReturnValue(0), outboxTruncate: jest.fn(), childrenToName: jest.fn().mockResolvedValue(new Map()) };
+    notifications = withManyNotices({ notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue(['pupil']), outboxMark: jest.fn().mockReturnValue(0), outboxTruncate: jest.fn(), childrenToName: jest.fn().mockResolvedValue(new Map()) });
     const calendar = new CalendarLessonsService(prisma as unknown as PrismaService, realtime as unknown as RealtimeService, notifications as unknown as NotificationsService);
     cover = new CoverService(prisma as unknown as PrismaService, realtime as unknown as RealtimeService, notifications as unknown as NotificationsService, calendar);
     tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
-    tx.calendarLesson.findUnique.mockImplementation(({ where }: { where: { id: string } }) =>
-      Promise.resolve({ id: where.id, schoolId: 'school', status: 'SCHEDULED', startsAt: new Date(), subject: { name: 'Matematik' }, subjectId: 's', studentGroupId: 'g', extraGroups: [], participants: [], teachers: [], movesFrom: [] }),
-    );
+    const lessonOf = (id: string) => ({ id, schoolId: 'school', status: 'SCHEDULED', startsAt: new Date(), subject: { name: 'Matematik' }, subjectId: 's', studentGroupId: 'g', extraGroups: [], participants: [], teachers: [], movesFrom: [] });
+    tx.calendarLesson.findUnique.mockImplementation(({ where }: { where: { id: string } }) => Promise.resolve(lessonOf(where.id)));
+    tx.calendarLesson.findMany.mockImplementation(({ where }: { where: { id: { in: string[] } } }) => Promise.resolve(where.id.in.map(lessonOf)));
     clock = 1_000_000;
     jest.spyOn(Date, 'now').mockImplementation(() => clock);
     pause = jest.spyOn(cover as unknown as { pause: (ms: number) => Promise<void> }, 'pause').mockImplementation(async () => {

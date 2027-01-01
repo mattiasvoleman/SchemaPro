@@ -868,6 +868,50 @@ describe('NotificationsService', () => {
     });
   });
 
+  describe('notifyMany', () => {
+    const notice = (userIds: string[], type: 'LESSON_CANCELLED' | 'LESSON_SUBSTITUTE', title: string) => ({
+      schoolId: SCHOOL_ID,
+      userIds,
+      type,
+      meta: { subjectName: title },
+      email: { subject: title, body: 'B' },
+      idempotencyKey: `key:${title}`,
+    });
+
+    it('writes the rows of all the notices in one statement and reads the addresses of all once, and queues each notice on its own, in the order they came, to its own people', async () => {
+      process.env.RESEND_API_KEY = 'resend-key';
+      addressed(['a', 'b', 'c'].map((id) => ({ id, email: `${id}@school.se` })));
+      const enqueue = jest.spyOn(delivery, 'enqueue');
+      await expect(
+        inTransaction((c) => service.notifyMany(c, [notice(['a', 'b'], 'LESSON_CANCELLED', 'one'), notice([], 'LESSON_CANCELLED', 'nobody'), notice(['b', 'c'], 'LESSON_SUBSTITUTE', 'two')])),
+      ).resolves.toBe(4);
+      await flushDelivery();
+      expect(tx.notification.createMany).toHaveBeenCalledTimes(1);
+      const [{ data, skipDuplicates }] = tx.notification.createMany.mock.calls[0] as [{ data: Array<{ id: string; userId: string; type: string }>; skipDuplicates?: boolean }];
+      expect(skipDuplicates).toBe(true);
+      expect(data.map((row) => [row.userId, row.type])).toEqual([['a', 'LESSON_CANCELLED'], ['b', 'LESSON_CANCELLED'], ['b', 'LESSON_SUBSTITUTE'], ['c', 'LESSON_SUBSTITUTE']]);
+      // The id is of the notice's own key, as when it is told alone.
+      expect(data.map((row) => row.id)).toEqual([noticeId('key:one', 'a', 'LESSON_CANCELLED'), noticeId('key:one', 'b', 'LESSON_CANCELLED'), noticeId('key:two', 'b', 'LESSON_SUBSTITUTE'), noticeId('key:two', 'c', 'LESSON_SUBSTITUTE')]);
+      expect(tx.user.findMany).toHaveBeenCalledTimes(1);
+      expect((tx.user.findMany.mock.calls[0]![0] as { where: { id: { in: string[] } } }).where.id.in).toEqual(['a', 'b', 'c']);
+      const entries = enqueue.mock.calls.flatMap(([queued]) => queued);
+      expect(entries.map((entry) => [entry.meta, entry.recipients.map((r) => r.userId), entry.email!.recipients.map((r) => r.userId)])).toEqual([
+        [{ subjectName: 'one' }, ['a', 'b'], ['a', 'b']],
+        [{ subjectName: 'two' }, ['b', 'c'], ['b', 'c']],
+      ]);
+    });
+
+    it('cuts the rows at 500 whichever notices they are, and asks nothing when there is nobody to tell', async () => {
+      const ids = (from: number) => Array.from({ length: 300 }, (_, i) => `u${from + i}`);
+      await service.notifyMany(client(), [notice(ids(0), 'LESSON_CANCELLED', 'one'), notice(ids(300), 'LESSON_CANCELLED', 'two')]);
+      expect(tx.notification.createMany.mock.calls.map(([arg]) => (arg as { data: unknown[] }).data.length)).toEqual([500, 100]);
+      tx.notification.createMany.mockClear();
+      await expect(service.notifyMany(client(), [])).resolves.toBe(0);
+      expect(tx.notification.createMany).not.toHaveBeenCalled();
+      expect(tx.user.findMany).not.toHaveBeenCalled();
+    });
+  });
+
   describe('childrenToName', () => {
     const row = (guardianId: string, id: string, firstName: string, lastName: string, className: string | null = '7B') => ({ guardianId, id, firstName, lastName, className });
 

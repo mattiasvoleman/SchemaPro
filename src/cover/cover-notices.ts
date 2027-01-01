@@ -1,5 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
-import type { NotificationsService } from '../notifications/notifications.service';
+import type { NoticeSink } from '../notifications/notifications.service';
 import { substituteNotedLessons } from '../lesson-log/substitute-noted';
 import type { PendingNotice } from './cover-decisions';
 
@@ -116,12 +116,12 @@ export async function readNoticeLessons(tx: PrismaClient, lessonIds: readonly st
 }
 
 /**
- * Sends the notices, one notifyUsers per notice (each is one person's own
- * e-mail). Called after the writing transaction has committed, in a
- * transaction of its own, so a rolled-back apply has told nobody.
+ * Hands over the notices, one per notice (each is one person's own e-mail),
+ * to the service or to a list that writes them together (`notifyMany`). The
+ * lessons are read once.
  */
 export async function sendNotices(
-  notifications: NotificationsService,
+  notifications: NoticeSink,
   tx: PrismaClient,
   schoolId: string,
   timezone: string,
