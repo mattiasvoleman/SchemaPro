@@ -47,6 +47,26 @@
  *         and one the vikarietavla has decided about;
  *   rv-j  a teacher's batch and Ångra write nothing.
  *
+ * And what the proposal reads, rule by rule, in a third school (slug
+ * <marker>-rastvaktlas) with one teacher: each check lays the rows one rule
+ * reads, asks what a weekday comes to, and clears the school again.
+ *
+ *   rv-k  another year's uppdrag holds no time in this one;
+ *   rv-l  an uppdrag Rastvakt with dates closes no time outside them, and any
+ *         other uppdrag's time is closed outside its own;
+ *   rv-m  the uppdrag's minutes a week are the ceiling, written passes
+ *         counted, and the batch asks the same;
+ *   rv-n  the teacher's own lunch, and no lunch where the school has none;
+ *   rv-o  the vikariepool is asked only with a post or the uppdrag;
+ *   rv-p  a closed time of one date is an absence that date, and a withdrawn
+ *         absence is none;
+ *   rv-q  a lov day is not a day the pass has;
+ *   rv-r  the second teacher of a lesson has it, and a parked lesson is none;
+ *   rv-s  odd and even weeks are two days, and a dated lesson keeps its dates;
+ *   rv-t  the lesson's skolområde and the time to walk from it;
+ *   rv-u  Ångra keeps a pass whose area, weekday, end or first date changed;
+ *   rv-v  Ångra waits for a decision being written, and keeps its pass.
+ *
  * And in rv-a, the dates a pass is stored with are on its weekday: a typed
  * Friday Till is the Wednesday before, a Tuesday Från the Wednesday after.
  *
@@ -86,9 +106,10 @@ export function rastvaktSlug(marker: string): string {
 }
 
 const proposalSlug = (marker: string) => `${marker}-rastvaktforslag`;
+const readingSlug = (marker: string) => `${marker}-rastvaktlas`;
 
 export async function sweepRastvaktSchool(owner: Client, marker: string): Promise<void> {
-  await owner.query(`DELETE FROM "Schools" WHERE slug = ANY($1::text[])`, [[rastvaktSlug(marker), proposalSlug(marker)]]);
+  await owner.query(`DELETE FROM "Schools" WHERE slug = ANY($1::text[])`, [[rastvaktSlug(marker), proposalSlug(marker), readingSlug(marker)]]);
 }
 
 /** The 409's body, whatever Nest wrapped it in. */
@@ -525,10 +546,295 @@ export async function rastvaktProposalChecks(owner: Client, api: PrismaService, 
       assert.ok(open.length > 0);
       await assert.rejects(proposals.createBatch({ academicYearId: year, shifts: open }, asAnna));
       // The guard refuses at the door (403); under it, row security lets no row of theirs go.
-      await proposals.undoBatch({ shifts: held }, asAnna).catch(() => undefined);
+      const answer = await proposals.undoBatch({ shifts: held }, asAnna).catch(() => null);
+      // Nothing went, and nothing is said to have.
+      assert.deepEqual(answer?.removed ?? [], []);
       assert.equal(await passes(), 2);
     });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [proposalSlug(marker)]);
+  }
+}
+
+export async function rastvaktReadingChecks(owner: Client, api: PrismaService, marker: string, check: Check): Promise<void> {
+  await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [readingSlug(marker)]);
+  const one = async <T extends object>(sql: string, params: unknown[] = []): Promise<T> => (await owner.query<T>(sql, params)).rows[0]!;
+  const idOf = async (sql: string, params: unknown[]): Promise<string> => (await one<{ id: string }>(`${sql} RETURNING id`, params)).id;
+  try {
+    const s = await idOf(`INSERT INTO "Schools" (name, slug, timezone, "updatedAt") VALUES ($1, $2, 'Europe/Stockholm', now())`, [
+      `${marker} rastvaktsläsning`,
+      readingSlug(marker),
+    ]);
+    const addYear = (name: string, from: string, to: string, active: boolean) =>
+      idOf(
+        `INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt")
+         VALUES ($1, $2, $3::date, $4::date, $5, now())`,
+        [s, name, from, to, active],
+      );
+    // The läsår's first day is a Monday.
+    const [first, last] = [ahead('2030-08-19'), ahead('2031-06-13')];
+    const year = await addYear('Rv läsning 2030/31', first, last, true);
+    const earlier = await addYear('Rv läsning 2029/30', ahead('2029-08-20'), ahead('2030-06-14'), false);
+    const group = await idOf(
+      `INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "gradeLevel", kind, "updatedAt") VALUES ($1, $2, 'Rv 5B', 5, 'CLASS', now())`,
+      [s, year],
+    );
+    const subject = await idOf(`INSERT INTO "Subjects" ("schoolId", name, "updatedAt") VALUES ($1, 'Rv slöjd', now())`, [s]);
+    await owner.query(
+      `INSERT INTO "Rasts" ("schoolId", name, "minGradeLevel", "maxGradeLevel", "startTime", "endTime", "updatedAt")
+       VALUES ($1, 'Rv rast', 0, 12, '10:00', '10:20', now())`,
+      [s],
+    );
+    const person = async (role: string, label: string, adminProfile: string | null = null, active = true) => {
+      const authId = randomUUID();
+      const id = await idOf(
+        `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt")
+         VALUES ($1, $2, $3, 'Probe', $4::"UserRole", $5::"AdminProfile", $6, $7, now())`,
+        [s, `${marker}-rastvaktlas-${label}@example.invalid`, label, role, adminProfile, authId, active],
+      );
+      return { id, authId };
+    };
+    const admin = await person('SCHOOL_ADMIN', 'admin', 'SCHEMALAGGARE');
+    const anna = await person('TEACHER', 'anna');
+    // Deactivated, so never asked: only somebody a lesson is shared with.
+    const gone = await person('TEACHER', 'gone', null, false);
+    const asAdmin: AuthenticatedUser = { authId: admin.authId, role: Role.SCHOOL_ADMIN, userId: admin.id, schoolId: s, channel: 'WEB', adminProfile: 'SCHEMALAGGARE' };
+    const areas = new SupervisionService(api);
+    await areas.createArea({ name: 'Rv Baksidan', duringLunch: false }, asAdmin);
+    await areas.createArea({ name: 'Rv Hållplatsen', duringRasts: false, duringLunch: false }, asAdmin);
+    const yard = (await one<{ id: string }>(`SELECT id FROM "SupervisionAreas" WHERE "schoolId" = $1 AND name = 'Rv Baksidan'`, [s])).id;
+    const stop = (await one<{ id: string }>(`SELECT id FROM "SupervisionAreas" WHERE "schoolId" = $1 AND name = 'Rv Hållplatsen'`, [s])).id;
+    const proposals = new SupervisionProposalService(api);
+
+    const clear = async (): Promise<void> => {
+      // A duty's slots go with it, and their times with them.
+      for (const table of ['SupervisionCovers', 'SupervisionShifts', 'MasterLessons', 'TeacherDuties', 'AvailabilityConstraints', 'TeacherAbsences', 'SchoolBreaks', 'LunchSettings', 'TeacherWorkRules', 'SubstitutePoolMembers', 'TeacherEmployments', 'Rooms', 'SiteTravelTimes']) {
+        await owner.query(`DELETE FROM "${table}" WHERE "schoolId" = $1`, [s]);
+      }
+      await owner.query(`UPDATE "SupervisionAreas" SET "siteId" = NULL WHERE "schoolId" = $1`, [s]);
+      await owner.query(`DELETE FROM "Sites" WHERE "schoolId" = $1`, [s]);
+    };
+    const rule = async (label: string, body: () => Promise<void>) =>
+      check(label, async () => {
+        await clear();
+        await body();
+      });
+
+    const asked = () => proposals.proposal(year, asAdmin);
+    /** What a weekday comes to: 'FREE' when somebody is proposed, else what stopped them. */
+    const comesTo = async (day = 1): Promise<string> => {
+      const answer = await asked();
+      if (answer.shifts.some((row) => row.dayOfWeek === day)) return 'FREE';
+      return Object.keys(answer.unfilled.find((row) => row.dayOfWeek === day)?.reasons ?? {}).join('+');
+    };
+    const lesson = async (start: string, end: string, over: Record<string, unknown> = {}): Promise<void> => {
+      const row = { schoolId: s, academicYearId: year, subjectId: subject, studentGroupId: group, teacherId: anna.id, dayOfWeek: 1, startTime: start, endTime: end, ...over };
+      const names = Object.keys(row);
+      await owner.query(
+        `INSERT INTO "MasterLessons" (${names.map((name) => `"${name}"`).join(', ')}, "updatedAt")
+         VALUES (${names.map((_name, index) => `$${index + 1}`).join(', ')}, now())`,
+        Object.values(row),
+      );
+    };
+    /** An uppdrag of Anna's, with a fixed time 10.00–10.20 on `slot`'s weekday. */
+    const duty = async (kind: string, minutes: number, over: { yearId?: string; from?: string; to?: string; slot?: number } = {}): Promise<void> => {
+      const id = await idOf(
+        `INSERT INTO "TeacherDuties" ("schoolId", "userId", "academicYearId", kind, label, "minutesPerWeek", "validFrom", "validTo", "updatedAt")
+         VALUES ($1, $2, $3, $4::"TeacherDutyKind", $5, $6, $7::date, $8::date, now())`,
+        [s, anna.id, over.yearId ?? year, kind, `Rv ${kind} ${over.from ?? ''}`.trim(), minutes, over.from ?? null, over.to ?? null],
+      );
+      if (over.slot === undefined) return;
+      const time = await idOf(
+        `INSERT INTO "AvailabilityConstraints" ("schoolId", "resourceType", "userId", "dayOfWeek", "startTime", "endTime", "updatedAt")
+         VALUES ($1, 'TEACHER', $2, $3, '10:00', '10:20', now())`,
+        [s, anna.id, over.slot],
+      );
+      await owner.query(`INSERT INTO "TeacherDutySlots" ("schoolId", "teacherDutyId", "availabilityConstraintId") VALUES ($1, $2, $3)`, [s, id, time]);
+    };
+    const absence = (from: string, to: string) =>
+      idOf(`INSERT INTO "TeacherAbsences" ("schoolId", "userId", "startsAt", "endsAt") VALUES ($1, $2, $3::date, $4::date + 1)`, [s, anna.id, from, to]);
+    const lunch = async (enabled: boolean, from: string, to: string): Promise<void> => {
+      await owner.query(
+        `INSERT INTO "LunchSettings" ("schoolId", "lunchEnabled", "lunchStartTime", "lunchEndTime", "lunchMinutes", "updatedAt")
+         VALUES ($1, $2, $3, $4, 30, now())`,
+        [s, enabled, from, to],
+      );
+    };
+    const rowsOf = async () =>
+      (await asked()).shifts.map(({ areaId, userId, dayOfWeek, startTime, endTime, validFrom, validTo }) => ({ areaId, userId, dayOfWeek, startTime, endTime, validFrom, validTo }));
+    const made = async () =>
+      (await proposals.createBatch({ academicYearId: year, shifts: await rowsOf() }, asAdmin)).shifts.map(
+        ({ id, areaId, userId, dayOfWeek, startTime, endTime, validFrom, validTo }) => ({ id, areaId, userId, dayOfWeek, startTime, endTime, validFrom, validTo }),
+      );
+
+    await rule('(rv-k) another year’s uppdrag, and the time it holds, stops no pass in this one', async () => {
+      await duty('RASTVAKT', 200, { slot: 1 });
+      await duty('RASTVAKT', 200, { slot: 1, yearId: earlier });
+      await duty('MENTORSKAP', 60, { slot: 2, yearId: earlier });
+      assert.deepEqual([await comesTo(1), await comesTo(2)], ['FREE', 'FREE']);
+    });
+
+    await rule('(rv-l) an uppdrag Rastvakt with dates closes nothing outside them; any other uppdrag’s time is closed outside its own', async () => {
+      // One uppdrag a term, both on the rast: neither term's closes the other's.
+      await duty('RASTVAKT', 200, { slot: 1, from: first, to: ahead('2030-12-20') });
+      await duty('RASTVAKT', 200, { slot: 1, from: ahead('2031-01-07'), to: last });
+      assert.equal(await comesTo(1), 'FREE');
+      await clear();
+      await duty('RASTVAKT', 200, { slot: 1, from: ahead('2030-08-26') });
+      assert.equal(await comesTo(1), 'FREE');
+      await clear();
+      // Valid on the first Monday alone, its time on Tuesdays: no date of the duty's is a Tuesday, so the time is closed all year.
+      await duty('APT_KONFERENS', 60, { slot: 2, from: first, to: first });
+      assert.deepEqual([await comesTo(1), await comesTo(2)], ['FREE', 'CLOSED']);
+    });
+
+    await rule('(rv-m) the uppdrag’s minutes a week are the ceiling, the written passes counted, and the batch asks the same', async () => {
+      await duty('RASTVAKT', 60);
+      const answer = await asked();
+      assert.deepEqual(answer.shifts.map((row) => [row.dayOfWeek, row.ramLeft]), [[1, 60], [2, 40], [3, 20]]);
+      assert.deepEqual(answer.unfilled.map((row) => [row.dayOfWeek, row.reasons]), [[4, { RAM: 1 }], [5, { RAM: 1 }]]);
+      await made();
+      const after = await asked();
+      assert.deepEqual([after.basis, after.shifts], ['UPPDRAG', []]);
+      assert.deepEqual(after.unfilled.map((row) => [row.dayOfWeek, row.reasons]), [[4, { RAM: 1 }], [5, { RAM: 1 }]]);
+      const thursday = { areaId: yard, userId: anna.id, dayOfWeek: 4, startTime: '10:00', endTime: '10:20', validFrom: null, validTo: null };
+      await assert.rejects(
+        proposals.createBatch({ academicYearId: year, shifts: [thursday] }, asAdmin),
+        (error: unknown) => (error as { getResponse: () => { code: string; params: { reason: string } } }).getResponse().params.reason === 'RAM',
+      );
+    });
+
+    await rule('(rv-n) the teacher’s own lunch is kept, and a school without lunch takes none into account', async () => {
+      await owner.query(
+        `INSERT INTO "TeacherWorkRules" ("schoolId", "userId", "lunchMinutes", "lunchStartTime", "lunchEndTime", "updatedAt")
+         VALUES ($1, $2, 30, '09:50', '10:30', now())`,
+        [s, anna.id],
+      );
+      assert.equal(await comesTo(), 'LUNCH');
+      await clear();
+      await lunch(false, '09:50', '10:30');
+      assert.equal(await comesTo(), 'FREE');
+      await clear();
+      await lunch(true, '09:50', '10:30');
+      assert.equal(await comesTo(), 'LUNCH');
+    });
+
+    await rule('(rv-o) the vikariepool is asked only with a post or the uppdrag Rastvakt', async () => {
+      await owner.query(`INSERT INTO "SubstitutePoolMembers" ("schoolId", "userId") VALUES ($1, $2)`, [s, anna.id]);
+      const alone = await asked();
+      assert.deepEqual([alone.shifts, alone.unfilled.map((row) => row.reasons)], [[], [{}, {}, {}, {}, {}]]);
+      await owner.query(
+        `INSERT INTO "TeacherEmployments" ("schoolId", "userId", "academicYearId", "employmentPercent", "updatedAt") VALUES ($1, $2, $3, 50, now())`,
+        [s, anna.id, year],
+      );
+      assert.equal(await comesTo(), 'FREE');
+      await owner.query(`DELETE FROM "TeacherEmployments" WHERE "schoolId" = $1`, [s]);
+      await duty('RASTVAKT', 200);
+      assert.equal(await comesTo(), 'FREE');
+    });
+
+    await rule('(rv-p) a closed time of one date is an absence that date, and a withdrawn absence is none', async () => {
+      const closeDates = (to: string) =>
+        owner.query(
+          `INSERT INTO "AvailabilityConstraints" ("schoolId", "resourceType", "userId", date, "startTime", "endTime", "updatedAt")
+           SELECT $1, 'TEACHER', $2, d::date, '10:00', '10:20', now() FROM generate_series($3::date, $4::date, interval '7 days') AS d`,
+          [s, anna.id, first, to],
+        );
+      await closeDates(first);
+      assert.equal(await comesTo(), 'FREE');
+      await clear();
+      await closeDates(last);
+      assert.equal(await comesTo(), 'AWAY');
+      await clear();
+      // Half a year is the longest one absence: twenty-six of the Mondays.
+      const away = await absence(first, ahead('2031-02-14'));
+      assert.equal(await comesTo(), 'AWAY');
+      await owner.query(`UPDATE "TeacherAbsences" SET status = 'WITHDRAWN', "withdrawnAt" = now() WHERE id = $1`, [away]);
+      assert.equal(await comesTo(), 'FREE');
+    });
+
+    await rule('(rv-q) a lov day is not one of the days an absence is measured against', async () => {
+      await absence(first, ahead('2030-09-01'));
+      assert.equal(await comesTo(), 'FREE');
+      // Closed from the third week on: the two Mondays left are the two the teacher is away.
+      await owner.query(
+        `INSERT INTO "SchoolBreaks" ("schoolId", "academicYearId", name, "startDate", "endDate", "updatedAt") VALUES ($1, $2, 'Rv lov', $3::date, $4::date, now())`,
+        [s, year, ahead('2030-09-02'), last],
+      );
+      assert.equal(await comesTo(), 'AWAY');
+    });
+
+    await rule('(rv-r) the second teacher of a lesson has it, and a parked lesson is no lesson', async () => {
+      await lesson('10:00', '11:00', { teacherId: gone.id, coTeacherId: anna.id });
+      assert.equal(await comesTo(), 'LESSON');
+      await clear();
+      await lesson('10:00', '11:00', { isParked: true });
+      assert.equal(await comesTo(), 'FREE');
+    });
+
+    await rule('(rv-s) odd and even weeks are two days, and a dated lesson keeps its dates', async () => {
+      // Each week leaves a lunch in the window, 09.30 or 10.20; laid on top of each other they would leave none.
+      await lunch(true, '09:30', '11:00');
+      await lesson('09:00', '10:00', { recurrence: 'ODD_WEEKS' });
+      await lesson('10:20', '11:00', { recurrence: 'EVEN_WEEKS' });
+      assert.equal(await comesTo(), 'FREE');
+      await clear();
+      // Tuesday to Friday of the first week: no Monday among them.
+      await lesson('10:00', '11:00', { startDate: ahead('2030-08-20'), endDate: ahead('2030-08-23') });
+      assert.equal(await comesTo(), 'FREE');
+    });
+
+    await rule('(rv-t) the walk from the lesson’s skolområde needs its time', async () => {
+      const [here, there] = [randomUUID(), randomUUID()].sort() as [string, string];
+      for (const [id, name] of [[here, 'Rv Norra'], [there, 'Rv Södra']]) {
+        await owner.query(`INSERT INTO "Sites" (id, "schoolId", name) VALUES ($1, $2, $3)`, [id, s, name]);
+      }
+      await owner.query(`UPDATE "SupervisionAreas" SET "siteId" = $2 WHERE id = $1`, [yard, here]);
+      const room = await idOf(`INSERT INTO "Rooms" ("schoolId", name, "siteId", "updatedAt") VALUES ($1, 'Rv sal', $2, now())`, [s, there]);
+      await lesson('09:00', '09:55', { roomId: room });
+      assert.equal(await comesTo(), 'TRAVEL');
+      await owner.query(`INSERT INTO "SiteTravelTimes" ("schoolId", "siteAId", "siteBId", minutes) VALUES ($1, $2, $3, 3)`, [s, here, there]);
+      assert.equal(await comesTo(), 'FREE');
+    });
+
+    await rule('(rv-u) Ångra keeps a pass whose area, weekday, end or first date has been changed', async () => {
+      const shifts = await made();
+      assert.equal(shifts.length, 5);
+      await owner.query(`UPDATE "SupervisionShifts" SET "areaId" = $2 WHERE id = $1`, [shifts[0]!.id, stop]);
+      await owner.query(`UPDATE "SupervisionShifts" SET "dayOfWeek" = 6 WHERE id = $1`, [shifts[1]!.id]);
+      await owner.query(`UPDATE "SupervisionShifts" SET "endTime" = '10:25' WHERE id = $1`, [shifts[2]!.id]);
+      // The Thursday of the second week.
+      await owner.query(`UPDATE "SupervisionShifts" SET "validFrom" = $2::date WHERE id = $1`, [shifts[3]!.id, ahead('2030-08-29')]);
+      const undone = await proposals.undoBatch({ shifts }, asAdmin);
+      assert.deepEqual(new Set(undone.kept.map((row) => `${row.id} ${row.reason}`)), new Set(shifts.slice(0, 4).map((row) => `${row.id} CHANGED`)));
+      assert.deepEqual(undone.removed, [shifts[4]!.id]);
+    });
+
+    await rule('(rv-v) Ångra waits for a decision being written, and keeps its pass', async () => {
+      const [shift] = await made();
+      const away = await absence(ahead('2030-08-19'), ahead('2030-08-19'));
+      let settled = false;
+      let pending: ReturnType<typeof proposals.undoBatch> | undefined;
+      await owner.query('BEGIN');
+      try {
+        await owner.query(`SELECT 1 FROM "SupervisionShifts" WHERE id = $1 FOR SHARE`, [shift!.id]);
+        pending = proposals.undoBatch({ shifts: [shift!] }, asAdmin).finally(() => (settled = true));
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        assert.equal(settled, false);
+        await owner.query(
+          `INSERT INTO "SupervisionCovers" ("schoolId", "shiftId", "date", "areaId", "startsAt", "endsAt", "absenceId", "absentTeacherId", "decision")
+           VALUES ($1, $2, $3::date, $4, $3::date + time '08:00', $3::date + time '08:20', $5, $6, 'NO_COVER')`,
+          [s, shift!.id, ahead('2030-08-19'), shift!.areaId, away, shift!.userId],
+        );
+        await owner.query('COMMIT');
+      } catch (error) {
+        await owner.query('ROLLBACK');
+        await pending?.catch(() => undefined);
+        throw error;
+      }
+      assert.deepEqual(await pending, { removed: [], kept: [{ id: shift!.id, reason: 'HAS_COVER' }] });
+    });
+  } finally {
+    await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [readingSlug(marker)]);
   }
 }

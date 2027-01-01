@@ -2,6 +2,7 @@ import { ConflictException } from '@nestjs/common';
 import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
 import { recordedReads } from '../../test/utils/recorded-reads';
 import type { PrismaService } from '../database/prisma.service';
+import { constraintsOfYear } from '../staffing/duty-slot-year';
 import { SUPERVISION_GAP_FILLED, SUPERVISION_PROPOSAL_STALE, SupervisionProposalService } from './supervision-proposal.service';
 
 /**
@@ -275,6 +276,62 @@ describe('SupervisionProposalService', () => {
       // 20 / 50 is more than 30 / 100: Bo.
       expect((await propose()).shifts).toEqual([expect.objectContaining({ userId: BO, minutesBefore: 30 })]);
     });
+
+    it('reads the closed times of this year’s uppdrag alone', async () => {
+      await propose();
+      expect(tx.availabilityConstraint.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ AND: [constraintsOfYear(YEAR_ID)] }) }),
+      );
+    });
+
+    it('keeps a teacher’s own lunch where the work rules give one', async () => {
+      // Her window holds one lunch, and the rast is in the middle of it.
+      tx.teacherWorkRule.findMany.mockResolvedValue([{ userId: ANNA, lunchMinutes: 30, lunchStartTime: time('09:50'), lunchEndTime: time('10:30') }]);
+      expect((await propose()).unfilled).toEqual([expect.objectContaining({ reasons: { LUNCH: 1 } })]);
+      expect((await refused(batch(row(ANNA)))).params).toMatchObject({ reason: 'LUNCH' });
+    });
+
+    it('asks a vikariepool member only with a tjänst or the uppdrag Rastvakt', async () => {
+      tx.substitutePoolMember.findMany.mockResolvedValue([{ userId: ANNA }]);
+      expect(await propose()).toMatchObject({ shifts: [], unfilled: [expect.objectContaining({ reasons: {} })] });
+      tx.teacherEmployment.findMany.mockResolvedValue([{ id: 'a', userId: ANNA, employmentPercent: 50, reductionPercent: 0, teachingTargetMinutesPerWeek: null }]);
+      expect((await propose()).shifts).toHaveLength(1);
+      tx.teacherEmployment.findMany.mockResolvedValue([]);
+      tx.teacherDuty.findMany.mockResolvedValue([duty(ANNA, { kind: 'RASTVAKT' })]);
+      expect((await propose()).shifts).toHaveLength(1);
+      // An uppdrag that has ended is not having it.
+      tx.teacherDuty.findMany.mockResolvedValue([duty(ANNA, { kind: 'RASTVAKT', validTo: day('2026-12-20') })]);
+      expect((await propose()).shifts).toEqual([]);
+    });
+
+    it('lets an uppdrag Rastvakt’s time close nothing outside its dates', async () => {
+      tx.availabilityConstraint.findMany.mockResolvedValue([closed(ANNA, '10:00', '10:20', { id: 'autumn' }), closed(ANNA, '10:00', '10:20', { id: 'spring' })]);
+      tx.teacherDuty.findMany.mockResolvedValue([
+        duty(ANNA, { kind: 'RASTVAKT', validTo: day('2027-01-08'), slots: [{ availabilityConstraintId: 'autumn' }] }),
+        duty(ANNA, { kind: 'RASTVAKT', validFrom: day('2027-01-11'), slots: [{ availabilityConstraintId: 'spring' }] }),
+      ]);
+      expect((await propose()).shifts).toEqual([expect.objectContaining({ userId: ANNA })]);
+    });
+
+    it('takes the passes already written from the uppdrag’s time, and the batch asks the same', async () => {
+      tx.teacherDuty.findMany.mockResolvedValue([duty(ANNA, { kind: 'RASTVAKT', minutesPerWeek: 45 })]);
+      expect((await propose()).shifts).toEqual([expect.objectContaining({ ramLeft: 45 })]);
+      // Thirty minutes on a Tuesday leave fifteen, and the rast is twenty.
+      rotaRows = [rota(pass(ANNA, '10:00', '10:30', 2))];
+      expect(await propose()).toMatchObject({ basis: 'UPPDRAG', shifts: [], unfilled: [expect.objectContaining({ reasons: { RAM: 1 } })] });
+      expect((await refused(batch(row(ANNA)))).params).toMatchObject({ reason: 'RAM' });
+      expect(tx.supervisionShift.create).not.toHaveBeenCalled();
+    });
+
+    it('counts a written pass as a pass in the way', async () => {
+      rotaRows = [rota(), rota(pass(ANNA, '10:10', '10:30', 1))].map((entry, index) => (index === 1 ? { ...entry, areaId: HALL, name: 'Hallen', duringRasts: false } : entry));
+      expect((await propose()).unfilled).toEqual([expect.objectContaining({ reasons: { PASS: 1 } })]);
+    });
+
+    it('sets no ceiling once every uppdrag Rastvakt has ended', async () => {
+      tx.teacherDuty.findMany.mockResolvedValue([duty(ANNA, { kind: 'RASTVAKT', minutesPerWeek: 5, validTo: day('2026-12-20') })]);
+      expect(await propose()).toMatchObject({ basis: 'ALL_TEACHERS', shifts: [{ userId: ANNA, ramLeft: null }] });
+    });
   });
 
   describe('createBatch', () => {
@@ -306,6 +363,7 @@ describe('SupervisionProposalService', () => {
       const answer = await refused(batch(row(ANNA), row(BO)));
       expect(answer).toMatchObject({
         code: SUPERVISION_PROPOSAL_STALE,
+        message: 'Läraren kan inte längre ta passet måndag 10:00–10:20 i Skolgården. Inget pass skapades; hämta förslaget på nytt.',
         params: { row: 2, reason: 'LESSON', area: 'Skolgården', day: 1, start: '10:00', end: '10:20' },
       });
       expect(tx.supervisionShift.create).not.toHaveBeenCalled();
@@ -318,6 +376,24 @@ describe('SupervisionProposalService', () => {
       rotaRows = [rota()];
       tx.user.findMany.mockResolvedValue([person(ANNA, 'Anna'), person(BO, 'Bo')]);
       expect(await refused(batch(row(ANNA), row(BO)))).toMatchObject({ code: SUPERVISION_GAP_FILLED, params: { row: 2 } });
+      expect(tx.supervisionShift.create).not.toHaveBeenCalled();
+    });
+
+    it('writes nothing over the year’s largest number of passes', async () => {
+      tx.supervisionShift.count.mockResolvedValue(2000);
+      expect(await refused(batch(row(ANNA)))).toMatchObject({ code: 'SUPERVISION_SHIFT_LIMIT' });
+      expect(tx.supervisionShift.create).not.toHaveBeenCalled();
+    });
+
+    it('holds the dates to the year as it stands under the lock', async () => {
+      // The year locked ends in the autumn: the row's Från is past it.
+      const rows = tx.$queryRaw.getMockImplementation()!;
+      tx.$queryRaw.mockImplementation((statement: TemplateStringsArray | { strings: string[] }) =>
+        ('strings' in statement ? statement.strings : statement).join('?').includes('FROM "AcademicYears"')
+          ? Promise.resolve([{ startDate: YEAR.startDate, endDate: day('2026-12-18') }])
+          : rows(statement),
+      );
+      await expect(batch(row(ANNA))).rejects.toThrow(/ligger utanför läsåret/);
       expect(tx.supervisionShift.create).not.toHaveBeenCalled();
     });
 
@@ -363,6 +439,7 @@ describe('SupervisionProposalService', () => {
         stored('covered'),
       ]);
       tx.supervisionCover.findMany.mockResolvedValue([{ shiftId: 'covered' }]);
+      tx.supervisionShift.deleteMany.mockResolvedValue({ count: 1 });
       const ids = ['same', 'moved', 'handed', 'noted', 'ended', 'covered', 'gone'];
       expect(await service.undoBatch({ shifts: ids.map(made) }, testUser())).toEqual({
         removed: ['same'],
@@ -375,6 +452,13 @@ describe('SupervisionProposalService', () => {
         ],
       });
       expect(tx.supervisionShift.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['same'] } } });
+    });
+
+    it('says removed only of what is gone', async () => {
+      // Row security leaves the second: one of two went.
+      tx.supervisionShift.findMany.mockResolvedValueOnce([stored('gone'), stored('stays')]).mockResolvedValueOnce([{ id: 'stays' }]);
+      tx.supervisionShift.deleteMany.mockResolvedValue({ count: 1 });
+      expect(await service.undoBatch({ shifts: ['gone', 'stays'].map(made) }, testUser())).toEqual({ removed: ['gone'], kept: [] });
     });
 
     it('deletes nothing when nothing stands as made', async () => {

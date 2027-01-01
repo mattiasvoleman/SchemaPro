@@ -114,14 +114,14 @@ describe("ProposalPanel", () => {
     expect(server.post).not.toHaveBeenCalled();
   });
 
-  it("says what was left of the uppdrag, and that a filled one is filled", async () => {
-    server.get.mockResolvedValue({ basis: "UPPDRAG", shifts: [row("anna", 1, { ramLeft: 40 }), row("bo", 2, { ramLeft: -5 })], unfilled: [] });
+  it("says what was left of the uppdrag, and who has no time left in it", async () => {
+    server.get.mockResolvedValue({ basis: "UPPDRAG", shifts: [row("anna", 1, { ramLeft: 40 })], unfilled: [{ ...PROPOSAL.unfilled[0]!, reasons: { RAM: 2 } }] });
     render(<Harness />);
     const box = await dialog();
     await within(box).findByRole("list", { name: "Föreslagna pass" });
     expect(box).toHaveTextContent("40 min kvar av uppdraget före passet");
-    expect(box).toHaveTextContent("uppdragets tid är redan fylld");
-    expect(box).toHaveTextContent("Bara lärare med uppdraget Rastvakt föreslås");
+    expect(box).toHaveTextContent("Av de tillfrågade: 2 har inte tid kvar i uppdraget.");
+    expect(box).toHaveTextContent("Bara lärare med uppdraget Rastvakt föreslås, först den med mest kvar av uppdragets tid. Ingen får mer rastvakt i veckan än uppdraget säger.");
   });
 
   it("creates only the ticked rows, closes, and keeps Ångra on the page with the focus", async () => {
@@ -149,16 +149,16 @@ describe("ProposalPanel", () => {
     expect(within(box).getByRole("button", { name: "Skapa 0 pass" })).toBeDisabled();
   });
 
-  it("says a refused batch with its row and reason, and asks for the proposal again", async () => {
+  it("says a refused batch with its pass by weekday, time and area, and asks for the proposal again", async () => {
     server.post.mockRejectedValueOnce(
-      new ApiError(409, "Rad 2…", "SUPERVISION_PROPOSAL_STALE", { row: 2, area: "Skolgården", start: "10:00", end: "10:20", reason: "LESSON" }),
+      new ApiError(409, "Läraren…", "SUPERVISION_PROPOSAL_STALE", { row: 2, area: "Skolgården", day: 2, start: "10:00", end: "10:20", reason: "LESSON" }),
     );
     const user = userEvent.setup();
     render(<Harness />);
     const box = await dialog();
     await user.click(await within(box).findByRole("button", { name: "Skapa 2 pass" }));
     expect(await within(box).findByRole("alert")).toHaveTextContent(
-      "Inget pass skapades. Rad 2 (Skolgården 10:00–10:20) går inte längre: en lektion ligger i vägen. Förslaget är hämtat på nytt.",
+      "Inget pass skapades. tisdag 10:00–10:20, Skolgården: passet går inte längre – en lektion ligger i vägen. Förslaget är hämtat på nytt.",
     );
     await waitFor(() => expect(server.get).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
@@ -178,6 +178,71 @@ describe("ProposalPanel", () => {
     await waitFor(() => expect(within(box).getByRole("button", { name: "Skapa ett pass" })).toBeEnabled());
     await user.click(within(box).getByRole("button", { name: "Skapa ett pass" }));
     expect(server.post.mock.calls[1]![1].shifts.map((shift: { userId: string }) => shift.userId)).toEqual(["anna"]);
+  });
+
+  it("drops the line about a refused batch when the dialog is closed", async () => {
+    server.post.mockRejectedValueOnce(new ApiError(409, "Luckan…", "SUPERVISION_GAP_FILLED", { row: 1, area: "Skolgården", day: 1, start: "10:00", end: "10:20" }));
+    const user = userEvent.setup();
+    render(<Harness />);
+    const box = await dialog();
+    await user.click(await within(box).findByRole("button", { name: "Skapa 2 pass" }));
+    expect(await within(box).findByRole("alert")).toHaveTextContent("måndag 10:00–10:20, Skolgården: luckan har ändrats eller fyllts sedan förslaget hämtades.");
+    await user.click(within(box).getByRole("button", { name: "Avbryt" }));
+    await user.click(screen.getByRole("button", { name: "öppna" }));
+    const again = await dialog();
+    await within(again).findByRole("list", { name: "Föreslagna pass" });
+    expect(within(again).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  /** A break that wants two: both rows are one stretch. */
+  const TWO = { basis: "ALL_TEACHERS" as const, shifts: [row("anna", 1), row("bo", 1)], unfilled: [] };
+  const box = (name: RegExp) => screen.findByRole("checkbox", { name });
+  const reopen = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole("button", { name: "öppna" }));
+  };
+
+  it("keeps a pass taken out of a stretch taken out after the other was created", async () => {
+    server.get.mockResolvedValueOnce(TWO).mockResolvedValue({ ...TWO, shifts: [row("bo", 1)] });
+    server.post.mockResolvedValueOnce({ shifts: [created("new-1", "anna", 1)] });
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await box(/Bo Ek/));
+    await user.click(screen.getByRole("button", { name: "Skapa ett pass" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await reopen(user);
+    expect(await box(/Bo Ek/)).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Skapa 0 pass" })).toBeDisabled();
+  });
+
+  it("takes out as many of a stretch as were taken out: the same teacher's, else from the bottom", async () => {
+    // Somebody filled a place by hand and Bo's row is gone: one was taken out, so one stays out.
+    server.get.mockResolvedValueOnce(TWO).mockResolvedValueOnce({ ...TWO, shifts: [row("anna", 1)] })
+      // Somebody else is proposed above Bo: Bo's own stays out, not the bottom one.
+      .mockResolvedValue({ ...TWO, shifts: [row("bo", 1), row("cia", 1)] });
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await box(/Bo Ek/));
+    await user.click(screen.getByRole("button", { name: "Avbryt" }));
+    await reopen(user);
+    expect(await box(/Anna Lind/)).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Avbryt" }));
+    await reopen(user);
+    // The same teacher first: Bo again.
+    expect(await box(/Bo Ek/)).not.toBeChecked();
+    expect(await box(/cia/)).toBeChecked();
+  });
+
+  it("puts the tick back on the row clicked, whichever was taken out", async () => {
+    server.get.mockResolvedValue(TWO);
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await box(/Anna Lind/));
+    await user.click(await box(/Bo Ek/));
+    await user.click(await box(/Anna Lind/));
+    expect(await box(/Anna Lind/)).toBeChecked();
+    expect(await box(/Bo Ek/)).not.toBeChecked();
+    await user.click(await box(/Bo Ek/));
+    expect(screen.getByRole("button", { name: "Skapa 2 pass" })).toBeEnabled();
   });
 
   it("creates 300 at a time and says so", async () => {

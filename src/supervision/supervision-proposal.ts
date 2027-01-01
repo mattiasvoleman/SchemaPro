@@ -19,10 +19,14 @@
  * THE UPPDRAG RASTVAKT'S OWN FIXED TIME is set aside for this: it is work, but a
  * pass that fits within it is not stopped by it, and it takes no lunch from it.
  *
- * EVENLY: a teacher with the uppdrag Rastvakt, the most left of its ram first.
- * A school with no such uppdrag: every teacher, the fewest rastvakt minutes for
- * their tjänstgöringsgrad first. Equal teachers are split by name, never by id.
- * A gap nobody can take is said, with how many were stopped by what.
+ * THE UPPDRAG'S TIME IS A CEILING. Where somebody has the uppdrag Rastvakt,
+ * only they are asked, and nobody gets more minutes a week than it says:
+ * `ramLeftFor` counts it week by week on the gap's own dates, never as the
+ * year's average, and the one with the most left goes first. A pass there is no
+ * time for stays without a proposal. A school with no such uppdrag: every
+ * teacher, the fewest rastvakt minutes for their tjänstgöringsgrad first, and
+ * no ceiling. Equal teachers are split by name, never by id. A gap nobody can
+ * take is said, with how many were stopped by what.
  *
  * PURE. The service reads the rows and hands them in.
  */
@@ -66,14 +70,21 @@ export interface AwaySpan {
   end: number;
 }
 
+/** Minutes a week one uppdrag Rastvakt gives, between two dates (both included). */
+export interface RamSpan {
+  minutes: number;
+  from: string;
+  to: string;
+}
+
 export interface ProposalTeacher {
   userId: string;
   /** "Efternamn Förnamn": what splits two equal teachers. */
   name: string;
   /** Tjänstgöringsgrad in percent; null when the school has not said, read as 100. */
   percent: number | null;
-  /** The uppdrag Rastvakt's ram in minutes a week; null without one. */
-  ramMinutes: number | null;
+  /** The uppdrag Rastvakt that run now or are to come; null with none. */
+  ram: readonly RamSpan[] | null;
   /** Rastvakt minutes a week they already hold. */
   minutes: number;
 }
@@ -101,14 +112,14 @@ export interface LunchWindow {
   minutes: number;
 }
 
-export type Refusal = 'LESSON' | 'PASS' | 'OTHER_SCHOOL' | 'CLOSED' | 'AWAY' | 'LUNCH' | 'RAST' | 'TRAVEL';
+export type Refusal = 'LESSON' | 'PASS' | 'OTHER_SCHOOL' | 'CLOSED' | 'AWAY' | 'LUNCH' | 'RAST' | 'TRAVEL' | 'RAM';
 
 export interface ProposedPass<G extends ProposalGap = ProposalGap> {
   gap: G;
   userId: string;
   /** Rastvakt minutes a week the teacher held before this pass, proposals counted. */
   minutesBefore: number;
-  /** What was left of the uppdrag's ram before this pass; null without an uppdrag. */
+  /** What was left of the uppdrag's time a week before this pass (`ramLeftFor`); null where no uppdrag sets a limit. */
   ramLeft: number | null;
 }
 
@@ -133,6 +144,8 @@ export interface ProposalInput<G extends ProposalGap = ProposalGap> {
   covers: readonly CoverBooking[];
   away: readonly AwaySpan[];
   lunch: LunchWindow | null;
+  /** A teacher's own lunch rule (arbetstidsregler), which stands instead of the school's for them. */
+  ownLunch?: ReadonlyMap<string, LunchWindow>;
   /** Minutes between two sites, by `pairKey`. */
   travel: ReadonlyMap<string, number>;
 }
@@ -249,7 +262,7 @@ export function refusalOf(
   gap: ProposalGap,
   teacherId: string,
   held: readonly Engagement[],
-  input: Pick<ProposalInput, 'covers' | 'away' | 'lunch' | 'travel'>,
+  input: Pick<ProposalInput, 'covers' | 'away' | 'lunch' | 'ownLunch' | 'travel'>,
 ): Refusal | null {
   const running = held.filter((entry) => meetsAPassDate(gap, entry));
   // The uppdrag Rastvakt's time that the pass fits within: where the pass sits, not something in its way.
@@ -275,7 +288,8 @@ export function refusalOf(
     if (gap.days.filter((date) => gone.has(date)).length * 2 > gap.days.length) return 'AWAY';
   }
 
-  const inLunch = input.lunch !== null && input.lunch.minutes > 0 && meets(gap.start, gap.end, input.lunch.start, input.lunch.end);
+  const lunch = input.ownLunch?.get(teacherId) ?? input.lunch;
+  const inLunch = lunch !== null && lunch.minutes > 0 && meets(gap.start, gap.end, lunch.start, lunch.end);
   const pass: Stop = { start: gap.start, end: gap.end, work: true, blocks: true, siteId: gap.siteId };
   // With nothing of odd or even weeks alone, the two parities are one day.
   const parities = running.some((entry) => entry.weeks !== 'ALL_WEEKS') ? (['ODD_WEEKS', 'EVEN_WEEKS'] as const) : (['ODD_WEEKS'] as const);
@@ -284,13 +298,54 @@ export function refusalOf(
       const day: Stop[] = running
         .filter((entry) => entry.from <= date && entry.to >= date && (entry.weeks === 'ALL_WEEKS' || entry.weeks === parity))
         .map((entry) => ({ start: entry.start, end: entry.end, work: entry.kind !== 'CLOSED', blocks: !setAside(entry), siteId: entry.siteId }));
-      if (inLunch && !lunchLeft([...day, pass], input.lunch!)) return 'LUNCH';
+      if (inLunch && !lunchLeft([...day, pass], lunch!)) return 'LUNCH';
       if (stretchAround([...day, pass], gap.start, gap.end) > STRETCH_LIMIT_MINUTES) return 'RAST';
       if (!canWalk(day, gap, input.travel)) return 'TRAVEL';
     }
   }
   return null;
 }
+
+const mondays = new WeakMap<ProposalGap, string[]>();
+
+/** The Monday of each of the gap's dates, worked out once for the gap. */
+function mondaysOf(gap: ProposalGap): string[] {
+  let list = mondays.get(gap);
+  if (!list) {
+    list = gap.days.map((date) => addDays(date, 1 - isoWeekday(date)));
+    mondays.set(gap, list);
+  }
+  return list;
+}
+
+/**
+ * What is left of the uppdrag Rastvakt's minutes a week for a pass in the gap.
+ * On each of the gap's dates: the uppdrag that run that day, less every pass
+ * the teacher has in that week, on any weekday. The figure is what is left on
+ * at least half of the dates, the half rule an absence is judged by. `held` is
+ * all the teacher has; only passes count.
+ */
+export function ramLeftFor(gap: ProposalGap, ram: readonly RamSpan[], held: readonly Engagement[]): number {
+  // A pass is there in a week when its weekday's date of that week is within its dates: the week's Monday, against the dates moved back to Monday.
+  const passes = held
+    .filter((entry) => entry.kind === 'PASS')
+    .map((entry) => ({ from: addDays(entry.from, 1 - entry.dayOfWeek), to: addDays(entry.to, 1 - entry.dayOfWeek), minutes: entry.end - entry.start }));
+  const weeks = mondaysOf(gap);
+  const left = gap.days.map((date, index) => {
+    let minutes = 0;
+    for (const span of ram) if (span.from <= date && span.to >= date) minutes += span.minutes;
+    for (const pass of passes) if (pass.from <= weeks[index]! && pass.to >= weeks[index]!) minutes -= pass.minutes;
+    return minutes;
+  });
+  return left.sort((a, b) => b - a)[Math.ceil(left.length / 2) - 1] ?? 0;
+}
+
+/** 'RAM' when what is left of the uppdrag's time is shorter than the pass. */
+export const ramRefusal = (gap: ProposalGap, left: number): 'RAM' | null => (left < gap.end - gap.start ? 'RAM' : null);
+
+/** UPPDRAG as soon as one teacher has an uppdrag Rastvakt: then only they are asked, and its time is the limit. */
+export const basisOf = (teachers: readonly ProposalTeacher[]): 'UPPDRAG' | 'ALL_TEACHERS' =>
+  teachers.some((teacher) => teacher.ram !== null) ? 'UPPDRAG' : 'ALL_TEACHERS';
 
 const byName = (a: ProposalTeacher, b: ProposalTeacher) => a.name.localeCompare(b.name, 'sv') || (a.userId < b.userId ? -1 : 1);
 
@@ -299,34 +354,52 @@ const byName = (a: ProposalTeacher, b: ProposalTeacher) => a.name.localeCompare(
  * (a large school asks some tens of thousands of teacher-and-gap questions).
  */
 export function* proposalSteps<G extends ProposalGap>(input: ProposalInput<G>): Generator<void, Proposal<G>> {
-  const basis = input.teachers.some((teacher) => teacher.ramMinutes !== null) ? 'UPPDRAG' : 'ALL_TEACHERS';
-  const asked = input.teachers.filter((teacher) => basis === 'ALL_TEACHERS' || teacher.ramMinutes !== null);
+  const basis = basisOf(input.teachers);
+  const asked = input.teachers.filter((teacher) => basis === 'ALL_TEACHERS' || teacher.ram !== null);
   const held = new Map<string, Engagement[]>();
-  const keep = (entry: Engagement) => {
-    const key = `${entry.teacherId}|${entry.dayOfWeek}`;
-    const list = held.get(key);
+  /** Each teacher's passes, whatever the weekday: the uppdrag's time is a week's. */
+  const theirs = new Map<string, Engagement[]>();
+  const add = (map: Map<string, Engagement[]>, key: string, entry: Engagement) => {
+    const list = map.get(key);
     if (list) list.push(entry);
-    else held.set(key, [entry]);
+    else map.set(key, [entry]);
+  };
+  const keep = (entry: Engagement) => {
+    add(held, `${entry.teacherId}|${entry.dayOfWeek}`, entry);
+    if (entry.kind === 'PASS') add(theirs, entry.teacherId, entry);
   };
   for (const entry of input.engagements) keep(entry);
   const minutes = new Map(asked.map((teacher) => [teacher.userId, teacher.minutes]));
 
-  // One answer per gap and teacher, until that teacher's weekday changes.
-  const known = new Map<G, Map<string, Refusal | null>>(input.gaps.map((gap) => [gap, new Map()]));
-  const ask = (gap: G, teacherId: string): Refusal | null => {
-    const answers = known.get(gap)!;
-    let answer = answers.get(teacherId);
+  // What is left of a teacher's uppdrag for each gap, until they get another pass; nothing is worked out where no uppdrag sets a limit.
+  const remaining = new Map<string, Map<G, number>>(asked.map((teacher) => [teacher.userId, new Map()]));
+  const leftOf = (gap: G, teacher: ProposalTeacher): number => {
+    const answers = remaining.get(teacher.userId)!;
+    let answer = answers.get(gap);
     if (answer === undefined) {
-      answer = refusalOf(gap, teacherId, held.get(`${teacherId}|${gap.dayOfWeek}`) ?? [], input);
-      answers.set(teacherId, answer);
+      answer = ramLeftFor(gap, teacher.ram!, theirs.get(teacher.userId) ?? []);
+      answers.set(gap, answer);
     }
     return answer;
+  };
+
+  // One answer per gap and teacher, until that teacher's weekday changes.
+  const known = new Map<G, Map<string, Refusal | null>>(input.gaps.map((gap) => [gap, new Map()]));
+  const ask = (gap: G, teacher: ProposalTeacher): Refusal | null => {
+    const answers = known.get(gap)!;
+    let answer = answers.get(teacher.userId);
+    if (answer === undefined) {
+      answer = refusalOf(gap, teacher.userId, held.get(`${teacher.userId}|${gap.dayOfWeek}`) ?? [], input);
+      answers.set(teacher.userId, answer);
+    }
+    // The uppdrag's time last: somebody busy then is said to be busy.
+    return answer ?? (basis === 'UPPDRAG' ? ramRefusal(gap, leftOf(gap, teacher)) : null);
   };
 
   // The hardest first: the gap the fewest can take, then as the schedule reads.
   const able = new Map<G, number>();
   for (const gap of input.gaps) {
-    able.set(gap, asked.filter((teacher) => ask(gap, teacher.userId) === null).length);
+    able.set(gap, asked.filter((teacher) => ask(gap, teacher) === null).length);
     yield;
   }
   const gaps = [...input.gaps].sort(
@@ -340,25 +413,25 @@ export function* proposalSteps<G extends ProposalGap>(input: ProposalInput<G>): 
 
   const passes: ProposedPass<G>[] = [];
   const unfilled: Unfilled<G>[] = [];
-  const load = (teacher: ProposalTeacher) =>
-    basis === 'UPPDRAG' ? minutes.get(teacher.userId)! - teacher.ramMinutes! : minutes.get(teacher.userId)! / (teacher.percent || 100);
+  // The smallest goes first: the most left of the uppdrag, or the fewest minutes for the tjänstgöringsgrad.
+  const load = (gap: G, teacher: ProposalTeacher) => (basis === 'UPPDRAG' ? -leftOf(gap, teacher) : minutes.get(teacher.userId)! / (teacher.percent || 100));
 
   for (const gap of gaps) {
     for (let place = 0; place < gap.missing; place += 1) {
       const reasons: Partial<Record<Refusal, number>> = {};
       const free: ProposalTeacher[] = [];
       for (const teacher of asked) {
-        const refusal = ask(gap, teacher.userId);
+        const refusal = ask(gap, teacher);
         if (refusal === null) free.push(teacher);
         else reasons[refusal] = (reasons[refusal] ?? 0) + 1;
       }
-      const chosen = free.sort((a, b) => load(a) - load(b) || byName(a, b))[0];
+      const chosen = free.sort((a, b) => load(gap, a) - load(gap, b) || byName(a, b))[0];
       if (!chosen) {
         unfilled.push({ gap, missing: gap.missing - place, reasons });
         break;
       }
       const before = minutes.get(chosen.userId)!;
-      passes.push({ gap, userId: chosen.userId, minutesBefore: before, ramLeft: chosen.ramMinutes === null ? null : chosen.ramMinutes - before });
+      passes.push({ gap, userId: chosen.userId, minutesBefore: before, ramLeft: basis === 'UPPDRAG' ? leftOf(gap, chosen) : null });
       minutes.set(chosen.userId, before + (gap.end - gap.start));
       keep({
         teacherId: chosen.userId,
@@ -372,6 +445,7 @@ export function* proposalSteps<G extends ProposalGap>(input: ProposalInput<G>): 
         siteId: gap.siteId,
       });
       for (const other of input.gaps) if (other.dayOfWeek === gap.dayOfWeek) known.get(other)!.delete(chosen.userId);
+      remaining.get(chosen.userId)!.clear();
     }
     yield;
   }

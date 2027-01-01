@@ -177,8 +177,8 @@ export function supervisionRota(year: AcademicYear, current: boolean): Supervisi
 }
 
 /**
- * GET /api/v1/supervision-proposal (Föreslå rastvakter): Bo has the uppdrag Rastvakt, so he alone is asked. Two yard passes are proposed for him, one
- * within what is left of the uppdrag and one past it, and a lunch nobody can take, so the dialog has both its lists.
+ * GET /api/v1/supervision-proposal (Föreslå rastvakter): Bo has the uppdrag Rastvakt, so he alone is asked. Two yard passes are proposed for him and a
+ * lunch he has no time left for, so the dialog has both its lists.
  */
 export function supervisionProposal(year: AcademicYear): Proposal {
   const dates = (day: number) => ({ from: weekdayFrom(year.startDate, day, 1), to: weekdayFrom(year.endDate, day, -1) });
@@ -196,8 +196,8 @@ export function supervisionProposal(year: AcademicYear): Proposal {
   });
   return {
     basis: "UPPDRAG",
-    shifts: [pass(2, 0, 12), pass(3, 15, -3)],
-    unfilled: [{ areaId: hall, dayOfWeek: 5, startTime: "11:30", endTime: "12:15", ...dates(5), missing: 1, reasons: { LESSON: 1 } }],
+    shifts: [pass(2, 0, 30), pass(3, 15, 15)],
+    unfilled: [{ areaId: hall, dayOfWeek: 5, startTime: "11:30", endTime: "12:15", ...dates(5), missing: 1, reasons: { RAM: 1 } }],
   };
 }
 

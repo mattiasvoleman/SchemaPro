@@ -14,7 +14,10 @@ import { lockStaffRow } from '../staffing/staff-lock';
 import { teacherWhere } from '../staffing/teaching-staff';
 import type { CreateSupervisionBatchDto, UndoSupervisionBatchDto } from './dto/supervision.dto';
 import {
+  basisOf,
   proposalSteps,
+  ramLeftFor,
+  ramRefusal,
   refusalOf,
   sitePair,
   type AwaySpan,
@@ -24,6 +27,7 @@ import {
   type ProposalGap,
   type ProposalInput,
   type ProposalTeacher,
+  type RamSpan,
   type Refusal,
 } from './supervision-proposal';
 import {
@@ -41,7 +45,8 @@ import {
   type SupervisionShiftView,
 } from './supervision.service';
 import { closedFor } from './supervision-coverage';
-import { chargedShift, rastvaktRam, supervisionOfTeachers, type LoadShift } from './supervision-load';
+import { constraintsOfYear } from '../staffing/duty-slot-year';
+import { chargedShift, supervisionOfTeachers, type LoadShift } from './supervision-load';
 
 /**
  * FÖRESLÅ RASTVAKTER (G4): the rows behind the proposal, the batch that writes
@@ -87,7 +92,7 @@ export interface ProposedShiftView {
   to: string;
   /** Rastvakt minutes a week the teacher has before it, the rows above counted. */
   minutesBefore: number;
-  /** Left of the uppdrag's ram before it; null where the school has no such uppdrag. */
+  /** Left of the uppdrag's minutes a week before it; null where no teacher has such an uppdrag. */
   ramLeft: number | null;
 }
 
@@ -114,6 +119,8 @@ export interface UndoResult {
 }
 
 interface Basis extends ProposalInput<ServiceGap> {
+  /** Every active teacher of the school, also one the proposal does not ask. */
+  active: ReadonlySet<string>;
   /** Every area's name, also of one that is short of nobody any more. */
   areaNames: ReadonlyMap<string, string>;
   /** Teachers with an active absence ahead: their absences shaped the answer. */
@@ -200,6 +207,10 @@ async function readBasis(tx: PrismaClient, schoolId: string, academicYearId: str
     }),
   );
 
+  // A vikariepool member without a tjänst takes passes by the day: no weekly pass, unless they hold the uppdrag.
+  const pool = new Set((await tx.substitutePoolMember.findMany({ where: { schoolId }, select: { userId: true } })).map((row) => row.userId));
+  const posted = new Set(posts.map((post) => post.userId));
+
   const duties = await tx.teacherDuty.findMany({
     where: { academicYearId },
     select: {
@@ -239,11 +250,20 @@ async function readBasis(tx: PrismaClient, schoolId: string, academicYearId: str
     )
     .filter((row): row is LoadShift => row !== null);
   const held = new Map(supervisionOfTeachers(kinded, loadShifts, year, closures).map((row) => [row.userId, row.minutesPerWeek]));
-  const teachers: ProposalTeacher[] = people.map((person) => ({
+  // The uppdrag Rastvakt that run today or later: one that has ended gives no time, and is not having the uppdrag.
+  const ramOf = (id: string): RamSpan[] | null => {
+    const spans = kinded
+      .filter((duty) => duty.userId === id)
+      .map((duty) => ({ minutes: duty.minutesPerWeek, from: duty.validFrom ?? year.startDate, to: duty.validTo ?? year.endDate }))
+      .filter((span) => span.to >= today);
+    return spans.length > 0 ? spans : null;
+  };
+  const weekly = (id: string) => !pool.has(id) || posted.has(id) || ramOf(id) !== null;
+  const teachers: ProposalTeacher[] = people.filter((person) => weekly(person.id)).map((person) => ({
     userId: person.id,
     name: `${person.lastName} ${person.firstName}`,
     percent: percentOf.get(person.id) ?? null,
-    ramMinutes: rastvaktRam(kinded, person.id, year, closures),
+    ram: ramOf(person.id),
     minutes: held.get(person.id) ?? 0,
   }));
 
@@ -294,7 +314,8 @@ async function readBasis(tx: PrismaClient, schoolId: string, academicYearId: str
   }
 
   const closed = await tx.availabilityConstraint.findMany({
-    where: { schoolId, resourceType: 'TEACHER', type: 'UNAVAILABLE' },
+    // Another year's uppdrag holds no time in this one, as for the generator and the board.
+    where: { schoolId, resourceType: 'TEACHER', type: 'UNAVAILABLE', AND: [constraintsOfYear(academicYearId)] },
     select: { id: true, userId: true, dayOfWeek: true, date: true, startTime: true, endTime: true },
   });
   // A duty's fixed time is work while the duty runs, and a closed time the rest of the year.
@@ -318,6 +339,8 @@ async function readBasis(tx: PrismaClient, schoolId: string, academicYearId: str
       continue;
     }
     engagements.push({ ...span, kind: duty.kind === 'RASTVAKT' ? 'RASTVAKT' : 'DUTY', from, to });
+    // The uppdrag Rastvakt's time stops no rast pass outside its dates either: a term's uppdrag would close the other term's.
+    if (duty.kind === 'RASTVAKT') continue;
     if (from > year.startDate) engagements.push({ ...span, kind: 'CLOSED', from: year.startDate, to: addDays(from, -1) });
     if (to < year.endDate) engagements.push({ ...span, kind: 'CLOSED', from: addDays(to, 1), to: year.endDate });
   }
@@ -366,22 +389,35 @@ async function readBasis(tx: PrismaClient, schoolId: string, academicYearId: str
   for (const row of absences) {
     if (!ids.has(row.userId)) continue;
     absent.add(row.userId);
+    // Only the dates the absence can touch (a day of margin for the zone): formatting every date for every row held the event loop.
+    const [first, last] = [addDays(asDay(row.startsAt), -1), addDays(asDay(row.endsAt), 1)];
     for (const date of wanted) {
+      if (date < first || date > last) continue;
       const span = minutesOn(date, row.startsAt, row.endsAt, timezone);
       if (span) away.push({ teacherId: row.userId, date, ...span });
     }
   }
 
+  const ownLunch = new Map(
+    (
+      await tx.teacherWorkRule.findMany({
+        where: { schoolId, lunchMinutes: { not: null }, lunchStartTime: { not: null }, lunchEndTime: { not: null } },
+        select: { userId: true, lunchMinutes: true, lunchStartTime: true, lunchEndTime: true },
+      })
+    ).map((row) => [row.userId, { start: minutesOfTime(row.lunchStartTime!), end: minutesOfTime(row.lunchEndTime!), minutes: row.lunchMinutes! }] as const),
+  );
   const pairs = await tx.siteTravelTime.findMany({ where: { schoolId }, select: { siteAId: true, siteBId: true, minutes: true } });
   return {
     gaps,
     teachers,
+    active: ids,
     engagements,
     covers,
     away,
     lunch: lunch?.lunchEnabled
       ? { start: minutesOfTime(lunch.lunchStartTime), end: minutesOfTime(lunch.lunchEndTime), minutes: lunch.lunchMinutes }
       : null,
+    ownLunch,
     travel: new Map(pairs.map((row) => [sitePair(row.siteAId, row.siteBId), row.minutes])),
     absent: [...absent],
     areaNames: new Map([...areaById].map(([id, area]) => [id, area.name])),
@@ -398,6 +434,10 @@ async function propose(basis: ProposalInput<ServiceGap>): Promise<Proposal<Servi
   }
   return step.value;
 }
+
+/** "måndag 10:00–10:20 i Skolgården": how a refusal names the pass it is about. */
+const DAY_WORDS = ['', 'måndag', 'tisdag', 'onsdag', 'torsdag', 'fredag', 'lördag', 'söndag'];
+const passWords = (area: string, dayOfWeek: number, start: number, end: number) => `${DAY_WORDS[dayOfWeek]} ${clock(start)}–${clock(end)} i ${area}`;
 
 function stale(code: string, message: string, gap: { areaName: string; dayOfWeek: number; start: number; end: number }, row: number, reason?: Refusal) {
   return new ConflictException({
@@ -465,7 +505,8 @@ export class SupervisionProposalService {
         }
 
         const basis = await readBasis(tx, schoolId, dto.academicYearId, now);
-        const asked = new Set(basis.teachers.map((teacher) => teacher.userId));
+        const ramOf = new Map(basis.teachers.map((teacher) => [teacher.userId, teacher.ram]));
+        const limited = basisOf(basis.teachers) === 'UPPDRAG';
         const held = [...basis.engagements];
         const left = new Map(basis.gaps.map((gap) => [gap, gap.missing]));
         // Every row is judged before the first is written.
@@ -487,19 +528,22 @@ export class SupervisionProposalService {
           if (!gap || left.get(gap) === 0) {
             throw stale(
               SUPERVISION_GAP_FILLED,
-              `Luckan ${clock(start)}–${clock(end)} behöver inte längre den vakten. Inget pass skapades; hämta förslaget på nytt.`,
+              `Luckan ${passWords(basis.areaNames.get(row.areaId) ?? '', row.dayOfWeek, start, end)} har ändrats eller fyllts sedan förslaget hämtades. Inget pass skapades; hämta förslaget på nytt.`,
               { areaName: basis.areaNames.get(row.areaId) ?? '', dayOfWeek: row.dayOfWeek, start, end },
               index + 1,
             );
           }
-          if (!asked.has(row.userId)) {
+          if (!basis.active.has(row.userId)) {
             throw new ConflictException({ message: 'Läraren är avaktiverad och kan inte få ett rastvaktspass.', code: SUPERVISION_TEACHER_INACTIVE });
           }
-          const reason = refusalOf(gap, row.userId, held.filter((entry) => entry.teacherId === row.userId && entry.dayOfWeek === row.dayOfWeek), basis);
+          const own = held.filter((entry) => entry.teacherId === row.userId);
+          const reason =
+            refusalOf(gap, row.userId, own.filter((entry) => entry.dayOfWeek === row.dayOfWeek), basis) ??
+            (limited ? ramRefusal(gap, ramLeftFor(gap, ramOf.get(row.userId) ?? [], own)) : null);
           if (reason) {
             throw stale(
               SUPERVISION_PROPOSAL_STALE,
-              `Rad ${index + 1}: läraren kan inte längre ta passet i ${gap.areaName} ${clock(start)}–${clock(end)}. Inget pass skapades; hämta förslaget på nytt.`,
+              `Läraren kan inte längre ta passet ${passWords(gap.areaName, row.dayOfWeek, start, end)}. Inget pass skapades; hämta förslaget på nytt.`,
               gap,
               index + 1,
               reason,
@@ -571,8 +615,12 @@ export class SupervisionProposalService {
         else if (covered.has(row.id)) kept.push({ id: row.id, reason: 'HAS_COVER' });
         else if (!remove.includes(row.id)) remove.push(row.id);
       }
-      if (remove.length > 0) await tx.supervisionShift.deleteMany({ where: { id: { in: remove } } });
-      return { removed: remove, kept };
+      if (remove.length === 0) return { removed: [], kept };
+      const { count } = await tx.supervisionShift.deleteMany({ where: { id: { in: remove } } });
+      if (count === remove.length) return { removed: remove, kept };
+      // Row security leaves what the caller may not delete: only what is gone is said to be removed.
+      const left = new Set((await tx.supervisionShift.findMany({ where: { id: { in: remove } }, select: { id: true } })).map((row) => row.id));
+      return { removed: remove.filter((id) => !left.has(id)), kept };
     });
   }
 }

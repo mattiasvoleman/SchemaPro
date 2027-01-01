@@ -6087,14 +6087,13 @@
       "loading": "Working out a suggestion…",
       "loadFailed": "The suggestion could not be fetched.",
       "nothing": "There are no gaps ahead to fill.",
-      "basisUppdrag": "Only teachers with the break duty assignment are suggested, the one with most of its time left first.",
-      "basisAll": "No teacher has the break duty assignment, so everyone who teaches is asked, the one with least break duty for their employment rate first.",
+      "basisUppdrag": "Only teachers with the break duty assignment are suggested, the one with most of its time left first. Nobody gets more break duty a week than the assignment says.",
+      "basisAll": "No teacher has the break duty assignment, so everyone who teaches is asked, the one with least break duty for their employment rate first. Those in the substitute pool without a post are not asked.",
       "rules": "Nobody is suggested during a lesson, a closed time or another shift, or if that would cost them lunch, make more than five hours without a break, or if they cannot get there in time.",
       "rows": "Suggested shifts",
       "row": "{day} {start}–{end}, {area}: {teacher}",
       "dates": "{from} – {to}",
       "whyRam": "{left} min left of the assignment before this shift",
-      "whyRamFull": "the assignment's time is already filled",
       "whyMinutes": "{minutes} min of break duty a week before this shift",
       "none": "Nobody can be suggested for any of the gaps.",
       "unfilled": "Without a suggestion",
@@ -6109,7 +6108,8 @@
         "AWAY": "{count} away most of the days",
         "LUNCH": "{count} who would lose lunch",
         "RAST": "{count} who would work more than five hours without a break",
-        "TRAVEL": "{count} who cannot get there or back in time"
+        "TRAVEL": "{count} who cannot get there or back in time",
+        "RAM": "{count} with no time left in the assignment"
       },
       "limit": "The first {count} shifts are created. Open the suggestion again for the rest.",
       "create": "{count, plural, one {Create one shift} other {Create # shifts}}",
@@ -6119,8 +6119,8 @@
       "kept": "{count, plural, one {One shift stays:} other {# shifts stay:}}",
       "keptRow": "{day} {start}–{end}, {area}: {teacher} – {reason, select, HAS_COVER {has a decision on the cover board} other {has been changed since it was created}}",
       "errors": {
-        "SUPERVISION_GAP_FILLED": "No shift was created. Row {row} ({area} {start}–{end}) is no longer missing as the suggestion says. The suggestion was fetched again.",
-        "SUPERVISION_PROPOSAL_STALE": "No shift was created. Row {row} ({area} {start}–{end}) no longer works: {reason, select, LESSON {a lesson is in the way} PASS {another shift is in the way} OTHER_SCHOOL {the teacher is at another school then} CLOSED {the time is closed} AWAY {the teacher is away most of the days} LUNCH {no lunch would be left} RAST {it makes more than five hours without a break} TRAVEL {the teacher cannot get there or back in time} other {something has changed}}. The suggestion was fetched again.",
+        "SUPERVISION_GAP_FILLED": "No shift was created. {day} {start}–{end}, {area}: the gap has changed or been filled since the suggestion was fetched. The suggestion was fetched again.",
+        "SUPERVISION_PROPOSAL_STALE": "No shift was created. {day} {start}–{end}, {area}: the shift no longer works – {reason, select, LESSON {a lesson is in the way} PASS {another shift is in the way} OTHER_SCHOOL {the teacher is at another school then} CLOSED {the time is closed} AWAY {the teacher is away most of the days} LUNCH {no lunch would be left} RAST {it makes more than five hours without a break} TRAVEL {the teacher cannot get there or back in time} RAM {the teacher's time in the assignment is not enough} other {something has changed}}. The suggestion was fetched again.",
         "SUPERVISION_TEACHER_INACTIVE": "No shift was created. One of the teachers has been deactivated. The suggestion was fetched again.",
         "SUPERVISION_SHIFT_CLASH": "No shift was created. Someone else gave the teacher a shift at that time. The suggestion was fetched again.",
         "SUPERVISION_SHIFT_LIMIT": "No shift was created. The school year has reached its largest number of break duty shifts."

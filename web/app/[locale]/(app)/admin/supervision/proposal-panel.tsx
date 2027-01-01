@@ -38,7 +38,7 @@ export interface ProposedShift {
   ramLeft: number | null;
 }
 
-export type Reason = "LESSON" | "PASS" | "OTHER_SCHOOL" | "CLOSED" | "AWAY" | "LUNCH" | "RAST" | "TRAVEL";
+export type Reason = "LESSON" | "PASS" | "OTHER_SCHOOL" | "CLOSED" | "AWAY" | "LUNCH" | "RAST" | "TRAVEL" | "RAM";
 
 export interface Proposal {
   basis: "UPPDRAG" | "ALL_TEACHERS";
@@ -69,30 +69,44 @@ interface ProposalPanelProps {
   dayName: (day: number) => string;
 }
 
-const REASONS: readonly Reason[] = ["LESSON", "PASS", "OTHER_SCHOOL", "CLOSED", "AWAY", "LUNCH", "RAST", "TRAVEL"];
+const REASONS: readonly Reason[] = ["LESSON", "PASS", "OTHER_SCHOOL", "CLOSED", "AWAY", "LUNCH", "RAST", "TRAVEL", "RAM"];
 
 /** The gateway takes this many passes in one batch (MAX_BATCH_SHIFTS). */
 const BATCH_LIMIT = 300;
 
-/**
- * Each row's key: its place in the schedule, and which of that stretch's places it is. Not the teacher: a pass unticked stays unticked when the proposal is
- * worked out anew with somebody else in it.
- */
-function keysOf(rows: readonly ProposedShift[]): string[] {
-  const seen = new Map<string, number>();
-  return rows.map((row) => {
-    const stretch = `${row.areaId}|${row.dayOfWeek}|${row.startTime}|${row.from}`;
-    const place = seen.get(stretch) ?? 0;
-    seen.set(stretch, place + 1);
-    return `${stretch}|${place}`;
+/** The stretch of a break a row fills. Its last date, not its first: the first moves as the days go. */
+const stretchOf = (row: ProposedShift) => `${row.areaId}|${row.dayOfWeek}|${row.startTime}|${row.endTime}|${row.to}`;
+
+/** A pass the administrator took out: its stretch and who was proposed. Not its place, which moves when the proposal is worked out anew. */
+interface TakenOut {
+  stretch: string;
+  userId: string;
+}
+
+/** The rows without a tick: in each stretch as many as were taken out there, the same teacher's first and then from the bottom. */
+function untickedRows(rows: readonly ProposedShift[], out: readonly TakenOut[]): ReadonlySet<number> {
+  const unticked = new Set<number>();
+  const elsewhere = out.filter((entry) => {
+    const at = rows.findIndex((row, index) => !unticked.has(index) && row.userId === entry.userId && stretchOf(row) === entry.stretch);
+    if (at >= 0) unticked.add(at);
+    return at < 0;
   });
+  for (const entry of elsewhere) {
+    for (let index = rows.length - 1; index >= 0; index -= 1) {
+      if (!unticked.has(index) && stretchOf(rows[index]!) === entry.stretch) {
+        unticked.add(index);
+        break;
+      }
+    }
+  }
+  return unticked;
 }
 
 export function ProposalPanel({ yearId, open, onOpenChange, nameOf, areaName, dayName }: ProposalPanelProps) {
   const t = useTranslations("supervision.proposal");
   const tCommon = useTranslations("common");
   const invalidate = useInvalidate();
-  const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
+  const [takenOut, setTakenOut] = useState<readonly TakenOut[]>([]);
   const [refusal, setRefusal] = useState<string | null>(null);
   /** What the last batch made: kept on the page until it is undone or dismissed. */
   const [made, setMade] = useState<SupervisionShift[] | null>(null);
@@ -109,9 +123,21 @@ export function ProposalPanel({ yearId, open, onOpenChange, nameOf, areaName, da
     queryFn: () => api.get<Proposal>(`/api/v1/supervision-proposal?academicYearId=${encodeURIComponent(yearId)}`),
   });
   const proposal = query.data;
-  const keys = keysOf(proposal?.shifts ?? []);
-  const kept = proposal?.shifts.filter((_, index) => !unticked.has(keys[index]!)) ?? [];
+  const rows = proposal?.shifts ?? [];
+  const unticked = untickedRows(rows, takenOut);
+  const kept = rows.filter((_, index) => !unticked.has(index));
   const sending = kept.slice(0, BATCH_LIMIT);
+  /** What was taken out of the stretch is said anew from its rows as they stand after the tick. */
+  const tick = (at: number, ticked: boolean) => {
+    const stretch = stretchOf(rows[at]!);
+    const now = rows.filter((row, index) => stretchOf(row) === stretch && (index === at ? !ticked : unticked.has(index)));
+    setTakenOut([...takenOut.filter((entry) => entry.stretch !== stretch), ...now.map((row) => ({ stretch, userId: row.userId }))]);
+  };
+  /** The line about a refused batch is of the opening it happened in. */
+  const openChange = (next: boolean) => {
+    if (!next) setRefusal(null);
+    onOpenChange(next);
+  };
 
   const create = useMutation({
     mutationFn: (rows: ProposedShift[]) =>
@@ -146,7 +172,7 @@ export function ProposalPanel({ yearId, open, onOpenChange, nameOf, areaName, da
 
   const errorText = (error: unknown) =>
     error instanceof ApiError && error.code && t.has(`errors.${error.code}`)
-      ? t(`errors.${error.code}`, error.params ?? {})
+      ? t(`errors.${error.code}`, { ...error.params, ...(error.params?.day ? { day: dayName(Number(error.params.day)) } : {}) })
       : apiErrorText(error, tCommon);
 
   const submit = async () => {
@@ -185,12 +211,7 @@ export function ProposalPanel({ yearId, open, onOpenChange, nameOf, areaName, da
     end: clockOf(row.endTime),
     area: areaName(row.areaId),
   });
-  const why = (row: ProposedShift) =>
-    row.ramLeft === null
-      ? t("whyMinutes", { minutes: row.minutesBefore })
-      : row.ramLeft > 0
-        ? t("whyRam", { left: row.ramLeft })
-        : t("whyRamFull");
+  const why = (row: ProposedShift) => (row.ramLeft === null ? t("whyMinutes", { minutes: row.minutesBefore }) : t("whyRam", { left: row.ramLeft }));
   const reasonsOf = (reasons: Partial<Record<Reason, number>>) =>
     REASONS.filter((reason) => reasons[reason])
       .map((reason) => t(`reasons.${reason}`, { count: reasons[reason]! }))
@@ -228,7 +249,7 @@ export function ProposalPanel({ yearId, open, onOpenChange, nameOf, areaName, da
         </Notice>
       ) : null}
 
-      <Dialog open={open} onOpenChange={onOpenChange}>
+      <Dialog open={open} onOpenChange={openChange}>
         <DialogContent
           className="max-w-2xl"
           onCloseAutoFocus={(event) => {
@@ -262,32 +283,20 @@ export function ProposalPanel({ yearId, open, onOpenChange, nameOf, areaName, da
               <p className="text-muted-foreground">{t("rules")}</p>
               {proposal.shifts.length > 0 ? (
                 <ul className="divide-y rounded-md border" aria-label={t("rows")}>
-                  {proposal.shifts.map((row, index) => {
-                    const key = keys[index]!;
-                    return (
-                      <li key={key}>
-                        <label className="flex items-start gap-3 px-3 py-2">
-                          <input
-                            type="checkbox"
-                            className="mt-1"
-                            checked={!unticked.has(key)}
-                            onChange={(event) => {
-                              const next = new Set(unticked);
-                              if (event.target.checked) next.delete(key);
-                              else next.add(key);
-                              setUnticked(next);
-                            }}
-                          />
-                          <span className="min-w-0 flex-1">
-                            <span className="block font-medium">{t("row", { ...passLine(row), teacher: nameOf(row.userId) })}</span>
-                            <span className="block text-muted-foreground">
-                              {t("dates", { from: row.from, to: row.to })} · {why(row)}
-                            </span>
+                  {proposal.shifts.map((row, index) => (
+                    // A teacher is proposed once at most in a stretch.
+                    <li key={`${stretchOf(row)}|${row.userId}`}>
+                      <label className="flex items-start gap-3 px-3 py-2">
+                        <input type="checkbox" className="mt-1" checked={!unticked.has(index)} onChange={(event) => tick(index, event.target.checked)} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block font-medium">{t("row", { ...passLine(row), teacher: nameOf(row.userId) })}</span>
+                          <span className="block text-muted-foreground">
+                            {t("dates", { from: row.from, to: row.to })} · {why(row)}
                           </span>
-                        </label>
-                      </li>
-                    );
-                  })}
+                        </span>
+                      </label>
+                    </li>
+                  ))}
                 </ul>
               ) : (
                 <p>{t("none")}</p>
@@ -313,7 +322,7 @@ export function ProposalPanel({ yearId, open, onOpenChange, nameOf, areaName, da
           {kept.length > BATCH_LIMIT ? <p className="text-sm font-medium">{t("limit", { count: BATCH_LIMIT })}</p> : null}
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" onClick={() => openChange(false)}>
               {tCommon("cancel")}
             </Button>
             <Button type="button" data-writes="PLANERING" disabled={sending.length === 0 || create.isPending || query.isFetching} onClick={submit}>
