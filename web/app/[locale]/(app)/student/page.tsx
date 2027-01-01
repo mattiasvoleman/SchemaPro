@@ -126,7 +126,7 @@ export default function StudentSchedulePage() {
         }
       />
       <Suspense fallback={null}>
-        <FamilyComing childList={[{ id: profile.id, firstName: profile.firstName }]} />
+        <FamilyComing childList={[{ id: profile.id, name: profile.firstName }]} />
       </Suspense>
       <Suspense fallback={null}>
         <StudentLessonLog lessons={week?.lessons} isError={isError} />

@@ -34,6 +34,8 @@ const state = vi.hoisted(() => ({
   policy: undefined as LeavePolicy | undefined,
   answerConsent: vi.fn(),
   withdraw: vi.fn(),
+  /** The names the line over the leave form was given, the children of age. */
+  ofAgeSaid: [] as string[],
   /** The login's schools (Flera skolor per inloggning); none: one school. */
   schools: [] as MySchool[],
 }));
@@ -88,8 +90,8 @@ vi.mock("@/components/guardian/child-schedule", () => ({
 }));
 // Kommande, its own lazy file with its own test (components/coming/family-coming-card.test.tsx); it asks the gateway itself.
 vi.mock("@/components/coming/family-coming-card", () => ({
-  FamilyComingCard: ({ childList, ofAgeNames }: { childList: { id: string }[]; ofAgeNames?: string[] }) => (
-    <p>coming {childList.map((child) => child.id).join(",")} of-age {(ofAgeNames ?? []).join(",")}</p>
+  FamilyComingCard: ({ childList, ofAgeNames }: { childList: { id: string; name: string }[]; ofAgeNames?: string[] }) => (
+    <p data-names={childList.map((child) => child.name).join("|")}>coming {childList.map((child) => child.id).join(",")} of-age {(ofAgeNames ?? []).join(",")}</p>
   ),
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -113,7 +115,10 @@ vi.mock("@/components/ui/confirm-dialog", () => {
 });
 vi.mock("next-intl", () => ({
   useLocale: () => "sv",
-  useTranslations: (namespace: string) => (key: string) => `${namespace}.${key}`,
+  useTranslations: (namespace: string) => (key: string, values?: { names?: string }) => {
+    if (key === "leaveChildrenOfAge") state.ofAgeSaid.push(values?.names ?? "");
+    return `${namespace}.${key}`;
+  },
 }));
 
 beforeEach(() => {
@@ -469,6 +474,53 @@ describe("a child of age (K6b)", () => {
  * guardian's own children, lazily loaded, and none for any other role. What it
  * shows is components/guardian/child-schedule.test.tsx's.
  */
+describe("the children in the form's two choices", () => {
+  const rows = (id: string) => [...(document.getElementById(id) as HTMLSelectElement).options].map((o) => o.textContent);
+
+  it("are named as everywhere, and two with the same first and last name never alike, also when one has left", async () => {
+    state.children = [
+      { linkId: "l-1", id: "c-1", firstName: "Alva", lastName: "Elev", isActive: true, studentGroupId: "g-7a", className: "7A" },
+      { linkId: "l-2", id: "c-2", firstName: "Alva", lastName: "Elev", isActive: true, studentGroupId: "g-7b", className: "7B" },
+      { linkId: "l-3", id: "c-3", firstName: "Alva", lastName: "Elev", isActive: false, studentGroupId: null, className: null },
+      { linkId: "l-4", id: "c-4", firstName: "Bo", lastName: "Elev", isActive: true, studentGroupId: "g-7a", className: "7A" },
+    ];
+    render(<GuardianPage />);
+    await screen.findByText("guardian.reportTitle");
+    const said = ["Alva Elev, 7A", "Alva Elev, 7B", "Alva Elev (3)", "Bo"];
+    expect(rows("absence-child")).toEqual(said);
+    expect(rows("leave-child")).toEqual(said);
+  });
+
+  it("names the child offered for leave and the one of age in full where they share the first name", async () => {
+    state.children = [
+      { linkId: "l-1", id: "c-1", firstName: "Alva", lastName: "Elev", isActive: true, studentGroupId: "g-7a" },
+      { linkId: "l-2", id: "c-2", firstName: "Alva", lastName: "Nord", isActive: true, studentGroupId: "g-7a", ofAge: true },
+    ];
+    state.ofAgeSaid = [];
+    render(<GuardianPage />);
+    await screen.findByText("guardian.reportTitle");
+    expect(rows("leave-child")).toEqual(["Alva Elev"]);
+    expect(state.ofAgeSaid.at(-1)).toBe("Alva Nord");
+  });
+
+  it("are told apart in the lists of what was sent too, where two share the first and last name", async () => {
+    state.children = [
+      { linkId: "l-1", id: "c-1", firstName: "Alva", lastName: "Elev", isActive: true, studentGroupId: "g-7a", className: "7A" },
+      { linkId: "l-2", id: "c-2", firstName: "Alva", lastName: "Elev", isActive: true, studentGroupId: "g-7b", className: "7B" },
+    ];
+    state.reports = [
+      { id: "r-1", studentId: "c-2", reportedById: "g-1", date: "2099-03-02", startTime: null, endTime: null, type: "SICK", note: null, createdAt: "2099-03-01T08:00:00Z" },
+    ];
+    state.leaves = [
+      { id: "lv-1", studentId: "c-1", requestedById: "g-1", startDate: "2099-03-09", endDate: "2099-03-09", reason: "Resa", status: "PENDING", decidedById: null, decidedAt: null, decisionNote: null, decidedAs: null, createdAt: "2099-03-01T08:00:00Z", shortNotice: false, contact: null, consent: NO_CONSENT },
+    ];
+    render(<GuardianPage />);
+    await screen.findByText("guardian.reportTitle");
+    expect(screen.getByText("Alva Elev, 7B", { selector: "p" })).toBeInTheDocument();
+    expect(screen.getByText("Alva Elev, 7A", { selector: "span" })).toBeInTheDocument();
+  });
+});
+
 describe("the guardian's Kommande card", () => {
   it("offers the children not of age and names those who are, leaving out who has left", async () => {
     state.children = [
@@ -482,6 +534,19 @@ describe("the guardian's Kommande card", () => {
     const after = (first: Node, second: Node) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
     expect(after(document.getElementById("absence-reports")!, card)).toBe(true);
     expect(after(card, document.getElementById("leave-request")!)).toBe(true);
+  });
+
+  it("names two children with the same first name in full, also one who is of age, and the others by the first name", async () => {
+    state.children = [
+      { linkId: "l-1", id: "c-1", firstName: "Alva", lastName: "Elev", isActive: true, studentGroupId: "g-7a" },
+      { linkId: "l-2", id: "c-2", firstName: "Alva", lastName: "Nord", isActive: true, studentGroupId: "g-7a", ofAge: true },
+      { linkId: "l-3", id: "c-3", firstName: "Bo", lastName: "Elev", isActive: true, studentGroupId: "g-7a" },
+    ];
+    render(<GuardianPage />);
+    const card = await screen.findByText("coming c-1,c-3 of-age Alva Nord");
+    expect(card).toHaveAttribute("data-names", "Alva Elev|Bo");
+    expect(await screen.findByText("teaching-time c-1 Alva Elev")).toBeInTheDocument();
+    expect(screen.getByText("teaching-time c-3 Bo")).toBeInTheDocument();
   });
 
   it("is not there for another role", async () => {

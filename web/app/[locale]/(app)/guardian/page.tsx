@@ -17,6 +17,7 @@ import { useLeavePolicy } from "@/lib/leave-policy-queries";
 import { LEAVE_STATUS_VARIANT } from "@/lib/status-variants";
 import type { LeaveContact, LeavePolicy, LeaveRequest, MySchool } from "@/lib/types";
 import { toDateString } from "@/lib/utils";
+import { nameAmong, wholeNameAmong } from "@/lib/child-name";
 import { Page } from "@/components/layout/page";
 import { PageHeader } from "@/components/layout/page-header";
 import { AbsenceCards } from "@/components/absence/absence-cards";
@@ -104,7 +105,7 @@ const LeavePolicyFields = lazy<
     () => ({ default: () => null }),
   ),
 );
-const LeaveRowExtras = lazy<React.ComponentType<{ leave: LeaveRequest; name: string; span: string; mayWithdraw?: boolean; school?: string }>>(() =>
+const LeaveRowExtras = lazy<React.ComponentType<{ leave: LeaveRequest; name: string; pupil?: string; span: string; mayWithdraw?: boolean; school?: string }>>(() =>
   import("@/components/guardian/leave-extras").then(
     (module) => ({ default: module.LeaveRowExtras }),
     () => ({ default: () => null }),
@@ -155,13 +156,18 @@ export default function GuardianPage() {
   const activeChildren = (children ?? []).filter((child) => child.isActive);
   // A child of age applies for their own leave (K6b): left out of the leave form, with a line that says why.
   const leaveChildren = (children ?? []).filter((child) => !child.ofAge);
-  const ofAgeNames = (children ?? []).filter((child) => child.ofAge).map((child) => child.firstName);
+  const ofAgeNames = (children ?? []).filter((child) => child.ofAge).map((child) => nameAmong(child, children ?? []));
   const selectedLeaveChildId = leaveChildren.some((child) => child.id === leaveChildId) ? leaveChildId : (leaveChildren[0]?.id ?? "");
   const leaveToday = todayFor(childById.get(selectedLeaveChildId));
   const leaveFrom = leaveStart ?? leaveToday;
   const leaveTo = leaveEnd ?? leaveToday;
 
   const childName = (id: string) => {
+    const child = childById.get(id);
+    return child ? wholeNameAmong(child, children ?? []) : "—";
+  };
+  // On a saved decision: the name alone, without the class or the number the page tells two apart by.
+  const savedName = (id: string) => {
     const child = childById.get(id);
     return child ? `${child.firstName} ${child.lastName}` : "—";
   };
@@ -276,11 +282,13 @@ export default function GuardianPage() {
           stretching to the form's beside it. */}
       <div className="grid items-start gap-4 lg:grid-cols-2 [&>*]:min-w-0">
         <AbsenceCards
-          students={(children ?? []).map((child) => {
-            const name = `${child.firstName} ${child.lastName}`;
+          students={(children ?? []).map((child) => ({
+            id: child.id,
+            today: todayFor(child),
             // A child of age applies for their own leave: no link to a form that does not take them.
-            return { id: child.id, today: todayFor(child), leaveHref: child.ofAge ? null : "#leave-request", named: { choice: name, row: name } };
-          })}
+            leaveHref: child.ofAge ? null : "#leave-request",
+            named: { choice: nameAmong(child, children ?? []), row: childName(child.id) },
+          }))}
           // The school's today is the children's: read again before the form goes there.
           onPastDay={async () => (await refetchChildren()).isSuccess}
         />
@@ -293,8 +301,8 @@ export default function GuardianPage() {
           <div className="empty:hidden lg:col-span-2">
             <Suspense fallback={null}>
               <FamilyComing
-                childList={activeChildren.filter((child) => !child.ofAge)}
-                ofAgeNames={activeChildren.filter((child) => child.ofAge).map((child) => child.firstName)}
+                childList={activeChildren.filter((child) => !child.ofAge).map((child) => ({ id: child.id, name: nameAmong(child, activeChildren) }))}
+                ofAgeNames={activeChildren.filter((child) => child.ofAge).map((child) => nameAmong(child, activeChildren))}
               />
             </Suspense>
           </div>
@@ -313,7 +321,7 @@ export default function GuardianPage() {
               >
                 {leaveChildren.map((child) => (
                   <option key={child.id} value={child.id}>
-                    {child.firstName} {child.lastName}
+                    {nameAmong(child, children ?? [])}
                   </option>
                 ))}
               </NativeSelect>
@@ -410,6 +418,7 @@ export default function GuardianPage() {
                       <LeaveRowExtras
                         leave={leave}
                         name={childName(leave.studentId)}
+                        pupil={savedName(leave.studentId)}
                         span={spanText(leave.startDate, leave.endDate)}
                         mayWithdraw={leave.requestedById === profile.id}
                         school={school?.name ?? ""}
@@ -430,7 +439,7 @@ export default function GuardianPage() {
       {profile.role === "GUARDIAN" ? (
         <Suspense fallback={null}>
           {(children ?? []).map((child) => (
-            <TeachingTimeCard key={child.id} studentId={child.id} childName={child.firstName} />
+            <TeachingTimeCard key={child.id} studentId={child.id} childName={nameAmong(child, children ?? [])} />
           ))}
         </Suspense>
       ) : null}

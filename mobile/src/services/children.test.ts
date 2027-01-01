@@ -71,6 +71,20 @@ describe('fetchChildren', () => {
     expect(bo).not.toHaveProperty('schoolToday');
   });
 
+  it('carries the class where the gateway says one, and nothing for none or from an older one', async () => {
+    fetchMock.mockResolvedValue(
+      answer(200, [
+        { linkId: 'link-1', id: 'c-1', firstName: 'Alva', lastName: 'Ek', isActive: true, studentGroupId: 'g-7b', className: '7B' },
+        { linkId: 'link-2', id: 'c-2', firstName: 'Bo', lastName: 'Ek', isActive: true, studentGroupId: null, className: null },
+        { linkId: 'link-3', id: 'c-3', firstName: 'Cy', lastName: 'Ek', isActive: true, studentGroupId: 'g-8a' },
+      ]),
+    );
+    const [alva, bo, cy] = await fetchChildren();
+    expect(alva!.className).toBe('7B');
+    expect(bo).not.toHaveProperty('className');
+    expect(cy).not.toHaveProperty('className');
+  });
+
   it('answers no links with no children', async () => {
     fetchMock.mockResolvedValue(answer(200, []));
     await expect(fetchChildren()).resolves.toEqual([]);

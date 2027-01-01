@@ -349,7 +349,7 @@ describe('the link on Barn', () => {
     const tree = await render(GuardianHomeScreen);
     await press(tree, 'Närvaro för Ella');
     expect(mockRouter.push).toHaveBeenLastCalledWith({ pathname: '/(guardian)/attendance', params: { studentId: 'c1' } });
-    await press(tree, 'Liam Svensson');
+    await press(tree, 'Liam');
     await press(tree, 'Närvaro för Liam');
     expect(mockRouter.push).toHaveBeenLastCalledWith({ pathname: '/(guardian)/attendance', params: { studentId: 'c2' } });
     await act(async () => tree.unmount());
@@ -531,6 +531,31 @@ describe('what the screen holds and says while the app is away, a fetch is on it
       .filter((n) => ancestors(n).some((one) => one.props.accessibilityState?.selected !== undefined))
       .map((n) => n.children.join(''));
     expect(chips).toEqual(['Ella Svensson', 'Liam', 'Ella Berg']);
+    await act(async () => tree.unmount());
+  });
+
+  it('heads the screen with the class too, where two children have the same first and last name', async () => {
+    children.mockResolvedValue([{ ...ELLA, className: '7B' }, { ...ELLA, linkId: 'k3', id: 'c3', className: '8A' }]);
+    const tree = await render();
+    expect(texts(tree).filter((line) => line === 'Ella Svensson, 7B')).toHaveLength(2);
+    expect(texts(tree)).not.toContain('Ella Svensson');
+    await act(async () => tree.unmount());
+  });
+
+  it('says the whole name in the answer too, where two children have the same first name', async () => {
+    children.mockResolvedValue([ELLA, { linkId: 'k3', id: 'c3', firstName: 'Ella', lastName: 'Berg', isActive: true }]);
+    attendance.mockResolvedValue({ state: 'NOT_SHARED' });
+    const tree = await render();
+    expect(texts(tree)).toContain('Kontakta skolan om du vill veta hur det har sett ut för Ella Svensson.');
+    await act(async () => tree.unmount());
+  });
+
+  it('names them in full on Barn too, on the chips and on the link to the chosen child’s attendance', async () => {
+    const other: ChildRow = { linkId: 'k3', id: 'c3', firstName: 'Ella', lastName: 'Berg', isActive: true };
+    children.mockResolvedValue([ELLA, LIAM, other]);
+    const tree = await render(GuardianHomeScreen);
+    expect(texts(tree)).toEqual(expect.arrayContaining(['Ella Svensson', 'Liam', 'Ella Berg', 'Närvaro för Ella Svensson']));
+    expect(texts(tree)).not.toContain('Närvaro för Ella');
     await act(async () => tree.unmount());
   });
 });
