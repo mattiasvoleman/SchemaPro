@@ -9,12 +9,14 @@ import type { LunchWindow } from "@/lib/gaps";
 import { planningWeek, STRETCH_LIMIT_MINUTES, type PlanningLesson, type TeacherWeek } from "@/lib/planning-time";
 import { useScheduleVersionDetail, useScheduleVersions } from "@/lib/queries";
 import type { AvailabilityConstraint } from "@/lib/types";
+import { useTeacherDuties } from "@/lib/staffing-queries";
 import { isoWeek, startOfIsoWeek } from "@/lib/utils";
 import { useSupervisionRota } from "../supervision/use-supervision";
 
 /*
- * PLANERINGSTID OCH RASTER (G3): a table of one week, per teacher, counted in lib/planning-time.ts. Loaded when asked for: the rastvakt and the versions are read
- * only then. A report: nothing is judged, stopped or saved. A week counted without its rastvakt would show time nobody has, so it is not shown without them.
+ * PLANERINGSTID OCH RASTER (G3): a table of one week, per teacher, counted in lib/planning-time.ts. Loaded when asked for: the rastvakt, the uppdrag and the
+ * versions are read only then. A report: nothing is judged, stopped or saved. A week counted without its rastvakt or uppdrag would show time nobody has, so it
+ * is not shown without them. Text is foreground throughout, as on the page that holds it (page.tsx, its head).
  */
 
 export interface PlanningTimeProps {
@@ -26,7 +28,9 @@ export interface PlanningTimeProps {
 }
 
 const NONE = "none";
-const CONTROL = "h-11 w-full sm:w-64";
+// The page's own CONTROL edge and PROSE (page.tsx), which a page file cannot export.
+const CONTROL = "h-11 w-full border-muted-foreground sm:w-64";
+const PROSE = "max-w-prose leading-relaxed text-foreground";
 
 const localDay = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
@@ -52,6 +56,7 @@ export default function PlanningTime({ year, lessons, constraints, lunch, teache
   const [date, setDate] = useState(() => startWeek(year, localDay(new Date())));
   const [versionId, setVersionId] = useState(NONE);
   const rota = useSupervisionRota(year.id);
+  const duties = useTeacherDuties(year.id);
   const versions = useScheduleVersions(year.id);
   const version = useScheduleVersionDetail(versionId === NONE ? null : versionId);
 
@@ -59,22 +64,27 @@ export default function PlanningTime({ year, lessons, constraints, lunch, teache
   const week = isoWeek(parsed(monday));
   const teacherIds = useMemo(() => teachers.map((teacher) => teacher.id), [teachers]);
   const shifts = rota.data?.shifts;
+  const uppdrag = duties.data;
 
-  const now = useMemo(() => (shifts ? planningWeek({ lessons, shifts, constraints, lunch, monday, teacherIds }) : null), [shifts, lessons, constraints, lunch, monday, teacherIds]);
+  const now = useMemo(
+    () => (shifts && uppdrag ? planningWeek({ lessons, shifts, duties: uppdrag, constraints, lunch, monday, teacherIds }) : null),
+    [shifts, uppdrag, lessons, constraints, lunch, monday, teacherIds],
+  );
   const versionLessons = version.data?.lessons;
   const before = useMemo(
     () =>
-      shifts && versionLessons
+      shifts && uppdrag && versionLessons
         ? planningWeek({
             lessons: versionLessons.map((lesson) => ({ ...lesson, coTeacherId: lesson.coTeacherId ?? null, startDate: lesson.startDate ?? null, endDate: lesson.endDate ?? null })),
             shifts,
+            duties: uppdrag,
             constraints,
             lunch,
             monday,
             teacherIds,
           })
         : null,
-    [shifts, versionLessons, constraints, lunch, monday, teacherIds],
+    [shifts, uppdrag, versionLessons, constraints, lunch, monday, teacherIds],
   );
 
   const duration = (minutes: number) => {
@@ -85,7 +95,13 @@ export default function PlanningTime({ year, lessons, constraints, lunch, teache
     return tGaps("durationHours", { hours, minutes: rest });
   };
 
-  if (rota.isError) return <p className="text-sm text-destructive">{t("shiftsFailed")}</p>;
+  if (rota.isError || duties.isError) {
+    return (
+      <p className={`text-sm font-medium ${PROSE}`} role="alert">
+        {t("readFailed")}
+      </p>
+    );
+  }
 
   const byTeacher = (weeks: TeacherWeek[] | null) => new Map((weeks ?? []).map((entry) => [entry.teacherId, entry]));
   const current = byTeacher(now);
@@ -99,7 +115,7 @@ export default function PlanningTime({ year, lessons, constraints, lunch, teache
       is
     ) : (
       <>
-        <span className="text-muted-foreground">
+        <span>
           <span className="sr-only">{t("inVersion")} </span>
           {was}
         </span>
@@ -117,7 +133,7 @@ export default function PlanningTime({ year, lessons, constraints, lunch, teache
     return (
       <>
         {pair(block(was), block(is))}
-        {is && is.longestStretch > STRETCH_LIMIT_MINUTES ? <span className="block text-xs font-medium text-destructive">{t("stretch", { duration: duration(is.longestStretch) })}</span> : null}
+        {is && is.longestStretch > STRETCH_LIMIT_MINUTES ? <span className="block text-xs font-medium">{t("stretch", { duration: duration(is.longestStretch) })}</span> : null}
       </>
     );
   };
@@ -157,18 +173,18 @@ export default function PlanningTime({ year, lessons, constraints, lunch, teache
           </Select>
         </div>
       </div>
-      <p className="text-sm text-muted-foreground" role="status">
+      <p className={`text-sm ${PROSE}`} role="status">
         {t(week % 2 === 1 ? "weekOdd" : "weekEven", { week })}
         {versionId !== NONE && version.isPending ? ` ${t("versionReading")}` : ""}
         {version.isError ? ` ${t("versionFailed")}` : ""}
       </p>
 
       {now === null ? (
-        <p className="text-sm text-muted-foreground" aria-busy="true">
+        <p className={`text-sm ${PROSE}`} aria-busy="true">
           {t("reading")}
         </p>
       ) : rows.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t("none")}</p>
+        <p className={`text-sm ${PROSE}`}>{t("none")}</p>
       ) : (
         <div className="overflow-x-auto" tabIndex={0} role="region" aria-label={t("tableLabel")}>
           <table className="w-full text-left text-sm">
@@ -210,8 +226,8 @@ export default function PlanningTime({ year, lessons, constraints, lunch, teache
           </table>
         </div>
       )}
-      <p className="max-w-prose text-xs text-muted-foreground">{t("footnote")}</p>
-      {versionId !== NONE ? <p className="max-w-prose text-xs text-muted-foreground">{t("versionNote")}</p> : null}
+      <p className={`text-xs ${PROSE}`}>{t("footnote")}</p>
+      {versionId !== NONE ? <p className={`text-xs ${PROSE}`}>{t("versionNote")}</p> : null}
     </div>
   );
 }

@@ -44,6 +44,7 @@ const PROPS: PlanningTimeProps = {
 };
 
 let rota: () => unknown;
+let duties: () => unknown;
 let versionLessons: () => unknown;
 
 function mount(over: Partial<PlanningTimeProps> = {}) {
@@ -64,10 +65,12 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2027, 0, 6, 12));
   rota = () => ({ shifts: [] });
+  duties = () => [];
   versionLessons = () => [];
   get.mockReset();
   get.mockImplementation(async (url: string) => {
     if (url.startsWith("/api/v1/supervision-rota?academicYearId=y1")) return rota();
+    if (url === "/api/v1/teacher-duties?academicYearId=y1") return duties();
     if (url === "/api/v1/schedule-versions?academicYearId=y1") return [{ id: "v1", academicYearId: "y1", name: "Höstens", lessonCount: 2, createdAt: "2026-09-01T10:00:00.000Z" }];
     if (url === "/api/v1/schedule-versions/v1") return { id: "v1", name: "Höstens", lessons: versionLessons() };
     throw new Error(`unexpected ${url}`);
@@ -124,13 +127,27 @@ describe("PlanningTime", () => {
     expect((await cells("Berit Berg"))[0]).toBe("i versionen – → nu 2 h");
   });
 
-  it("shows no figure without the rastvakt", async () => {
-    rota = () => {
+  it.each(["rastvakt", "uppdrag"])("shows no figure without the %s", async (which) => {
+    const fail = () => {
       throw new Error("no");
     };
+    if (which === "rastvakt") rota = fail;
+    else duties = fail;
     mount();
-    expect(await screen.findByText(sv.gaps.planning.shiftsFailed)).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent(sv.gaps.planning.readFailed);
     expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("counts an uppdrag's time as work", async () => {
+    // Berit is free 10-13 on Monday: a meeting 11-12 leaves an hour before it, and half an hour after it once the meal is eaten.
+    duties = () => [{ id: "d", userId: "t2", validFrom: null, validTo: null, slots: [{ dayOfWeek: 1, startTime: "11:00", endTime: "12:00" }] }];
+    mount();
+    expect((await cells("Berit Berg"))[0]).toBe("1 h");
+    // To Anna it makes the stretch longer, and the ten minutes before it are what the lunch leaves.
+    cleanup();
+    duties = () => [{ id: "d", userId: "t1", validFrom: null, validTo: null, slots: [{ dayOfWeek: 1, startTime: "14:10", endTime: "15:00" }] }];
+    mount();
+    expect((await cells("Anna Alm"))[0]).toBe("10 min7 h utan rast");
   });
 
   it("counts a rastvakt as work that bounds the day", async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AvailabilityConstraint } from "@/lib/types";
-import { planningWeek, type PlanningInputs, type PlanningLesson, type PlanningShift, type TeacherWeek } from "./planning-time";
+import { planningWeek, type PlanningDuty, type PlanningInputs, type PlanningLesson, type PlanningShift, type TeacherWeek } from "./planning-time";
 
 // 2027-01-04 is the Monday of ISO week 1 (odd), 2027-01-11 of week 2 (even).
 const ODD = "2027-01-04";
@@ -45,8 +45,17 @@ const closed = (startTime: string, endTime: string, over: Partial<AvailabilityCo
   ...over,
 });
 
+/** An uppdrag with one fixed time, Monday unless said. */
+const duty = (startTime: string, endTime: string, over: Partial<PlanningDuty> = {}, dayOfWeek = 1): PlanningDuty => ({
+  userId: "t",
+  slots: [{ dayOfWeek, startTime, endTime }],
+  validFrom: null,
+  validTo: null,
+  ...over,
+});
+
 const LUNCH = { startMinutes: 11 * 60, endMinutes: 12 * 60 + 30, minutes: 30 };
-const run = (over: Partial<PlanningInputs>): TeacherWeek[] => planningWeek({ lessons: [], shifts: [], constraints: [], lunch: null, monday: ODD, teacherIds: ["t"], ...over });
+const run = (over: Partial<PlanningInputs>): TeacherWeek[] => planningWeek({ lessons: [], shifts: [], duties: [], constraints: [], lunch: null, monday: ODD, teacherIds: ["t"], ...over });
 const monday = (over: Partial<PlanningInputs>) => run(over)[0]!.days[0]!;
 
 describe("planningWeek: which lessons are of the week", () => {
@@ -72,6 +81,27 @@ describe("planningWeek: which lessons are of the week", () => {
     const shifts = [shift("10:00", "10:20"), shift("11:00", "11:20", { validTo: "2027-01-03" }), shift("12:00", "12:20", { validFrom: "2027-01-11" }), shift("13:00", "13:20", { inactiveFrom: "2027-01-04" })];
     const result = run({ lessons, shifts });
     expect(result).toEqual([{ teacherId: "t", days: [{ day: 1, longestBlock: 60, shortHoles: 0, longestStretch: 60 }], shortHoles: 0, daysOverLimit: 0 }]);
+  });
+
+  it("counts an uppdrag's time on the dates it runs, as work that bounds the day and carries the stretch", () => {
+    const lessons = [lesson("10:00", "13:00")];
+    // Mentorstid before and arbetslagsmöte after, each within half an hour of the lessons: 07:30-15:30 with no rast.
+    const duties = [duty("07:30", "09:45"), duty("13:10", "15:30")];
+    expect(run({ lessons, duties })[0]).toMatchObject({ daysOverLimit: 1, days: [{ day: 1, longestBlock: 15, shortHoles: 1, longestStretch: 8 * 60 }] });
+    // Not yet started, and already over: only the lessons.
+    const outside = [duty("07:30", "09:45", { validFrom: "2027-01-05" }), duty("13:10", "15:30", { validTo: "2027-01-03" })];
+    expect(monday({ lessons, duties: outside })).toMatchObject({ longestBlock: 0, longestStretch: 3 * 60 });
+    // Its first and its last date are both of it.
+    expect(monday({ lessons, duties: [duty("14:00", "15:00", { validFrom: "2027-01-04", validTo: "2027-01-04" })] }).longestBlock).toBe(60);
+    // A day with nothing but the uppdrag is a day of work; another's uppdrag is not.
+    expect(run({ duties: [duty("15:00", "17:00", {}, 2)] })[0]!.days).toEqual([{ day: 2, longestBlock: 0, shortHoles: 0, longestStretch: 2 * 60 }]);
+    expect(run({ duties: [duty("15:00", "17:00", { userId: "other" })] })).toEqual([]);
+  });
+
+  it("reads an uppdrag that is over as the closed time it still holds", () => {
+    const lessons = [lesson("09:00", "10:00"), lesson("13:00", "14:00")];
+    const constraints = [closed("11:00", "12:00")];
+    expect(monday({ lessons, constraints, duties: [duty("11:00", "12:00", { validTo: "2027-01-03" })] })).toMatchObject({ longestBlock: 60, longestStretch: 60 });
   });
 
   it("leaves out a teacher with nothing that week", () => {
@@ -164,6 +194,10 @@ function oracle(inputs: PlanningInputs): TeacherWeek[] {
         const valid = (entry.validFrom ?? on) <= on && (entry.validTo ?? on) >= on && (entry.inactiveFrom === null || on < entry.inactiveFrom);
         if (entry.userId === teacherId && entry.dayOfWeek === day && valid) mark(work, entry);
       }
+      for (const uppdrag of inputs.duties) {
+        const running = (uppdrag.validFrom ?? on) <= on && (uppdrag.validTo ?? on) >= on;
+        for (const slot of uppdrag.slots) if (running && uppdrag.userId === teacherId && slot.dayOfWeek === day) mark(work, slot);
+      }
       for (const rule of inputs.constraints) {
         const weekly = rule.type === "UNAVAILABLE" && rule.resourceType === "TEACHER" && rule.date === null;
         if (weekly && rule.userId === teacherId && (rule.dayOfWeek ?? day) === day) mark(shut, rule);
@@ -250,6 +284,7 @@ function weekOf(seed: number): PlanningInputs {
       isParked: next() < 0.1,
     })),
     shifts: many(5, () => ({ ...shift("09:00", "09:20"), ...times(30), userId: pick(teachers), dayOfWeek: pick(days), validFrom: pick(dates), validTo: pick(dates), inactiveFrom: pick([null, null, null, "2027-01-05"]) })),
+    duties: many(4, () => ({ userId: pick(teachers), validFrom: pick(dates), validTo: pick(dates), slots: many(3, () => ({ ...times(60), dayOfWeek: pick(days) })) })),
     constraints: many(4, () => ({ ...closed("09:00", "10:00"), ...times(180), userId: pick(teachers), dayOfWeek: pick([...days, null]), date: pick([null, null, null, "2027-01-04"]), type: pick(["UNAVAILABLE", "UNAVAILABLE", "PREFERRED_FREE"] as const) })),
   };
 }

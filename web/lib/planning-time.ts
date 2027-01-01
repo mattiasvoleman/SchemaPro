@@ -1,6 +1,6 @@
 import { creditLunch, DEFAULT_MINIMUM_GAP_MINUTES, type LunchWindow } from "@/lib/gaps";
 import type { SupervisionShift } from "@/lib/supervision";
-import type { AvailabilityConstraint, MasterLesson } from "@/lib/types";
+import type { AvailabilityConstraint, MasterLesson, TeacherDuty } from "@/lib/types";
 import { isoWeek, timeToMinutes } from "@/lib/utils";
 
 /*
@@ -9,9 +9,13 @@ import { isoWeek, timeToMinutes } from "@/lib/utils";
  * ONE WEEK, NOT THE YEAR. A lesson of one period and a lesson of another are never in the same week, and laid on top of each other they make a day that nobody has.
  * So the week is chosen, and its number says odd or even.
  *
- * The day runs from the first to the last lesson or rastvakt. A closed time (an UNAVAILABLE rule) fills a hole and never bounds the day, as in the håltimmar.
+ * WORK is a lesson, a rastvakt and an uppdrag's fixed time (mentorstid, arbetslagsmöte). The day runs from the first of it to the last. A closed time
+ * (an UNAVAILABLE rule) fills a hole and never bounds the day, as in the håltimmar.
  *
- * THE RAST IS READ FROM LESSONS AND RASTVAKT ALONE. A closed time may be a meeting or time away, and the schedule does not say which; counting it as work would
+ * AN UPPDRAG'S TIME is held by a closed time, and known to be work through its uppdrag, on the dates the uppdrag runs. Outside them it is a closed time like
+ * any other.
+ *
+ * THE RAST IS READ FROM WORK ALONE. A closed time with no uppdrag may be a meeting or time away, and the schedule does not say which; counting it as work would
  * flag days that may well have a rast. So a flagged day is one the schedule itself shows to be long.
  */
 
@@ -27,9 +31,12 @@ export type PlanningLesson = Pick<MasterLesson, "teacherId" | "coTeacherId" | "d
 
 export type PlanningShift = Pick<SupervisionShift, "userId" | "dayOfWeek" | "startTime" | "endTime" | "validFrom" | "validTo" | "inactiveFrom">;
 
+export type PlanningDuty = Pick<TeacherDuty, "userId" | "slots" | "validFrom" | "validTo">;
+
 export interface PlanningInputs {
   lessons: readonly PlanningLesson[];
   shifts: readonly PlanningShift[];
+  duties: readonly PlanningDuty[];
   constraints: readonly AvailabilityConstraint[];
   lunch: LunchWindow | null;
   /** The Monday of the week that is read, YYYY-MM-DD. */
@@ -40,17 +47,17 @@ export interface PlanningInputs {
 export interface TeacherDay {
   /** ISO weekday, 1-7. */
   day: number;
-  /** The longest unbroken stretch inside the day with no lesson, rastvakt or closed time, the meal taken where it spoils least. */
+  /** The longest unbroken stretch inside the day with no work and no closed time, the meal taken where it spoils least. */
   longestBlock: number;
   /** Håltimmar (holes of 15 minutes or more, lunch deducted) that are under half an hour. */
   shortHoles: number;
-  /** The longest stretch of lessons and rastvakt with no opening of RAST_MINUTES. */
+  /** The longest stretch of work with no opening of RAST_MINUTES. */
   longestStretch: number;
 }
 
 export interface TeacherWeek {
   teacherId: string;
-  /** The days with a lesson or a rastvakt, Monday first. */
+  /** The days with work, Monday first. */
   days: TeacherDay[];
   shortHoles: number;
   daysOverLimit: number;
@@ -153,6 +160,13 @@ export function planningWeek(inputs: PlanningInputs): TeacherWeek[] {
     if ((shift.validFrom && shift.validFrom > on) || (shift.validTo && shift.validTo < on) || (shift.inactiveFrom && shift.inactiveFrom <= on)) continue;
     add(work, shift.userId, shift.dayOfWeek, span(shift));
   }
+  for (const duty of inputs.duties) {
+    for (const slot of duty.slots) {
+      const on = dateOf(inputs.monday, slot.dayOfWeek);
+      if ((duty.validFrom && duty.validFrom > on) || (duty.validTo && duty.validTo < on)) continue;
+      add(work, duty.userId, slot.dayOfWeek, span(slot));
+    }
+  }
   for (const rule of inputs.constraints) {
     // A one-off date acts when the calendar is published, not on the week of the grundschema.
     if (rule.type !== "UNAVAILABLE" || rule.resourceType !== "TEACHER" || rule.date !== null) continue;
@@ -162,15 +176,15 @@ export function planningWeek(inputs: PlanningInputs): TeacherWeek[] {
   return inputs.teacherIds.flatMap((teacherId) => {
     const days: TeacherDay[] = [];
     for (let day = 1; day <= 7; day += 1) {
-      const lessons = merged(work.get(`${teacherId}|${day}`) ?? []);
-      if (lessons.length === 0) continue;
-      const occupied = merged([...lessons, ...(closed.get(`${teacherId}|${day}`) ?? [])]);
-      const holes = freeWithin(occupied, lessons[0]!.start, lessons[lessons.length - 1]!.end);
+      const worked = merged(work.get(`${teacherId}|${day}`) ?? []);
+      if (worked.length === 0) continue;
+      const occupied = merged([...worked, ...(closed.get(`${teacherId}|${day}`) ?? [])]);
+      const holes = freeWithin(occupied, worked[0]!.start, worked[worked.length - 1]!.end);
       days.push({
         day,
         longestBlock: longestBlockOf(holes, inputs.lunch),
         shortHoles: creditLunch(holes, inputs.lunch).filter((hole) => hole.idleMinutes >= SHORT_HOLE_FROM_MINUTES && hole.idleMinutes < SHORT_HOLE_UNDER_MINUTES).length,
-        longestStretch: longestStretchOf(lessons),
+        longestStretch: longestStretchOf(worked),
       });
     }
     if (days.length === 0) return [];

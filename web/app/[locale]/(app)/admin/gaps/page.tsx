@@ -1396,11 +1396,11 @@ export default function GapsPage() {
       {year ? (
         <SectionCard id="gaps-planning" title={t("planning.title")} icon={NotebookPen} description={t("planning.hint")} descriptionClassName={PROSE}>
           {planningShown ? (
-            <Suspense fallback={<p className="text-sm text-muted-foreground" aria-busy="true">{t("planning.reading")}</p>}>
+            <Suspense fallback={<p className={cn("text-sm", PROSE)} aria-busy="true">{t("planning.reading")}</p>}>
               <PlanningTime year={year} lessons={lessons ?? []} constraints={constraints ?? []} lunch={lunchWindow} teachers={teacherOptions} />
             </Suspense>
           ) : (
-            <Button type="button" variant="outline" className="h-11" onClick={() => setPlanningShown(true)}>
+            <Button type="button" variant="outline" className={CONTROL} onClick={() => setPlanningShown(true)}>
               {t("planning.show")}
             </Button>
           )}

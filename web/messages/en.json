@@ -6026,7 +6026,7 @@
     "noYearAction": "Go to school years",
     "planning": {
       "title": "Planning time and breaks",
-      "hint": "Teachers' free time during one week of the weekly timetable, counted from lessons and break duties.",
+      "hint": "Teachers' free time during one week of the weekly timetable, counted from lessons, break duties and the fixed times of other duties.",
       "show": "Show planning time and breaks",
       "weekLabel": "A day in the week to count",
       "weekOdd": "Week {week}, odd.",
@@ -6035,18 +6035,18 @@
       "compareNone": "None",
       "versionReading": "Reading the version…",
       "versionFailed": "The version could not be read.",
-      "versionNote": "A version does not save break duties or closed times, so today's are used for both.",
+      "versionNote": "The version's figure is before the arrow and today's after it. A version does not save break duties, duty times or closed times, so today's are used for both.",
       "inVersion": "in the version",
       "now": "now",
-      "reading": "Reading the break duties…",
-      "shiftsFailed": "The break duties could not be read, and no figures are shown without them. Reload the page.",
-      "none": "No teacher has a lesson or a break duty that week.",
+      "reading": "Reading the duties…",
+      "readFailed": "The break duties or other duties could not be read, and no figures are shown without them. Reload the page.",
+      "none": "No teacher has a lesson, a break duty or a duty time that week.",
       "tableLabel": "Longest free block per teacher and day, short gaps and days without a break",
       "teacher": "Teacher",
       "shortHoles": "Short gaps",
       "daysOver": "Days over 5 h without a break",
       "stretch": "{duration} without a break",
-      "footnote": "Each day shows the longest unbroken block with no lesson, break duty or closed time, with lunch taken out once. The day runs from the first lesson or break duty to the last. A short gap is 15–29 minutes. A break is at least 30 minutes with no lesson and no break duty, so working days that start earlier or end later may be longer. The report judges nothing and stops nothing."
+      "footnote": "Each day shows the longest unbroken block with no lesson, break duty, duty time or closed time, with lunch taken out once. The day runs from the first lesson, break duty or duty time to the last. A short gap is 15–29 minutes. A break is at least 30 minutes with no lesson, break duty or duty time. Closed time with no duty behind it is not counted as work, so a working day may be longer. The report judges nothing and stops nothing."
     }
   },
   "rasts": {
