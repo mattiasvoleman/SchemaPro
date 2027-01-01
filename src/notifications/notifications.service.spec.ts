@@ -813,6 +813,44 @@ describe('NotificationsService', () => {
       });
     });
 
+    it('puts a guardian’s children on that person’s own meta, and the push is built of the meta without them', async () => {
+      const children = new Map([['b', [{ id: 'pupil-1', name: 'Kim' }]]]) as never;
+      const enqueue = jest.spyOn(delivery, 'enqueue');
+      process.env.RESEND_API_KEY = 'resend-key';
+      addressed(['a', 'b'].map((id) => ({ id, email: `${id}@school.se` })));
+      await inTransaction((c) => service.notifyUsers(c, { schoolId: SCHOOL_ID, userIds: ['a', 'b'], type: 'SCHEDULE_CHANGED', meta: shared, metaFor, children, email: { subject: 'S', body: 'B' } }));
+      await flushDelivery();
+      expect(tx.notification.createMany.mock.calls[0]![0].data).toEqual([
+        expect.objectContaining({ userId: 'a', meta: own }),
+        expect.objectContaining({ userId: 'b', meta: { ...theirs, children: [{ id: 'pupil-1', name: 'Kim' }] } }),
+      ]);
+      expect(enqueue.mock.calls[0]![0].map((entry) => entry.meta)).toEqual([own, theirs]);
+    });
+
+    it('splits the outbox by meta in every chunk, nobody lost and nobody in another’s', async () => {
+      const ids = Array.from({ length: 1201 }, (_, i) => `u${i}`);
+      const many = new Map(ids.map((id, i) => [id, i % 2 === 0 ? own : theirs]));
+      const enqueue = jest.spyOn(delivery, 'enqueue');
+      // A mail, so that something is queued without push set up; no address is needed.
+      process.env.RESEND_API_KEY = 'resend-key';
+      addressed([]);
+      await inTransaction((c) => service.notifyUsers(c, { schoolId: SCHOOL_ID, userIds: ids, type: 'SCHEDULE_CHANGED', meta: shared, metaFor: many, email: { subject: 'S', body: 'B' } }));
+      await flushDelivery();
+      const rows = tx.notification.createMany.mock.calls.flatMap(([call]) => call.data);
+      expect(rows.map((row) => row.userId)).toEqual(ids);
+      const idOf = new Map(rows.map((row) => [row.userId, row.id]));
+      const said = new Map<string, unknown>();
+      for (const entry of enqueue.mock.calls.flatMap(([entries]) => entries)) {
+        for (const r of entry.recipients) {
+          expect(said.has(r.userId)).toBe(false);
+          expect(r.notificationId).toBe(idOf.get(r.userId));
+          said.set(r.userId, entry.meta);
+        }
+      }
+      expect(said.size).toBe(ids.length);
+      for (const [id, meta] of said) expect(meta).toBe(many.get(id));
+    });
+
     it('leaves the inbox one entry per meta, each to the people whose rows hold it, with their addresses alone', async () => {
       process.env.RESEND_API_KEY = 'resend-key';
       addressed(['a', 'b', 'c', 'd'].map((id) => ({ id, email: `${id}@school.se` })));

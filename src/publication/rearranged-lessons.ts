@@ -52,6 +52,9 @@ const placeOf = (lesson: LaidLesson): string =>
 
 const contentOf = (lesson: LaidLesson): string => [placeOf(lesson), date(lesson.startDate), date(lesson.endDate)].join('|');
 
+/** What makes two lessons the same teaching, whatever their ids and weeks: the place and both teachers. */
+export const teachingOf = (lesson: LaidLesson): string => `${placeOf(lesson)}|${lesson.coTeacherId ?? ''}`;
+
 const DAY = 86_400_000;
 const dayAfter = (day: string): string => new Date(Date.parse(`${day}T00:00:00.000Z`) + DAY).toISOString().slice(0, 10);
 
@@ -101,34 +104,50 @@ export interface DayRange {
 const outside = (lesson: LaidLesson, days: DayRange | undefined): boolean =>
   days !== undefined && ((lesson.endDate !== null && date(lesson.endDate) < days.from) || (lesson.startDate !== null && date(lesson.startDate) > days.to));
 
+/** A lesson whose second teacher changed while it was made again or cut anew, and who stood on it before: the families' week is the same, its teachers' is not. */
+export interface ReTaught {
+  lesson: LaidLesson;
+  had: Array<string | null>;
+}
+
+const secondTeachers = (lessons: readonly LaidLesson[]) => set(lessons.map((lesson) => lesson.coTeacherId ?? ''));
+
 /**
  * `gone`: published lessons whose id the draft no longer has. `fresh`: lessons of the draft under an id that was never published. Each less the pairs that hold the same. A parked
  * lesson stands nowhere and is neither, nor is one that lies outside `days`. Nothing is fresh when nothing is gone: a publication that only adds lessons says what it did before.
+ * `retaught`: lessons that hold the same as they did, under another second teacher.
  */
 export function rearrangedLessons(
   published: readonly LaidLesson[],
   draft: readonly LaidLesson[],
   days?: DayRange,
-): { gone: LaidLesson[]; fresh: LaidLesson[] } {
+): { gone: LaidLesson[]; fresh: LaidLesson[]; retaught: ReTaught[] } {
   const draftIds = new Set(draft.map((lesson) => lesson.id));
   const publishedIds = new Set(published.map((lesson) => lesson.id));
   const gone = published.filter((lesson) => !lesson.isParked && !outside(lesson, days) && !draftIds.has(lesson.id));
-  if (gone.length === 0) return { gone: [], fresh: [] };
-  const unpaired = new Map<string, number>();
-  for (const lesson of gone) unpaired.set(contentOf(lesson), (unpaired.get(contentOf(lesson)) ?? 0) + 1);
+  const made = draft.filter((item) => !item.isParked && !outside(item, days) && !publishedIds.has(item.id)).sort(byWeek);
+  if (gone.length === 0) return { gone: [], fresh: [], retaught: [] };
+  const unpaired = new Map<string, LaidLesson[]>();
+  for (const lesson of [...gone].sort(byWeek).reverse()) {
+    const held = unpaired.get(contentOf(lesson));
+    if (held) held.push(lesson);
+    else unpaired.set(contentOf(lesson), [lesson]);
+  }
+  // Paired with one of the same second teacher while there is one, so that two alike lessons do not look as if they had swapped theirs.
+  const left = made.filter((lesson) => {
+    const held = unpaired.get(contentOf(lesson)) ?? [];
+    const at = held.findIndex((before) => (before.coTeacherId ?? null) === (lesson.coTeacherId ?? null));
+    if (at >= 0) held.splice(at, 1);
+    return at < 0;
+  });
+  const retaught: ReTaught[] = [];
   const fresh: LaidLesson[] = [];
-  for (const lesson of draft.filter((item) => !item.isParked && !outside(item, days) && !publishedIds.has(item.id)).sort(byWeek)) {
-    const left = unpaired.get(contentOf(lesson)) ?? 0;
-    if (left > 0) unpaired.set(contentOf(lesson), left - 1);
+  for (const lesson of left) {
+    const before = unpaired.get(contentOf(lesson))?.pop();
+    if (before) retaught.push({ lesson, had: [before.teacherId, before.coTeacherId ?? null] });
     else fresh.push(lesson);
   }
-  const standing: LaidLesson[] = [];
-  for (const lesson of [...gone].sort(byWeek)) {
-    const left = unpaired.get(contentOf(lesson)) ?? 0;
-    if (left === 0) continue;
-    unpaired.set(contentOf(lesson), left - 1);
-    standing.push(lesson);
-  }
+  const standing = [...unpaired.values()].flat().sort(byWeek);
   // Halves of one lesson that are cut at another date, or put together and cut again (a restore of a version cut in another week, g642 F2), are lessons that went and lessons that came, and the
   // weeks the lesson is held on are the same as before: nobody's week is changed by it, and it is said of no one. The weeks of a place are the days its lessons cover together, those that stay
   // as well as those that go and come.
@@ -138,9 +157,13 @@ export function rearrangedLessons(
   const draftAt = standingByPlace(draft);
   const same = new Set<string>();
   for (const place of new Set([...standing, ...fresh].map(placeOf))) {
-    if (coverage(publishedAt.get(place) ?? []) === coverage(draftAt.get(place) ?? [])) same.add(place);
+    const before = publishedAt.get(place) ?? [];
+    const now = draftAt.get(place) ?? [];
+    if (coverage(before) !== coverage(now)) continue;
+    same.add(place);
+    if (now.length > 0 && secondTeachers(before) !== secondTeachers(now)) retaught.push({ lesson: now[0]!, had: before.flatMap((lesson) => [lesson.teacherId, lesson.coTeacherId ?? null]) });
   }
-  return { gone: standing.filter((lesson) => !same.has(placeOf(lesson))), fresh: fresh.filter((lesson) => !same.has(placeOf(lesson))) };
+  return { gone: standing.filter((lesson) => !same.has(placeOf(lesson))), fresh: fresh.filter((lesson) => !same.has(placeOf(lesson))), retaught };
 }
 
 /** Who a lesson reaches (calendar/lesson-roster.ts): its class and joined groups, and its named pupils. */

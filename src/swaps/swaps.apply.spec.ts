@@ -1628,6 +1628,28 @@ describe('SwapsService.apply: the brick the moves made room for is laid in the s
     }
   });
 
+  it('tells each teacher once of the moves and the laid lesson together', async () => {
+    const teachers = jest.spyOn(teacherNotices, 'tellTeachers').mockResolvedValue(undefined);
+    const asked = jest.spyOn(parkedClashes, 'parkedRowsWarnings').mockResolvedValue([]);
+    const ofLay = { lessonId: 'laid-1', teacherIds: ['t-laid'], subjectId: 's', dayOfWeek: 3, startTime: '10:00', endTime: '11:00' };
+    const laying = jest.spyOn(BoardTrayService.prototype, 'layIn').mockImplementation(async (_tx, _dto, _user, _proposal, taught) => {
+      taught?.push(ofLay);
+      return { lesson: laidLesson, noRoom: false };
+    });
+    try {
+      const world = makeWorld({ seed: 7 });
+      const [mover] = world.data.lessons as [SwapLesson];
+      const request = { forBrick: true, lay, moves: [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })] };
+      await build(world, applyTx(world).tx).swaps.apply(request as never, user);
+      expect(teachers).toHaveBeenCalledTimes(1);
+      expect(teachers.mock.calls[0]![2].changes.map((change) => change.lessonId)).toEqual([mover.id, 'laid-1']);
+    } finally {
+      teachers.mockRestore();
+      asked.mockRestore();
+      laying.mockRestore();
+    }
+  });
+
   it('asks nothing in Utkast, where nothing is written to the calendar and the publication asks', async () => {
     const asked = jest.spyOn(parkedClashes, 'parkedRowsWarnings').mockResolvedValue([]);
     const laying = jest.spyOn(BoardTrayService.prototype, 'layIn').mockResolvedValue({ lesson: laidLesson, noRoom: false });
@@ -1755,7 +1777,7 @@ describe('SwapsService.apply: the brick the moves made room for is laid in the s
     });
     const result = await build(world, tx).swaps.apply({ forBrick: true, lay, moves: [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })] } as never, user);
     expect(layIn).toHaveBeenCalledTimes(1);
-    expect(layIn).toHaveBeenCalledWith(tx, lay, user, true);
+    expect(layIn).toHaveBeenCalledWith(tx, lay, user, true, []);
     // After the move it made room with, so that the hand edit's judge reads the room that was made.
     expect(calls.indexOf('write')).toBeGreaterThanOrEqual(0);
     expect(calls.indexOf('write')).toBeLessThan(calls.indexOf('lay'));

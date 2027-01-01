@@ -55,7 +55,7 @@ export async function tellTeachers(
     SELECT 'SUBJECT', s."id"::text, s."name" FROM "Subjects" s WHERE s."id" = ANY(${subjectIds}::uuid[])
     UNION ALL
     SELECT 'DAY', c."masterLessonId"::text, min(c."date")::text FROM "CalendarLessons" c
-     WHERE c."schoolId" = ${schoolId}::uuid AND c."masterLessonId" = ANY(${lessonIds}::uuid[]) AND c."startsAt" > now() AND c."date" >= ${from ?? '-infinity'}::date
+     WHERE c."schoolId" = ${schoolId}::uuid AND c."masterLessonId" = ANY(${lessonIds}::uuid[]) AND c."status" = 'SCHEDULED' AND c."startsAt" > now() AND c."date" >= ${from ?? '-infinity'}::date
      GROUP BY c."masterLessonId"`;
   const active = new Set(rows.filter((row) => row.kind === 'ACCOUNT').map((row) => row.id));
   if (active.size === 0) return;

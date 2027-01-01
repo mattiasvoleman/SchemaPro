@@ -12,6 +12,12 @@
 //   nl-f  Utkast: ingenting sägs förrän publiceringen, och en publicering där bara läraren är ny räknar lektionen som ändrad
 //   nl-g  en publicering utan ändring säger ingenting
 //   nl-h  den som publicerar får ingen
+//   nl-i  en publicering över flera tidigare perioder säger till läraren i var och en
+//   nl-j  en ny lektion i ett publicerat läsår säger till sin lärare och medlärare, en gång
+//   nl-k  en lektion som görs om med en annan medlärare säger till båda
+//   nl-l  ett läsårs första publicering säger inget om nya lektioner
+//   nl-m  en lektion som publiceras från en senare vecka och sedan från en tidigare säger till båda gångerna
+//   nl-n  en delad lektion: den som bara har de tidigare veckorna kvar får ingen notis när den senare halvan ändras
 //
 // Körs som de andra: DATABASE_URL (app_authenticated) och PROBE_OWNER_URL (ägaren). Skapar en egen skola (probe-notis-larare-*) och tar bort den.
 import { strict as assert } from 'node:assert';
@@ -72,7 +78,8 @@ async function main(): Promise<void> {
   const drafts = new DraftService(api, calendar, versions, realtime as never);
   const reach = new DirectReachService(api);
   const masters = new MasterLessonsService(api, realtime as never, notifications);
-  const mass = new MassEditService(api, masters, versions, new LessonSplitService(api, realtime as never, masters));
+  const splits = new LessonSplitService(api, realtime as never, masters);
+  const mass = new MassEditService(api, masters, versions, splits);
 
   const sweep = () => owner.school.deleteMany({ where: { slug: { startsWith: `${MARKER}-` } } });
   await sweep();
@@ -139,6 +146,33 @@ async function main(): Promise<void> {
       assert.deepEqual(staff(notices).map(([, own]) => own), [meta, meta]);
     });
 
+    await check('nl-a2 en rad som redan har börjat bestämmer inte vilken vecka notisen öppnar', async () => {
+      const [first, second] = await owner.calendarLesson.findMany({ where: { masterLessonId: monday }, orderBy: { date: 'asc' }, take: 2 });
+      const was = { startsAt: first!.startsAt, endsAt: first!.endsAt };
+      await owner.calendarLesson.update({ where: { id: first!.id }, data: { startsAt: new Date(Date.now() - 3_600_000), endsAt: new Date(Date.now() - 1_800_000) } });
+      try {
+        await masters.update(monday, { teacherId: id['B']! } as never, admin);
+        assert.equal(staff(await take())[0]![1].date, second!.date.toISOString().slice(0, 10));
+      } finally {
+        await masters.update(monday, { teacherId: id['C']! } as never, admin);
+        await take();
+        await owner.calendarLesson.update({ where: { id: first!.id }, data: was });
+      }
+    });
+
+    await check('nl-a3 en inställd rad bestämmer inte vilken vecka notisen öppnar', async () => {
+      const [first, second] = await owner.calendarLesson.findMany({ where: { masterLessonId: monday }, orderBy: { date: 'asc' }, take: 2 });
+      await owner.calendarLesson.update({ where: { id: first!.id }, data: { status: 'CANCELLED' } });
+      try {
+        await masters.update(monday, { teacherId: id['B']! } as never, admin);
+        assert.equal(staff(await take())[0]![1].date, second!.date.toISOString().slice(0, 10));
+      } finally {
+        await masters.update(monday, { teacherId: id['C']! } as never, admin);
+        await take();
+        await owner.calendarLesson.update({ where: { id: first!.id }, data: { status: 'SCHEDULED' } });
+      }
+    });
+
     await check('nl-b Direkt: medläraren byts: huvudläraren, den gamla och den nya', async () => {
       await masters.update(tuesday, { coTeacherId: id['C']! } as never, admin);
       assert.deepEqual(who(await take()), ['A', 'B', 'C', 'Elev']);
@@ -171,7 +205,7 @@ async function main(): Promise<void> {
     });
 
     await drafts.switchMode('DRAFT', admin);
-    const publish = (by: AuthenticatedUser) => publications.publish({ academicYearId: year.id, acknowledgeWarnings: true, validFrom: YEAR_START } as never, by);
+    const publish = (by: AuthenticatedUser, validFrom = YEAR_START) => publications.publish({ academicYearId: year.id, acknowledgeWarnings: true, validFrom } as never, by);
     await publish(admin);
     await take();
 
@@ -193,6 +227,70 @@ async function main(): Promise<void> {
       await masters.update(wednesday, { startTime: '12:00', endTime: '13:00' } as never, admin);
       await publish(rektor);
       assert.deepEqual(who(await take()), ['B', 'Elev']);
+    });
+
+    await check('nl-i en publicering över flera perioder säger till läraren i var och en', async () => {
+      const fifthWeek = new Date(day(YEAR_START).getTime() + 28 * 86_400_000).toISOString().slice(0, 10);
+      await masters.update(monday, { teacherId: id['A']! } as never, admin);
+      await publish(admin, fifthWeek);
+      assert.deepEqual(who(staff(await take())), ['A', 'B']);
+      // Veckorna före den femte går nu från B till A; den femte och framåt står redan hos A.
+      await publish(admin);
+      assert.deepEqual(who(staff(await take())), ['A', 'B']);
+    });
+
+    let added = '';
+    await check('nl-j en ny lektion i ett publicerat läsår säger till sin lärare och medlärare, en gång', async () => {
+      added = await lesson(6, 'C', 'A');
+      await publish(admin);
+      assert.deepEqual(who(await take()), ['A', 'C']);
+      await publish(admin);
+      assert.deepEqual(await take(), []);
+    });
+
+    await check('nl-k en lektion som görs om med en annan medlärare säger till båda', async () => {
+      await masters.remove(added, admin);
+      await lesson(6, 'C', 'B');
+      await publish(admin);
+      assert.deepEqual(who(staff(await take())), ['A', 'B', 'C']);
+    });
+
+    await check('nl-m en lektion som publiceras från en senare vecka och sedan från en tidigare säger till båda gångerna', async () => {
+      const fifthWeek = new Date(day(YEAR_START).getTime() + 28 * 86_400_000).toISOString().slice(0, 10);
+      await lesson(7, 'C');
+      await publish(admin, fifthWeek);
+      assert.deepEqual(who(await take()), ['C']);
+      await publish(admin);
+      assert.deepEqual(who(await take()), ['C']);
+      await publish(admin);
+      assert.deepEqual(await take(), []);
+    });
+
+    await check('nl-n en delad lektion: den som bara har de tidigare veckorna kvar får ingen notis när den senare halvan ändras', async () => {
+      const fifthWeek = new Date(day(YEAR_START).getTime() + 28 * 86_400_000).toISOString().slice(0, 10);
+      const whole = await owner.masterLesson.create({
+        data: { schoolId: S, academicYearId: year.id, subjectId: subject.id, studentGroupId: group.id, teacherId: id['A']!, roomId: room.id, dayOfWeek: 3, startTime: clock('14:00'), endTime: clock('15:00') },
+      });
+      await publish(admin);
+      await take();
+      const later = (await splits.split(whole.id, { from: fifthWeek, change: { teacherId: id['B']! } } as never, admin)).middle.id;
+      await publish(admin, fifthWeek);
+      assert.deepEqual(who(staff(await take())), ['A', 'B']);
+      const other = await owner.room.create({ data: { schoolId: S, name: `${slug} annan sal`, capacity: 30 } });
+      await masters.update(later, { roomId: other.id } as never, admin);
+      // Från årets början: veckorna före delningen är som förut för A, och salen byts för B.
+      await publish(admin);
+      assert.deepEqual(who(staff(await take())), ['B']);
+    });
+
+    await check('nl-l ett läsårs första publicering säger inget om nya lektioner', async () => {
+      const next = await owner.academicYear.create({ data: { schoolId: S, name: `${slug} nästa`, startDate: day('2097-08-19'), endDate: day('2097-11-29'), gradeNumbering: 'NIOARIG', isActive: false } });
+      const nextGroup = await owner.studentGroup.create({ data: { schoolId: S, academicYearId: next.id, name: `${slug} 8A`, kind: 'CLASS', gradeLevel: 8 } });
+      await owner.masterLesson.create({
+        data: { schoolId: S, academicYearId: next.id, subjectId: subject.id, studentGroupId: nextGroup.id, teacherId: id['A']!, roomId: room.id, dayOfWeek: 1, startTime: clock('08:00'), endTime: clock('09:00') },
+      });
+      await publications.publish({ academicYearId: next.id, acknowledgeWarnings: true, validFrom: '2097-08-19' } as never, admin);
+      assert.deepEqual(await take(), []);
     });
   } finally {
     await sweep();

@@ -20,10 +20,11 @@ import type { GateEntry } from './publication-gates';
 import { effectiveSegments, type ValiditySegment } from './publication-validity';
 import { decidePendingRows, matchPendingRows, movedAsks, type PendingMatch, type PendingRow, type StandingRow } from './pending-rows';
 import { PART_DAY, partDayOf, schoolDayFor } from '../calendar/moved-from';
+import { todayInZone } from '../common/utils/time';
 import { readDraftMasters, slotChanged, snapshotRanges, type PublishedMaster } from './published-grundschema';
 import { bandedHalves, daysOfHalf, lessonsWithRowsOutsideTheirWeeks, mergedBackHalves, moveBandRows, takeBackHalfRows } from './split-band';
 import { landingContextOf } from './landing-context';
-import type { LaidLesson } from './rearranged-lessons';
+import { teachingOf, type LaidLesson } from './rearranged-lessons';
 
 // Moved to landing-context.ts; kept here for the callers that read it from the draft publish.
 export { landingContextOf };
@@ -97,6 +98,16 @@ export interface DraftCarry {
    * again under another id by what they hold (rearranged-lessons.ts, g561 L-4).
    */
   publishedBefore: LaidLesson[];
+  /**
+   * The teachers and second teachers each lesson has in the window's published periods that do not lie wholly behind: a lesson published in two periods under two teachers changes
+   * the weeks of both (teacher-notices.ts). The families read publishedBefore.
+   */
+  taughtBefore: Map<string, Set<string>>;
+  /**
+   * Lessons of the draft that come to weeks which did not hold them: no publication of the year has had one, or a published period of the window that does not lie wholly behind
+   * holds it neither by its id nor as the same teaching. Their teachers are told of them, whether or not a row moves.
+   */
+  newToWeeks: Set<string>;
 }
 
 const WEEKDAY = ['', 'mån', 'tis', 'ons', 'tors', 'fre', 'lör', 'sön'];
@@ -116,6 +127,16 @@ export function crossesWeekEdge(
   return (fromDay !== 1 && a < fromDay !== b < fromDay) || (toDay !== 7 && a > toDay !== b > toDay);
 }
 
+/** Whether the lesson has a day of its weekday in the period, within its own first and last day. */
+function hasADayIn(lesson: Pick<PublishedMaster, 'dayOfWeek' | 'startDate' | 'endDate'>, period: { from: string; to: string }): boolean {
+  const first = lesson.startDate?.toISOString().slice(0, 10) ?? period.from;
+  const last = lesson.endDate?.toISOString().slice(0, 10) ?? period.to;
+  const from = first > period.from ? first : period.from;
+  const day = parseUtcDate(from);
+  day.setUTCDate(day.getUTCDate() + ((lesson.dayOfWeek - isoWeekday(from) + 7) % 7));
+  return day.toISOString().slice(0, 10) <= (last < period.to ? last : period.to);
+}
+
 /** Steps 3–5 of the publish: move what changed, then settle what the draft deleted. */
 export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise<DraftCarry> {
   const carry: DraftCarry = {
@@ -131,13 +152,21 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
     previousAudience: new Map(),
     movedIds: [],
     publishedBefore: [],
+    taughtBefore: new Map(),
+    newToWeeks: new Set(),
   };
+  const heldAhead: Array<{ from: string; to: string; ids: Set<string>; teaching: Set<string> }> = [];
   const laid = new Map<string, LaidLesson>();
+  const taught = (lessonId: string, ...ids: Array<string | null>): void => {
+    const held = carry.taughtBefore.get(lessonId) ?? new Set<string>();
+    for (const id of ids) if (id !== null) held.add(id);
+    carry.taughtBefore.set(lessonId, held);
+  };
+  const today = todayInZone(window.timezone, window.now).toISOString().slice(0, 10);
   const landing = await landingContextOf(tx, window.academicYearId, window.validFrom, window.validTo, window.timezone);
   const byId = new Map(window.masters.map((master) => [master.id, master]));
-  const segments = effectiveSegments(await snapshotRanges(tx, window.academicYearId)).filter(
-    (segment) => segment.to >= window.validFrom && segment.from <= window.validTo,
-  );
+  const periods = effectiveSegments(await snapshotRanges(tx, window.academicYearId));
+  const segments = periods.filter((segment) => segment.to >= window.validFrom && segment.from <= window.validTo);
   // A week is split where the range begins or ends inside it. A changed
   // master crosses such an edge when its old and its new weekday fall on
   // opposite sides of it: the rows on the far side belong to another
@@ -195,6 +224,15 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
       a.masterLessonId < b.masterLessonId ? -1 : a.masterLessonId > b.masterLessonId ? 1 : 0,
     );
     for (const row of published) laid.set(row.masterLessonId, { ...row, id: row.masterLessonId });
+    if (segment.to >= today) {
+      const standing = published.filter((row) => !row.isParked);
+      heldAhead.push({
+        from: from > today ? from : today,
+        to,
+        ids: new Set(standing.map((row) => row.masterLessonId)),
+        teaching: new Set(standing.map((row) => teachingOf({ ...row, id: row.masterLessonId }))),
+      });
+    }
     // A half that was published and has been taken away, while the lesson it was cut from has its weeks (a restore of a version from before the cut, a merge): its rows are that lesson's,
     // given to it and moved as it is (split-band.ts). It is no lesson that went: the families are not told that it is gone.
     const back = mergedBackHalves(snapshot, window.masters);
@@ -202,6 +240,8 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
       const gave = await takeBackHalfRows(tx, back, window.academicYearId, { from, to }, window.now);
       for (const { half, donor } of back) {
         laid.delete(half.masterLessonId);
+        // Whoever stood on the half stands on the rows the lesson takes back.
+        if (segment.to >= today && gave.has(half.masterLessonId)) taught(donor.id, half.teacherId, half.coTeacherId);
         const days = daysOfHalf(half, { from, to });
         const teachersOnly = !slotChanged({ ...half, startDate: donor.startDate, endDate: donor.endDate }, donor);
         if (!gave.has(half.masterLessonId) || !days || (teachersOnly && half.coTeacherId === donor.coTeacherId)) continue;
@@ -257,6 +297,21 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
       { from, to },
     );
     const together = await originsAhead(tx, window, ahead);
+    // Who had each lesson here: the teachers of its published row who stand on a row of it that is still to come. The published row alone is not enough for that: a lesson
+    // cut since has its earlier weeks on the other half. A lesson that is gone has no rows under its id, and a donor's were just written: their published row says it.
+    if (segment.to >= today) {
+      const left = { from: from > today ? from : today, to };
+      for (const row of published) {
+        const had = [row.teacherId, row.coTeacherId];
+        if (!byId.has(row.masterLessonId) || gaveBack.has(row.masterLessonId)) {
+          if (!row.isParked && hasADayIn(row, left)) taught(row.masterLessonId, ...had);
+          continue;
+        }
+        const coming = ahead.get(row.masterLessonId)?.filter((lesson) => lesson.startsAt > window.now) ?? [];
+        const onRows = new Set(coming.flatMap((lesson) => lesson.teachers.map((teacher) => teacher.teacherId)));
+        taught(row.masterLessonId, ...had.filter((id) => id !== null && onRows.has(id)));
+      }
+    }
     for (const before of published) {
       const after = byId.get(before.masterLessonId);
       if (!after) continue;
@@ -366,6 +421,22 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
     }
   }
   carry.publishedBefore = [...laid.values()];
+  for (const master of window.masters) {
+    if (master.isParked) continue;
+    const teaching = teachingOf({ ...master, extraGroupIds: master.extraGroups.map((entry) => entry.studentGroupId), studentIds: master.participants.map((entry) => entry.studentId) });
+    if (heldAhead.some((period) => !period.ids.has(master.id) && !period.teaching.has(teaching) && hasADayIn(master, period))) carry.newToWeeks.add(master.id);
+  }
+  // Asked only of a year that has been published, and only about the lessons this window's periods do not hold.
+  const unheld = periods.length === 0 ? [] : window.masters.filter((master) => !master.isParked && !laid.has(master.id)).map((master) => master.id);
+  if (unheld.length > 0) {
+    const had = await tx.publishedLesson.findMany({
+      where: { academicYearId: window.academicYearId, masterLessonId: { in: unheld } },
+      distinct: ['masterLessonId'],
+      select: { masterLessonId: true },
+    });
+    const seen = new Set(had.map((row) => row.masterLessonId));
+    for (const id of unheld) if (!seen.has(id)) carry.newToWeeks.add(id);
+  }
   return carry;
 }
 

@@ -166,6 +166,41 @@ describe('PublicationsService (DIRECT)', () => {
     teachers.mockRestore();
   });
 
+  it('tells the teachers of every period the lesson was published in, of one that stays and of one that went', async () => {
+    const teachers = jest.spyOn(teacherNotices, 'tellTeachers').mockResolvedValue(undefined);
+    const tell = (service as unknown as { tellClasses: (...args: unknown[]) => Promise<void> }).tellClasses.bind(service);
+    const now = lesson({ id: 'm1', teacherId: 'b' });
+    const went = lesson({ id: 'm2', teacherId: 'b', dayOfWeek: 2 });
+    const asLaid = (master: ReturnType<typeof lesson>) => ({ ...master, extraGroupIds: [], studentIds: [] });
+    // Both were A's in the first period and are B's in the last, which is the one publishedBefore holds.
+    const taughtBefore = new Map([['m1', new Set(['a', 'b'])], ['m2', new Set(['a', 'b'])]]);
+
+    await tell(tx, SCHOOL_ID, [now], ['m1'], undefined, [asLaid(now), asLaid(went)], { from: '2026-10-19', to: '2026-12-18' }, 'me', { taughtBefore, newToWeeks: new Set() });
+
+    const changes = teachers.mock.calls[0]![2].changes;
+    expect(changes.map((change) => [change.lessonId, [...new Set(change.teacherIds.filter((id) => id !== null))].sort()])).toEqual([
+      ['m1', ['a', 'b']],
+      ['m2', ['a', 'b']],
+    ]);
+    teachers.mockRestore();
+  });
+
+  it('tells the teachers, and no family, of a lesson a published year has not had before', async () => {
+    const teachers = jest.spyOn(teacherNotices, 'tellTeachers').mockResolvedValue(undefined);
+    const tell = (service as unknown as { tellClasses: (...args: unknown[]) => Promise<void> }).tellClasses.bind(service);
+    const kept = lesson({ id: 'm1' });
+    const added = lesson({ id: 'new', teacherId: 'd', coTeacherId: 'e', dayOfWeek: 2 });
+    // Laid before outside the periods this publication covers: no news.
+    const old = lesson({ id: 'old', teacherId: 'f', dayOfWeek: 3 });
+    const published = [{ ...kept, extraGroupIds: [], studentIds: [] }];
+
+    await tell(tx, SCHOOL_ID, [kept, added, old], [], undefined, published, { from: '2026-10-19', to: '2026-12-18' }, 'me', { taughtBefore: new Map(), newToWeeks: new Set(['new']) });
+
+    expect(teachers.mock.calls[0]![2].changes.map((change) => [change.lessonId, change.teacherIds])).toEqual([['new', ['d', 'e']]]);
+    expect(notifications.notifyUsers).not.toHaveBeenCalled();
+    teachers.mockRestore();
+  });
+
   it('tells a lesson whose audience changed to those it had and those it has, and reads every changed lesson’s recipients at once, each lesson’s own', async () => {
     notifications.recipientsPerLesson.mockResolvedValueOnce([['ada', 'bo'], ['bo', 'cai'], ['cai', 'dan']]);
     const first = lesson({ id: 'm1' });

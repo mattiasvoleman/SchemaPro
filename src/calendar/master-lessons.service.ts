@@ -20,7 +20,7 @@ import { lockYearForGrundschemaEdit, lockYearsOfLessonsForGrundschemaEdit } from
 import { propagateTemplateChange, reconcilableLessons, type LostDayOperation } from './propagate-template';
 import { holdRowsOfLessons } from './hold-lesson-rows';
 import { tellFamilies } from './restore-calendar';
-import { taughtChange, tellTeachers } from './teacher-notices';
+import { taughtChange, tellTeachers, type TaughtChange } from './teacher-notices';
 import { noteTrayRows, takeTrayRowsOfUndo, trayWeeksOf, type TrayWeeks } from './tray-rows';
 import { NotificationsService } from '../notifications/notifications.service';
 import { parseTimeString } from '../common/utils/time';
@@ -406,6 +406,8 @@ export interface LessonWriteOptions {
    * judge or of the behörighet, and a lesson from a förläggning may change teacher. Only for a change of teacher, and only with `propagate: false`.
    */
   judged?: boolean;
+  /** The caller tells the lessons' teachers itself, once for all it writes (a swap that lays a brick): the lessons are put here. The families are told as ever. */
+  taughtByCaller?: TaughtChange[];
 }
 
 /**
@@ -1714,7 +1716,9 @@ export class MasterLessonsService {
             endTime: place.endTime,
           },
         });
-        await tellTeachers(tx, this.notifications, { schoolId: lesson.school.id, actorId: user.userId, changes: [taughtChange(after.id, { ...after, ...place, teacherId: after.teacherId, coTeacherId: after.coTeacherId, subjectId: after.subjectId }, [before.teacherId, before.coTeacherId])] });
+        const taught = taughtChange(after.id, { ...after, ...place, teacherId: after.teacherId, coTeacherId: after.coTeacherId, subjectId: after.subjectId }, [before.teacherId, before.coTeacherId]);
+        if (options?.taughtByCaller) options.taughtByCaller.push(taught);
+        else await tellTeachers(tx, this.notifications, { schoolId: lesson.school.id, actorId: user.userId, changes: [taught] });
       }
 
       return {

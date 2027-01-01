@@ -1,5 +1,5 @@
 import { asksALessonBefore } from '../calendar/board-rast-before';
-import { taughtChange, tellTeachers } from '../calendar/teacher-notices';
+import { taughtChange, tellTeachers, type TaughtChange } from '../calendar/teacher-notices';
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { LessonRecurrence, Prisma, PrismaClient } from '@prisma/client';
 import { recordRead } from '../access-log/access-log';
@@ -1217,7 +1217,9 @@ export class SwapsService {
       });
 
       // The brick the moves made room for, laid in this transaction with the checks and the write of Att lägga: refused, it takes the moves with it.
-      const laid = dto.lay === undefined ? undefined : await this.tray.layIn(tx, dto.lay, user, true);
+      // Its teachers are told with the moved lessons' teachers, below: one notice each for all that was done.
+      const taughtByLaying: TaughtChange[] = [];
+      const laid = dto.lay === undefined ? undefined : await this.tray.layIn(tx, dto.lay, user, true, taughtByLaying);
       // The brick is part of the one move: ämnesfördelningen and the teachers' days are asked of the week with the moves and the brick together (boardVerdict above had the moves alone).
       if (laid !== undefined) {
         const stoodAt = new Map(moves.map((move) => [move.lessonId, move.from]));
@@ -1263,7 +1265,7 @@ export class SwapsService {
       await tellTeachers(tx, this.notifications, {
         schoolId: leader.school.id,
         actorId: user.userId,
-        changes: notices.map(({ before, after }) => taughtChange(after.id, after, [before.teacherId, before.coTeacherId])),
+        changes: [...notices.map(({ before, after }) => taughtChange(after.id, after, [before.teacherId, before.coTeacherId])), ...taughtByLaying],
       });
 
       await run?.record(tx, { laid: laid ? [laid.lesson.id] : [], moved: moves.map((move) => move.lessonId) });

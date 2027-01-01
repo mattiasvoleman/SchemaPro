@@ -4308,6 +4308,22 @@ describe('MasterLessonsService', () => {
       teachers.mockRestore();
     });
 
+    it('hands the teachers to a caller that tells them with its own lessons, and tells the families as ever', async () => {
+      const teachers = jest.spyOn(teacherNotices, 'tellTeachers').mockResolvedValue(undefined);
+      arrangeUpdate({}, { recurrence: 'ODD_WEEKS' });
+      tx.calendarLesson.findMany.mockResolvedValue([{ id: CAL_LESSON_ID, date: new Date('2026-08-17T00:00:00.000Z') }]);
+      tx.subject.findUnique.mockResolvedValue({ name: 'Mathematics' });
+      notifications.recipientsForLessons.mockResolvedValue([STUDENT_ID]);
+      const taughtByCaller: teacherNotices.TaughtChange[] = [];
+
+      await service.updateIn(tx as never, LESSON_ID, { recurrence: 'ODD_WEEKS' }, testUser(), undefined, { taughtByCaller });
+
+      expect(teachers).not.toHaveBeenCalled();
+      expect(taughtByCaller).toEqual([expect.objectContaining({ lessonId: LESSON_ID, subjectId: SUBJECT_ID })]);
+      expect(notifications.notifyUsers).toHaveBeenCalledWith(tx, expect.objectContaining({ userIds: [STUDENT_ID] }));
+      teachers.mockRestore();
+    });
+
     it('tellOnce tells the families and then the teachers before and after, once for all the lessons it is handed', async () => {
       const teachers = jest.spyOn(teacherNotices, 'tellTeachers').mockResolvedValue(undefined);
       notifications.recipientsPerLesson.mockResolvedValue([[]]);

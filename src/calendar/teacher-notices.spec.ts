@@ -78,6 +78,21 @@ describe('tellTeachers', () => {
     expect(queryRaw).toHaveBeenCalledTimes(1);
   });
 
+  it('names the lesson that shows before one no row shows, and of the rest the earliest day of the week and then the earliest hour', async () => {
+    days = { late: '2027-03-19' };
+    const at = (id: string, dayOfWeek: number, startTime: string): TaughtChange => ({ ...change(id, dayOfWeek, 'a'), startTime });
+    await run([at('unshown', 1, '08:10'), at('late', 5, '13:00')]);
+    expect(told()).toEqual([[['a'], expect.objectContaining({ dayOfWeek: 5, date: '2027-03-19' })]]);
+    days = {};
+    notifyUsers.mockClear();
+    await run([at('wednesday', 3, '08:10'), at('monday', 1, '13:00')]);
+    await run([at('a-later', 1, '13:00'), at('b-earlier', 1, '08:10')]);
+    expect(told()).toEqual([
+      [['a'], expect.objectContaining({ dayOfWeek: 1, startTime: '13:00' })],
+      [['a'], expect.objectContaining({ dayOfWeek: 1, startTime: '08:10' })],
+    ]);
+  });
+
   it('writes the notices of ten lessons with ten teachers in one go', async () => {
     const createMany = jest.fn().mockResolvedValue({ count: 10 });
     const service = new NotificationsService({} as unknown as PrismaService, { wants: () => false, emailConfigured: () => false } as unknown as NotificationDeliveryService);

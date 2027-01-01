@@ -297,6 +297,7 @@ describe('the notice that the schedule has changed (SCHEDULE_CHANGED)', () => {
     const push = (data: unknown) => ({ notification: { request: { content: { data } } } });
     expect(tapNoticeOf(push({ notificationId: 'n1', type: 'SCHEDULE_CHANGED' }))).toBe('n1');
     expect(tapNoticeOf(push({ type: 'SCHEDULE_CHANGED' }))).toBeNull();
+    expect(tapNoticeOf(push({ notificationId: 7, type: 'SCHEDULE_CHANGED' }))).toBeNull();
     expect(tapNoticeOf(null)).toBeNull();
   });
 });
