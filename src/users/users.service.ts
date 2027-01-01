@@ -47,7 +47,7 @@ import {
 import { STUDENT_KEYS, countByKind, grownSince, type StudentKeyKind } from '../common/removal-inventory';
 import { holdTheSchoolsPeople, lockGroups } from '../common/lock-order';
 import type { BulkUpdateStudentsDto, CreateUserDto, UpdateUserDto } from './dto/user.dto';
-import { moveRefusal, readPlacementYears, yearRefusal } from './placement';
+import { moveRefusal, readPlacementYears, startedBy, yearRefusal } from './placement';
 import { insertInPieces } from '../common/insert-pieces';
 import { followReleasedPasses, forgetPersonInPasses, passesHeldByVikaries } from '../publication/held-passes';
 import { INVITATIONS_NOT_CONFIGURED, INVITATION_EMAIL_FAILED, PERSON_HAS_STAFF_ROWS, PERSON_RECORDED_TIMPLAN_DECISION, REQUEST_NOT_VALID, STUDENT_GROUP_NOT_FOUND } from '../common/problems';
@@ -365,8 +365,9 @@ export class UsersService {
     requireSchoolId(user);
     // One statement, as it was: the groups split by the mark, and added up again by role. The mark is true only on an
     // administrator (CHECK), so the groups that carry it are the teaching administrators.
+    // Next year's intake is not among the school's pupils until its first day (placement.ts).
     const groups = await this.prisma.queryWithRls(user, (db) =>
-      db.user.groupBy({ by: ['role', 'teaches'], _count: { _all: true } }),
+      db.user.groupBy({ by: ['role', 'teaches'], where: startedBy(new Date()), _count: { _all: true } }),
     );
     const byRole: Record<UserRole, number> = { STUDENT: 0, TEACHER: 0, SCHOOL_ADMIN: 0, GUARDIAN: 0 };
     let teachingAdministrators = 0;

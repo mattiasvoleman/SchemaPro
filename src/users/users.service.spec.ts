@@ -3971,7 +3971,12 @@ describe('UsersService', () => {
         byRole: { STUDENT: 538, TEACHER: 53, SCHOOL_ADMIN: 3, GUARDIAN: 0 },
         teachingAdministrators: 1,
       });
-      expect(tx.user.groupBy).toHaveBeenCalledWith({ by: ['role', 'teaches'], _count: { _all: true } });
+      // Everybody but a pupil who is only placed in a läsår that has not started.
+      expect(tx.user.groupBy).toHaveBeenCalledWith({
+        by: ['role', 'teaches'],
+        where: { OR: [{ studentGroupId: null }, { studentGroup: { academicYear: { OR: [{ isActive: true }, { startDate: { lte: expect.any(Date) } }] } } }] },
+        _count: { _all: true },
+      });
     });
   });
 });
