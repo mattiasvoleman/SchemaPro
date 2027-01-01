@@ -656,7 +656,8 @@ describe("Fördela veckan", () => {
 
   it("shows the week's proposal by day with who is asked, and applies the ticked rows with each day's basis", async () => {
     post.mockImplementation(async (path: string) => {
-      if (path.endsWith("/proposal")) return WEEK;
+      // One lesson with two absent teachers: one asked about, nobody for the other.
+      if (path.endsWith("/proposal")) return { ...WEEK, unassigned: [{ date: WED, lessonId: "l-wed", absenceId: "a-otto", why: "NO_FEASIBLE_CANDIDATE" }] };
       if (path.endsWith("/apply")) return { applied: 1 };
       throw new Error(`unexpected POST ${path}`);
     });
@@ -665,6 +666,7 @@ describe("Fördela veckan", () => {
     expect(await within(dialog).findByRole("heading", { name: "Fördela veckan – vecka 42" })).toBeInTheDocument();
     const days = within(dialog).getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
     expect(days).toEqual(["måndag 14 oktober", "tisdag 15 oktober", "onsdag 16 oktober"]);
+    expect(within(dialog).getByRole("heading", { level: 4, name: "Utan förslag (1)" })).toBeInTheDocument();
     const monday = within(dialog).getByRole("list", { name: "Föreslagna vikarier, måndag 14 oktober" });
     expect(within(monday).getByText("Anna Lind → Bo Ek")).toBeInTheDocument();
     const tuesday = within(dialog).getByRole("list", { name: "Föreslagna vikarier, tisdag 15 oktober" });
