@@ -194,3 +194,17 @@ describe('a pull still out when the reader moves on', () => {
     await act(async () => tree.unmount());
   });
 });
+
+describe('a child who has not started yet', () => {
+  it('says the class and its first day, and nothing of it when there is none to come', async () => {
+    read.mockImplementation(async (id) => ({ ...weekOf(id, 'Matematik'), upcomingClass: { name: '7A', from: '2027-08-16' } }));
+    const tree = await drawn();
+    expect(texts(tree)).toContain(t('childSchedule.upcomingClass', { className: '7A', date: '16 augusti 2027' }));
+    await act(async () => tree.unmount());
+    read.mockImplementation(async (id) => ({ ...weekOf(id, 'Matematik'), upcomingClass: null }));
+    const later = await drawn();
+    expect(texts(later)).not.toContain('Klass 7A');
+    await act(async () => later.unmount());
+  });
+});
+

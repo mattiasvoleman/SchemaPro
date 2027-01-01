@@ -5,6 +5,7 @@ import type { PrismaService } from '../database/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { RealtimeService } from '../realtime/realtime.service';
 import { CrisisService } from './crisis.service';
+import { startedBy } from '../users/placement';
 
 const SCHOOL = '11111111-1111-4111-8111-111111111111';
 const ADMIN = '22222222-2222-4222-8222-222222222222';
@@ -141,7 +142,12 @@ describe('CrisisService', () => {
 
       const calls = (tx.crisisCall.createMany.mock.calls[0]![0] as { data: Array<Record<string, unknown>> }).data;
       expect(calls).toHaveLength(2);
-      // Every active pupil is on the roll call: the one no lesson has stands on a group of her own, with no teacher.
+      // Every active pupil who has started is asked for: one only placed in a later läsår's class is not (users/placement.ts).
+      expect(tx.user.findMany).toHaveBeenCalledWith({
+        where: { schoolId: SCHOOL, role: 'STUDENT', isActive: true, ...startedBy(new Date('2027-01-12T00:00:00Z')) },
+        select: { id: true },
+      });
+      // Every one of those is on the roll call: the one no lesson has stands on a group of her own, with no teacher.
       expect(calls[1]).toMatchObject({
         schoolId: SCHOOL,
         alarmId: ALARM,

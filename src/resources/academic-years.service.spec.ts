@@ -815,11 +815,11 @@ describe('AcademicYearsService', () => {
   describe('rollover guards', () => {
     const PREVIOUS_ID = '97979797-9797-4797-8797-979797979797';
     const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
-    /** 2026/27 (active, 7A with one pupil) rolled into YEAR_ID (8A, linked). */
-    const givenChain = (pupilIn: 'previous' | 'next') => {
+    /** 2026/27 (7A) rolled into YEAR_ID (8A, linked), one pupil in either, one of the two active. */
+    const givenChain = (pupilIn: 'previous' | 'next', active: 'previous' | 'next' = 'previous') => {
       tx.academicYear.findMany.mockResolvedValue([
-        { id: PREVIOUS_ID, name: '2026/27', startDate: day('2026-08-17'), endDate: day('2027-06-11'), isActive: true, predecessorId: null, graduatingGradeLevel: null },
-        { id: YEAR_ID, name: '2027/28', startDate: day('2027-08-16'), endDate: day('2028-06-09'), isActive: false, predecessorId: PREVIOUS_ID, graduatingGradeLevel: 9 },
+        { id: PREVIOUS_ID, name: '2026/27', startDate: day('2026-08-17'), endDate: day('2027-06-11'), isActive: active === 'previous', predecessorId: null, graduatingGradeLevel: null },
+        { id: YEAR_ID, name: '2027/28', startDate: day('2027-08-16'), endDate: day('2028-06-09'), isActive: active === 'next', predecessorId: PREVIOUS_ID, graduatingGradeLevel: 9 },
       ]);
       tx.studentGroup.findMany.mockResolvedValue([
         { id: 'g7', name: '7A', academicYearId: PREVIOUS_ID, kind: 'CLASS', gradeLevel: 7, predecessorId: null },
@@ -840,10 +840,17 @@ describe('AcademicYearsService', () => {
     });
 
     it('refuses PATCH {isActive: true} on a year its successor has superseded', async () => {
-      givenChain('next');
+      givenChain('next', 'next');
       const refusal = await service.update(PREVIOUS_ID, { isActive: true }, testUser()).catch((e) => e);
       expect(refusal.getResponse()).toMatchObject({ code: 'YEAR_IS_SUPERSEDED' });
       expect(tx.academicYear.update).not.toHaveBeenCalled();
+    });
+
+    it('saves the active year with its flag while the next läsår’s newcomers are placed there', async () => {
+      givenChain('next');
+      tx.academicYear.update.mockResolvedValue({ id: PREVIOUS_ID });
+      await service.update(PREVIOUS_ID, { isActive: true }, testUser());
+      expect(tx.academicYear.update).toHaveBeenCalled();
     });
 
     it('lets the flag move once the pupils are in, and never asks when the flag goes off', async () => {
@@ -887,7 +894,7 @@ describe('AcademicYearsService', () => {
         params: { pupils: 27, inactive: 1 },
         message:
           'Läsåret har klasser som är hemklass för 27 elever, varav 1 inaktiva. ' +
-          'Flytta eleverna, eller aktivera ett annat läsår som tar över dem, innan läsåret tas bort.',
+          'Flytta dem under Personer (markera dem och välj Redigera), eller aktivera ett annat läsår som tar över dem, innan läsåret tas bort.',
       });
       expect(tx.academicYear.delete).not.toHaveBeenCalled();
 

@@ -366,6 +366,7 @@ export const sv = {
     body: 'Veckan som skolan har publicerat, med skolans tider.',
     today: 'I dag',
     week: 'Vecka',
+    upcomingClass: 'Klass {className} från {date}. Schemat visas när skolan har öppnat det nya läsåret och publicerat schemat.',
     weekLabel: 'Vecka {week}',
     previousWeek: 'Föregående vecka',
     nextWeek: 'Nästa vecka',

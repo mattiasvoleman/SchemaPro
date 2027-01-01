@@ -74,6 +74,7 @@ const POSTS: Record<string, { basis: Basis; why: string; proof?: string }> = {
   'src/common/lunch-year-reads.ts': { basis: 'NONE', why: 'the förläggningar’s times and weeks' },
   'src/common/placement-locks.ts': { basis: 'NONE', why: 'counts the posts that have a förläggning, to know whether the rows are read at all' },
   'src/intake/intake.service.ts': { basis: 'NONE', why: 'counts of posts, and of those with no teacher now' },
+  'src/intake/prepared-year.ts': { basis: 'NONE', why: 'which classes the following year’s posts reach; no teacher is read' },
   'src/resources/academic-years.service.ts': { basis: 'NONE', why: 'posts a new year bound would strand, by their dates' },
   'src/resources/rooms.service.ts': { basis: 'NONE', why: 'the names on a room’s förläggningar' },
   'src/swaps/swap-snapshot.ts': { basis: 'NONE', why: 'the posts’ blocks and weeks; the lessons are moved as they are, with their own teachers' },

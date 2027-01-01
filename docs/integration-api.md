@@ -1083,6 +1083,12 @@ record of a FULL run was refused, a deactivation inferred from absence
 (`ABSENT_FROM_SOURCE`, a guardian's `NO_ACTIVE_CHILD`) is
 `ROSTER_HAS_INVALID_RECORDS`: deselected and never automatic.
 
+A linked pupil placed in a class of a later läsår whom a FULL run does not find,
+and a guardian of such a pupil whom no pupil of today names, are
+`ABSENT_BUT_PLACED_NEXT_YEAR`: deselected and never automatic. A person deleted
+at the source, deceased or emigrated, or whose enrolments have ended, is
+proposed as any other.
+
 ### Diff, apply, schedule
 
 * `POST /api/v1/ss12000-sync/runs {mode}` — *Synka nu*, 202 `{runId}`.

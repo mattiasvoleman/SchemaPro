@@ -12,7 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { TAB_SCREEN_EDGES } from '../tabScreenEdges';
 import { makeStyles, useAppTheme } from '../../theme/ThemeContext';
 import { useI18n } from '../../context/LocaleContext';
-import { formatDayHeading, shiftDate } from '../../i18n/format';
+import { formatDate, formatDayHeading, shiftDate } from '../../i18n/format';
 import { ApiError } from '../../services/api';
 import {
   canStep,
@@ -245,6 +245,14 @@ export function FamilyWeek({ studentId, title, subtitle, selector, reload, comin
               >
                 <Text style={styles.stepText}>›</Text>
               </TouchableOpacity>
+            </View>
+          ) : null}
+
+          {view !== 'coming' && shown?.upcomingClass ? (
+            <View style={styles.body}>
+              <Text style={styles.emptyBody}>
+                {t('childSchedule.upcomingClass', { className: shown.upcomingClass.name, date: formatDate(shown.upcomingClass.from, locale) })}
+              </Text>
             </View>
           ) : null}
 
