@@ -38,7 +38,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Copy and install Python dependencies into a prefix directory so we can
 # cleanly copy them to the runtime stage.
 COPY requirements.txt .
-RUN pip install --upgrade pip \
+RUN pip install pip==26.3.1 \
     && pip install --prefix=/install -r requirements.txt
 
 

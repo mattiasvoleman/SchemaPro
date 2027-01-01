@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -110,15 +110,16 @@ describe('the job that builds the engine’s image', () => {
 
   it('runs the Python the engine is tested on: the same minor in every setup-python step', () => {
     const image = /^FROM python:(3\.\d+)-slim@/m.exec(dockerfile)?.[1];
-    const tested = ['.github/workflows/ci.yml', '.github/workflows/quality-gates.yml'].map((path) => {
-      const text = read(path);
+    const workflows = readdirSync(join(ROOT, '.github/workflows')).filter((name) => /\.ya?ml$/.test(name));
+    const tested = workflows.flatMap((name) => {
+      const text = read(`.github/workflows/${name}`);
       const versions = [...text.matchAll(/^ +python-version: '([^']+)'$/gm)].map((match) => match[1]!);
       // A step without a version, or with one written in another way, is not missed.
-      expect(versions).toHaveLength(text.split('uses: actions/setup-python@').length - 1);
+      expect(versions).toHaveLength(text.match(/uses:\s*['"]?actions\/setup-python@/g)?.length ?? 0);
       return versions;
     });
-    expect(tested.every((versions) => versions.length > 0)).toBe(true);
-    expect([...new Set(tested.flat())]).toEqual([image]);
+    expect(read('.github/workflows/ci.yml')).toContain('uses: actions/setup-python@');
+    expect([...new Set(tested)]).toEqual([image]);
   });
 
   it('is what Railway builds: no file in the engine’s folder that configures the build in another way', () => {
