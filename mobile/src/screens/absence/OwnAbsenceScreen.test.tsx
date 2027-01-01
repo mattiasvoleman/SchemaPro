@@ -421,6 +421,8 @@ describe('the end of a part of a day', () => {
     ['2026-10-14T10:30:00.000Z', '10:30', '12:00'],
     ['2026-10-14T13:07:00.000Z', '13:05', '14:05'],
     ['2026-10-14T23:31:00.000Z', '23:30', '23:55'],
+    // No step of five is after the last one.
+    ['2026-10-14T23:56:00.000Z', '23:55', '23:59'],
   ])('asked for at %s, after a start at %s, is offered at %s', async (now, start, end) => {
     jest.setSystemTime(new Date(now));
     const tree = await render();

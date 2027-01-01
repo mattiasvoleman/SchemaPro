@@ -66,11 +66,13 @@ const two = (value: number): string => String(value).padStart(2, '0');
 /** Where a part of a day starts when nothing says otherwise. */
 const MORNING = '08:00';
 
-/** Where it ends: noon, or an hour after a start too late for that, and never past the clock's last step of the day. */
+/** Where it ends: noon, or an hour after a start too late for that, never past the clock's last step unless the start is there. */
 function defaultEnd(start: string | null): string {
   if (start === null) return '12:00';
   const hour = Number(start.slice(0, 2)) + 1;
   const later = hour > 23 ? '23:55' : `${two(hour)}:${start.slice(3, 5)}`;
+  // No step of five is after the last one: the last minute of the day is.
+  if (later <= start) return '23:59';
   return later > '12:00' ? later : '12:00';
 }
 

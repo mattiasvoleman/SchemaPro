@@ -168,7 +168,11 @@ function LessonLog({ lessonId, drafts }: { readonly lessonId: string | null; rea
     setStale(false);
     try {
       const outcome = await saveLessonLog(lessonId, saved, fields);
-      if (outcome.kind === 'SAVED') drafts.delete(lessonId);
+      if (outcome.kind === 'SAVED') {
+        // A read still on its way may have been answered before this text was written: it is let go.
+        newest.current += 1;
+        drafts.delete(lessonId);
+      }
       if (!alive.current) return;
       if (outcome.kind === 'SAVED') {
         setForm({ saved: outcome.log, fields: fieldsOfLog(outcome.log) });

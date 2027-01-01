@@ -12,6 +12,8 @@ jest.mock('react-native-safe-area-context', () => require('react-native-safe-are
 jest.mock('expo-system-ui', () => ({ setBackgroundColorAsync: jest.fn(async () => undefined) }));
 
 const mockNavigate = jest.fn();
+/** The screen seen again: a tab stays mounted, and reads the lesson once more. */
+let mockSeenAgain: () => void = () => undefined;
 let mockParams: { id?: string } = { id: 'l-1' };
 jest.mock('expo-router', () => ({
   useRouter: () => ({ navigate: mockNavigate, push: jest.fn() }),
@@ -19,6 +21,7 @@ jest.mock('expo-router', () => ({
   useFocusEffect: (effect: () => void | (() => void)) => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     require('react').useEffect(effect, [effect]);
+    mockSeenAgain = effect;
   },
 }));
 
@@ -184,6 +187,20 @@ describe('LessonLogScreen', () => {
     await press(sv('lessonLog.reread'));
     expect(field(sv('lessonLog.topic')).props.value).toBe('Geometri');
     expect(texts()).not.toContain(sv('lessonLog.stale'));
+  });
+
+  it('lets no read that was on its way before a save put the old text back', async () => {
+    await render();
+    let answer!: (value: LogLesson) => void;
+    (fetchLessonLog as jest.Mock).mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    await act(async () => mockSeenAgain());
+    await type(sv('lessonLog.topic'), 'Procent');
+    (saveLessonLog as jest.Mock).mockResolvedValue({ kind: 'SAVED', log: { ...log, topic: 'Procent' } });
+    await press(sv('lessonLog.save'));
+
+    await act(async () => answer(view()));
+
+    expect(field(sv('lessonLog.topic')).props.value).toBe('Procent');
   });
 
   it('drops a second tap while the first is on its way, and holds the fields', async () => {
