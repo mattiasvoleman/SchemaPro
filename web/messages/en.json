@@ -11862,6 +11862,21 @@
       "managementView": "Management view"
     }
   },
+  "schoolContact": {
+    "title": "The school's telephone and email",
+    "description": "Pupils, guardians and teachers see this when they need to contact the school. Enter the school's own details, not a person's. An empty field is not shown.",
+    "absencePhone": "Telephone for reporting absence",
+    "absencePhoneHint": "Leave it empty if you do not take absence reports by telephone.",
+    "phone": "The office's telephone",
+    "email": "The school's email",
+    "wrongPhone": "Enter a telephone number, for example 08-123 45 67.",
+    "wrongEmail": "Enter an email address, for example name@skola.se.",
+    "save": "Save the contact details",
+    "saved": "The contact details are saved.",
+    "readOnly": "You can read the details but not change them.",
+    "loadFailed": "The contact details could not be loaded.",
+    "loadFailedHint": "Reload the page and try again."
+  },
   "schoolDay": {
     "title": "School day",
     "subtitle": "Every class, teacher and room at a glance",

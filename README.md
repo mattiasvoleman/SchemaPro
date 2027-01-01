@@ -48,7 +48,7 @@ teacher/student schedule views and offline-first attendance tracking.
   schedule tab, notices, Krisläge (an alarm, and the roll call for a teacher),
   cover requests, and for guardians absence, leave and Kvittens.
 - **Database** (`prisma/`): multi-tenant schema (`prisma/schema.prisma`, 202
-  models on 2026-12-31); RLS enabled on every table (see “Security model”
+  models on 2027-01-01); RLS enabled on every table (see “Security model”
   below).
 
 ## The core workflow
