@@ -353,6 +353,8 @@ describe('FamilyService', () => {
     it('refuses a report about a pupil who has left, whoever sends it, and writes nothing', async () => {
       tx.user.findUnique.mockResolvedValue({ schoolId: SCHOOL_ID, isActive: false });
       tx.guardianStudent.findFirst.mockResolvedValue({ id: LINK_ID });
+      // Of age as well: who has left is answered so, whatever their age.
+      tx.$queryRaw.mockResolvedValue([{ ofAge: true }]);
       for (const user of [guardianUser(), testUser({ role: Role.SCHOOL_ADMIN, schoolId: SCHOOL_ID })]) {
         for (const dto of [reportDto(), { ...reportDto(), date: '2027-03-04', endDate: '2027-03-08' }]) {
           await expect(service.createAbsenceReport(dto as any, user)).rejects.toMatchObject({ status: 409, response: { code: 'FAMILY_PUPIL_INACTIVE' } });

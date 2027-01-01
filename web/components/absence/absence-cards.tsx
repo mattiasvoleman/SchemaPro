@@ -90,6 +90,7 @@ export function useAbsenceForm() {
 export function AbsenceCards({
   students,
   onPastDay,
+  onCameOfAge,
   form,
   note: aside,
 }: {
@@ -99,6 +100,8 @@ export function AbsenceCards({
   note?: string | null;
   /** The gateway said the day has passed: answers true once today can be read again, and the form then goes there. */
   onPastDay: () => Promise<boolean>;
+  /** The gateway said the child has come of age: the children are read again. A pupil's own page never hears it. */
+  onCameOfAge?: () => Promise<unknown>;
   form: ReturnType<typeof useAbsenceForm>;
 }) {
   const t = useTranslations("guardian");
@@ -159,6 +162,8 @@ export function AbsenceCards({
         toast.error(t("passedDayReset"));
         return;
       }
+      // The child came of age while the page stood: read again, so that the form offers them no more.
+      if (error instanceof ApiError && error.code === "ABSENCE_PUPIL_IS_OF_AGE") await onCameOfAge?.();
       toast.error(apiErrorText(error, tCommon));
     }
   };

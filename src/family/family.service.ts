@@ -140,19 +140,17 @@ export class FamilyService {
     if (several && (parseUtcDate(until).getTime() - parseUtcDate(dto.date).getTime()) / 86_400_000 >= ABSENCE_REPORT_SPAN_DAYS_MAX) throw tooLong();
     return this.prisma.withRls(user, async (tx) => {
       await assertMayActForStudent(tx, dto.studentId, user);
-      // A pupil reports their own absence from the day they are of age, and a guardian only until then
-      // (absence_reports_student_insert, absence_reports_guardian_insert): said here as a 403 with a code, not as the
-      // database's 42501.
-      if (user.role === Role.STUDENT || user.role === Role.GUARDIAN) {
-        const ofAge = await pupilIsOfAge(tx, dto.studentId);
-        if (user.role === Role.STUDENT && !ofAge) {
-          throw new ForbiddenException({ message: 'Only the guardian and a pupil of age report absence.', code: FAMILY_PUPIL_NOT_OF_AGE });
-        }
-        if (user.role === Role.GUARDIAN && ofAge) {
-          throw new ForbiddenException({ message: 'The pupil is of age and reports their own absence.', code: ABSENCE_PUPIL_IS_OF_AGE });
-        }
+      // A pupil reports their own absence from the day they are of age (absence_reports_student_insert asks the same):
+      // said here as a 403 with a code, not as the database's 42501.
+      if (user.role === Role.STUDENT && !(await pupilIsOfAge(tx, dto.studentId))) {
+        throw new ForbiddenException({ message: 'Only the guardian and a pupil of age report absence.', code: FAMILY_PUPIL_NOT_OF_AGE });
       }
       const schoolId = await schoolIdOfActivePupil(tx, dto.studentId);
+      // And a guardian only until then (absence_reports_guardian_insert). Asked after the pupil's place at the school: who
+      // has left is answered so, whatever their age.
+      if (user.role === Role.GUARDIAN && (await pupilIsOfAge(tx, dto.studentId))) {
+        throw new ForbiddenException({ message: 'The pupil is of age and reports their own absence.', code: ABSENCE_PUPIL_IS_OF_AGE });
+      }
       // A day before today at the pupil's school is reported to the school: a guardian and a pupil report from today on, the administrator any day.
       // `date` is the first of several, so a report that begins before today is refused whole and nothing is written.
       if (user.role !== Role.SCHOOL_ADMIN && parseUtcDate(dto.date) < (await schoolToday(tx, schoolId))) {

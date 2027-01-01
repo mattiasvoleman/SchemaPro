@@ -112,7 +112,7 @@ describe('Portal and platform surfaces (e2e)', () => {
 
     it('refuses a guardian whose child is of age, and writes nothing', async () => {
       harness.tx['guardianStudent']!['findFirst']!.mockResolvedValue({ id: RECORD_ID, guardianId: GUARDIAN_ID, studentId: STUDENT_ID });
-      harness.tx['user']!['findUnique']!.mockResolvedValue({ schoolId: SCHOOL_ID });
+      harness.tx['user']!['findUnique']!.mockResolvedValue({ schoolId: SCHOOL_ID, isActive: true });
       harness.tx['absenceReport']!['create']!.mockClear();
       const earlier = harness.tx.$queryRaw.getMockImplementation();
       harness.tx.$queryRaw.mockImplementation(() => Promise.resolve([{ ofAge: true }]));

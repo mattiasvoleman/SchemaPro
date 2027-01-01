@@ -9504,7 +9504,7 @@ It takes `ACCESS EXCLUSIVE` on `Users`, `UserRoleChanges`, `LeaveRequests`, `Abs
 
 ### 55.3 What is not done
 
-- **A guardian still reads the timetable and attendance of a pupil of age**, and is asked by Kvittens as before (absence reports: §81). Whether they should is the school's question and a lawyer's. The notice of an unreported absence and the absence watch do not reach them (§72).
+- **A guardian still reads the timetable and the calendar feed of a pupil of age**, and is asked by Kvittens as before. Whether they should is the school's question and a lawyer's. They do not read the pupil's attendance or absence reports (§81), and the notice of an unreported absence and the absence watch do not reach them (§72).
 - **A guardian no longer takes back a request they filed** once the pupil is of age: it is the pupil's to take back (or the school's to reject).
 - **A pupil's absence report** does not ask for the date.
 - **The mobile app has no leave form for pupils.** The web does, on *Mitt schema*.
@@ -10438,7 +10438,7 @@ The code can be rolled back and the migration can stay: the policies keep the ru
 
 ### 81.4 What is not done
 
-- A guardian still reads the timetable and the calendar feed of a pupil of age.
+- A guardian still reads the timetable and the calendar feed of a pupil of age, and is asked by Kvittens as before. Attendance they do not read (§55.3).
 - A pupil of age gets no notice about a guardian's report that is on file about them.
 
 ### 81.5 Tests

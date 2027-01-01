@@ -797,6 +797,20 @@ describe("a report of several days (A1)", () => {
     expect(field("absence-date").value).toBe("2099-03-04");
   });
 
+  it("reads the children again when the gateway says that the child has come of age, and offers them no more", async () => {
+    state.reportAbsence.mockRejectedValue(new ApiError(403, "The pupil is of age and reports their own absence.", "ABSENCE_PUPIL_IS_OF_AGE"));
+    state.refetchChildren.mockImplementation(async () => {
+      state.children = [{ ...state.children[0]!, ofAge: true }, state.children[1]!];
+      return { isSuccess: true };
+    });
+    const page = render(<GuardianPage />);
+    await send();
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(state.refetchChildren).toHaveBeenCalledTimes(1);
+    page.rerender(<GuardianPage />);
+    expect([...(document.getElementById("absence-child") as HTMLSelectElement).options].map((option) => option.value)).toEqual(["c-2"]);
+  });
+
   it("sends the times of a part of one day", async () => {
     render(<GuardianPage />);
     await userEvent.click(screen.getByRole("switch"));
@@ -828,13 +842,17 @@ describe("a report of several days (A1)", () => {
     expect(document.getElementById("leave-request")).not.toBeNull();
   });
 
-  it("does not keep a choice of a child who has come of age since", () => {
+  it("does not keep a choice of a child who has come of age since", async () => {
     state.children = [{ ...state.children[0]!, ofAge: false }, { ...state.children[1]!, ofAge: false }];
     const page = render(<GuardianPage />);
     fireEvent.change(field("absence-child"), { target: { value: "c-2" } });
     state.children = [state.children[0]!, { ...state.children[1]!, ofAge: true }];
     page.rerender(<GuardianPage />);
     expect(field("absence-child").value).toBe("c-1");
+    // A select shows its first option for a value it does not have, so the DOM alone says nothing: what is sent does.
+    fireEvent.click(screen.getByRole("button", { name: /guardian.reportSubmit/ }));
+    await waitFor(() => expect(state.reportAbsence).toHaveBeenCalled());
+    expect(state.reportAbsence).toHaveBeenLastCalledWith(expect.objectContaining({ studentId: "c-1" }));
   });
 });
 

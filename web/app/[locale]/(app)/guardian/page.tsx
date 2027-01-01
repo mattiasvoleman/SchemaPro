@@ -300,6 +300,7 @@ export default function GuardianPage() {
           note={ofAgeNames.length > 0 ? t("reportChildrenOfAge", { count: ofAgeNames.length, names: ofAgeNames.join(", ") }) : null}
           // The school's today is the children's: read again before the form goes there.
           onPastDay={async () => (await refetchChildren()).isSuccess}
+          onCameOfAge={refetchChildren}
         />
 
         {/*

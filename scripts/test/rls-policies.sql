@@ -74437,6 +74437,13 @@ BEGIN
              s, r.pupil, g1 ->> 'id', today + 20, CASE r.pupil WHEN young_id THEN 'e720 young new' ELSE 'e720 tomorrow new' END),
       r.want);
   END LOOP;
+  -- A DELETE that reads no column asks the DELETE arms alone (no SELECT arm hides anything): what the arms themselves let go.
+  BEGIN
+    n := pg_temp.vo_rows('DELETE FROM "AbsenceReports"');
+    RAISE EXCEPTION 'undo' USING ERRCODE = 'P0720';
+  EXCEPTION WHEN SQLSTATE 'P0720' THEN NULL;
+  END;
+  PERFORM pg_temp.vo_expect('720 the guardian''s DELETE arms alone reach their own of the children not of age', n::text, '4');
   PERFORM pg_temp.vo_expect('720 the guardian takes back nothing of a pupil of age',
     pg_temp.vo_rows(format('DELETE FROM "AbsenceReports" WHERE "studentId" IN (%L, %L)', old_id, turns_id))::text, '0');
   PERFORM pg_temp.vo_expect('720 the guardian takes back their own of a child not of age, and no other',
@@ -74450,6 +74457,12 @@ BEGIN
     'old g1, old g1 before, old g2, old gone, old gone leave, old leave, old leave g1, old own, old school');
   PERFORM pg_temp.vo_expect('720 the function names the guardians who have reported',
     pg_temp.vo_val('SELECT cardinality(app.current_pupil_guardian_reporter_ids())::text'), '2');
+  BEGIN
+    n := pg_temp.vo_rows('DELETE FROM "AbsenceReports"');
+    RAISE EXCEPTION 'undo' USING ERRCODE = 'P0720';
+  EXCEPTION WHEN SQLSTATE 'P0720' THEN NULL;
+  END;
+  PERFORM pg_temp.vo_expect('720 the pupil''s DELETE arms alone reach their own rows and no one else''s', n::text, '5');
   PERFORM pg_temp.vo_expect('720 the pupil of age takes back their own, the guardians'' and the one with no reporter',
     pg_temp.vo_rows('DELETE FROM "AbsenceReports" WHERE note LIKE ''e720 %''')::text, '5');
   PERFORM pg_temp.vo_expect('720 the school''s own and the granted leave stay', pg_temp.e720_seen(),
