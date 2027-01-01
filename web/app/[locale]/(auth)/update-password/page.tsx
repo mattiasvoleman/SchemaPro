@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { getLocale, getTranslations } from "next-intl/server";
 import { localePath } from "@/i18n/paths";
 import { buttonVariants } from "@/components/ui/button";
@@ -67,12 +66,10 @@ export default async function UpdatePasswordPage() {
           </div>
         </UpdatePasswordForm>
         <div className="mt-4 text-center">
-          <Link
-            href={localePath(locale, "/login")}
-            className="text-sm text-primary underline-offset-4 hover:underline"
-          >
+          {/* An ordinary link: next/link takes the form away with no `pagehide`, and the link's session would stay live. */}
+          <a href={localePath(locale, "/login")} className="text-sm text-primary underline-offset-4 hover:underline">
             {t("backToSignIn")}
-          </Link>
+          </a>
         </div>
       </CardContent>
     </Card>

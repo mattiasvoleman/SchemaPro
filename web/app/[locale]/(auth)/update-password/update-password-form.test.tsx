@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
@@ -986,5 +988,13 @@ describe("leaving the page", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(labels.linkOld);
     expect(auth.calls).toEqual([]);
     expect(auth.changed).toEqual([]);
+  });
+});
+
+describe("the ways out of the page", () => {
+  it("are ordinary links: a next/link navigation gives no pagehide, and the link's session would stay live", () => {
+    for (const file of ["page.tsx", "update-password-form.tsx", "../layout.tsx"]) {
+      expect(readFileSync(join(__dirname, file), "utf8")).not.toMatch(/from "next\/link"|from "@\/i18n\/navigation"/);
+    }
   });
 });
