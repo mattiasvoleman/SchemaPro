@@ -6035,7 +6035,9 @@
       "compareNone": "Ingen",
       "versionReading": "Läser versionen…",
       "versionFailed": "Versionen kunde inte läsas.",
-      "versionNote": "Versionens tal står före pilen och dagens efter. En version sparar inte rastvaktspass, uppdragstider eller stängda tider, så dagens används för båda.",
+      "versionsFailed": "Versionerna kunde inte läsas.",
+      "outsideYear": "Dagen ligger utanför läsåret, så inget räknas.",
+      "versionNote": "Versionens tal står före pilen och dagens efter. En version sparar inte rastvaktspass, uppdragstider eller stängda tider, så dagens används för båda. Lärare som inte längre finns i listan visas inte.",
       "inVersion": "i versionen",
       "now": "nu",
       "reading": "Läser rastvaktspassen och uppdragen…",
@@ -6046,7 +6048,7 @@
       "shortHoles": "Korta hål",
       "daysOver": "Dagar utan rast i över 5 h",
       "stretch": "{duration} utan rast",
-      "footnote": "Varje dag visar det längsta sammanhängande blocket utan lektion, rastvakt, uppdragstid eller stängd tid, med lunchen dragen en gång. Dagen går från första till sista lektionen, rastvakten eller uppdragstiden. Ett kort hål är 15–29 minuter. Rast räknas som minst 30 minuter utan lektion, rastvakt och uppdragstid. Stängd tid utan uppdrag räknas inte som arbete, så en arbetsdag kan vara längre. Rapporten bedömer inget och stoppar inget."
+      "footnote": "Varje dag visar det längsta sammanhängande blocket utan lektion, rastvakt, uppdragstid eller stängd tid, med lunchen dragen en gång. Dagen går från första till sista lektionen, rastvakten eller uppdragstiden. Ett kort hål är 15–29 minuter. Rast räknas som minst 30 minuter utan lektion, rastvakt och uppdragstid. Måttet är Rastras eget, och ett uppehåll i schemat behöver inte vara en rast. Stängd tid utan uppdrag räknas inte som arbete, så en sträcka utan rast kan vara längre än den som visas. Rapporten bedömer inget och stoppar inget."
     }
   },
   "rasts": {

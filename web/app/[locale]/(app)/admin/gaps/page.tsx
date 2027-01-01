@@ -339,6 +339,11 @@ export default function GapsPage() {
   const planning = usePlanningYear();
   const year = planning.year;
   const [planningShown, setPlanningShown] = useState(false);
+  // The button that opens the part goes with the click: the focus goes to the part, and only then.
+  const planningPart = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (planningShown) planningPart.current?.focus();
+  }, [planningShown]);
   // For the state ladder only: usePlanningYear reads the same cached query.
   const years = useAcademicYears();
   const { data: lessons, isLoading, isError: lessonsFailed } = useMasterLessons(year?.id ?? null);
@@ -1396,9 +1401,11 @@ export default function GapsPage() {
       {year ? (
         <SectionCard id="gaps-planning" title={t("planning.title")} icon={NotebookPen} description={t("planning.hint")} descriptionClassName={PROSE}>
           {planningShown ? (
-            <Suspense fallback={<p className={cn("text-sm", PROSE)} aria-busy="true">{t("planning.reading")}</p>}>
-              <PlanningTime year={year} lessons={lessons ?? []} constraints={constraints ?? []} lunch={lunchWindow} teachers={teacherOptions} />
-            </Suspense>
+            <div ref={planningPart} tabIndex={-1}>
+              <Suspense fallback={<p className={cn("text-sm", PROSE)} aria-busy="true">{t("planning.reading")}</p>}>
+                <PlanningTime key={year.id} year={year} lessons={lessons ?? []} constraints={constraints ?? []} lunch={lunchWindow} teachers={teacherOptions} />
+              </Suspense>
+            </div>
           ) : (
             <Button type="button" variant="outline" className={CONTROL} onClick={() => setPlanningShown(true)}>
               {t("planning.show")}

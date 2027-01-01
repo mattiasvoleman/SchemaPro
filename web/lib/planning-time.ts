@@ -42,6 +42,8 @@ export interface PlanningInputs {
   /** The Monday of the week that is read, YYYY-MM-DD. */
   monday: string;
   teacherIds: readonly string[];
+  /** The läsår's first and last date, YYYY-MM-DD: nothing runs outside it. */
+  within?: { from: string; to: string };
 }
 
 export interface TeacherDay {
@@ -146,10 +148,11 @@ export function planningWeek(inputs: PlanningInputs): TeacherWeek[] {
     else into.set(key, [entry]);
   };
 
+  const outside = (on: string) => inputs.within !== undefined && (on < inputs.within.from || on > inputs.within.to);
   for (const lesson of inputs.lessons) {
     const on = dateOf(inputs.monday, lesson.dayOfWeek);
     const weeks = lesson.recurrence ?? "ALL_WEEKS";
-    if (lesson.isParked || (weeks !== "ALL_WEEKS" && (weeks === "ODD_WEEKS") !== odd)) continue;
+    if (outside(on) || lesson.isParked || (weeks !== "ALL_WEEKS" && (weeks === "ODD_WEEKS") !== odd)) continue;
     // A saved version may hold a full timestamp where the grid holds a date.
     if ((lesson.startDate && lesson.startDate.slice(0, 10) > on) || (lesson.endDate && lesson.endDate.slice(0, 10) < on)) continue;
     add(work, lesson.teacherId, lesson.dayOfWeek, span(lesson));
@@ -157,13 +160,13 @@ export function planningWeek(inputs: PlanningInputs): TeacherWeek[] {
   }
   for (const shift of inputs.shifts) {
     const on = dateOf(inputs.monday, shift.dayOfWeek);
-    if ((shift.validFrom && shift.validFrom > on) || (shift.validTo && shift.validTo < on) || (shift.inactiveFrom && shift.inactiveFrom <= on)) continue;
+    if (outside(on) || (shift.validFrom && shift.validFrom > on) || (shift.validTo && shift.validTo < on) || (shift.inactiveFrom && shift.inactiveFrom <= on)) continue;
     add(work, shift.userId, shift.dayOfWeek, span(shift));
   }
   for (const duty of inputs.duties) {
     for (const slot of duty.slots) {
       const on = dateOf(inputs.monday, slot.dayOfWeek);
-      if ((duty.validFrom && duty.validFrom > on) || (duty.validTo && duty.validTo < on)) continue;
+      if (outside(on) || (duty.validFrom && duty.validFrom > on) || (duty.validTo && duty.validTo < on)) continue;
       add(work, duty.userId, slot.dayOfWeek, span(slot));
     }
   }

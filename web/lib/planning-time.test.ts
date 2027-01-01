@@ -104,6 +104,15 @@ describe("planningWeek: which lessons are of the week", () => {
     expect(monday({ lessons, constraints, duties: [duty("11:00", "12:00", { validTo: "2027-01-03" })] })).toMatchObject({ longestBlock: 60, longestStretch: 60 });
   });
 
+  it("counts nothing on a date outside the school year", () => {
+    const lessons = [lesson("08:00", "09:00"), lesson("08:00", "09:00", { dayOfWeek: 3 })];
+    const shifts = [shift("10:00", "10:20")];
+    const duties = [duty("13:00", "14:00")];
+    expect(run({ lessons, shifts, duties, within: { from: "2027-01-11", to: "2027-06-11" } })).toEqual([]);
+    // A year that starts on the Tuesday: Monday is not of it, Wednesday is.
+    expect(run({ lessons, shifts, duties, within: { from: "2027-01-05", to: "2027-06-11" } })[0]!.days.map((day) => day.day)).toEqual([3]);
+  });
+
   it("leaves out a teacher with nothing that week", () => {
     expect(run({ lessons: [lesson("08:00", "09:00")], teacherIds: ["nobody"] })).toEqual([]);
     expect(run({ lessons: [lesson("08:00", "09:00", { recurrence: "EVEN_WEEKS" })] })).toEqual([]);
@@ -149,6 +158,12 @@ describe("planningWeek: the numbers", () => {
     expect(broken.days[0]!.longestStretch).toBe(3 * 60);
     expect(broken.daysOverLimit).toBe(0);
     expect(run({ lessons: [lesson("08:00", "13:00")] })[0]!.daysOverLimit).toBe(0);
+  });
+
+  it("says over five hours from the first minute over, and counts a Saturday and a Sunday", () => {
+    expect(run({ lessons: [lesson("08:00", "13:01")] })[0]!.daysOverLimit).toBe(1);
+    const weekend = run({ lessons: [lesson("08:00", "09:00", { dayOfWeek: 6 })], duties: [duty("10:00", "11:00", {}, 7)] })[0]!;
+    expect(weekend.days.map((day) => day.day)).toEqual([6, 7]);
   });
 
   it("does not read a closed time as work when it looks for the rast", () => {
