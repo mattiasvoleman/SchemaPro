@@ -1238,7 +1238,7 @@ export class CalendarLessonsService {
       /** Told under this key, a notice that is told again writes nobody twice (NotificationsService.notifyUsers). */
       idempotencyKey: string;
       /** Users.id of whoever decided, who is not told of their own decision. */
-      actorId: string;
+      actorId?: string;
       /** A press that puts a vikarie on many lessons (G5c): who would be told of two or more lessons of a week is told of them in one notice (`substituteWeeks`). */
       byWeek?: boolean;
     },
