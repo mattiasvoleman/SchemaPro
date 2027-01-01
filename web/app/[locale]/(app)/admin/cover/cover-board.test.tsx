@@ -5,7 +5,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import sv from "@/messages/sv.json";
 import { ApiError, api } from "@/lib/api";
-import type { Board, BoardItem, Candidates, DayProposal, SubstitutePreview, SubstituteRow } from "@/lib/cover-types";
+import type { Board, BoardItem, Candidates, DayProposal, SubstitutePreview, SubstituteRow, WeekProposal } from "@/lib/cover-types";
 import { CoverBoard } from "./cover-board";
 import { REFETCHED_ON_EVENT, shouldRefetch } from "./use-cover-realtime";
 
@@ -163,12 +163,12 @@ const PROPOSAL: DayProposal = {
   unassigned: [],
 };
 
-function renderBoard() {
+function renderBoard(view: "day" | "week" = "day") {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
       <NextIntlClientProvider locale="sv" messages={sv} timeZone="Europe/Stockholm">
-        <CoverBoard initialDate={DATE} initialView="day" />
+        <CoverBoard initialDate={DATE} initialView={view} />
       </NextIntlClientProvider>
     </QueryClientProvider>,
   );
@@ -602,6 +602,165 @@ describe("Vikarietavla", () => {
     await user.click(within(dialog).getByRole("button", { name: "Räkna om" }));
     expect(await within(dialog).findByText("Anna Lind → Bo Ek")).toBeInTheDocument();
     expect(within(dialog).queryByText("Förslaget kunde inte räknas fram")).not.toBeInTheDocument();
+  });
+});
+
+describe("Fördela veckan", () => {
+  // DATE is a Monday; the second lesson is on Tuesday.
+  const TUE = "2030-10-15";
+  const TUE_SV = pair({ lessonId: "l-sv", date: TUE, subjectId: "s-sv", startsAt: `${TUE}T07:00:00.000Z`, endsAt: `${TUE}T08:00:00.000Z` });
+  // A Wednesday whose one lesson is asked about: a day with nothing proposed.
+  const WED = "2030-10-16";
+  const WED_EN = pair({ lessonId: "l-wed", date: WED, subjectId: "s-en", studentGroupId: "g-8b", startsAt: `${WED}T07:00:00.000Z`, endsAt: `${WED}T08:00:00.000Z` });
+  const WEEK_BOARD: Board = { ...BOARD, to: "2030-10-20", items: [OPEN_MA, OPEN_EN, TUE_SV, WED_EN], summary: { open: 4, covered: 0, cancelled: 0, handled: 0, passedOpen: 0 } };
+  const WEEK: WeekProposal = {
+    from: DATE,
+    to: "2030-10-20",
+    rows: 2,
+    cap: 200,
+    basis: [
+      { date: DATE, basis: "a".repeat(64) },
+      { date: TUE, basis: "b".repeat(64) },
+    ],
+    items: [
+      { date: DATE, lessonId: "l-ma", absenceId: "a-anna", userId: "t-bo", score: 52, reasons: [] },
+      { date: TUE, lessonId: "l-sv", absenceId: "a-anna", userId: "t-cia", score: 0, reasons: [] },
+    ],
+    unassigned: [],
+    asked: [
+      { date: DATE, lessonId: "l-en", absenceId: "a-anna", userIds: ["t-dan", "t-eva"] },
+      { date: WED, lessonId: "l-wed", absenceId: "a-anna", userIds: ["t-eva"] },
+    ],
+  };
+
+  beforeEach(() => {
+    get.mockImplementation(async (path: string) => {
+      if (path.startsWith("/api/v1/cover/board")) return WEEK_BOARD;
+      if (path.startsWith("/api/v1/cover/counter")) return { date: DATE, rows: [] };
+      if (path.startsWith("/api/v1/cover/fairness")) return { from: DATE, to: DATE, rows: [] };
+      if (path === "/api/v1/retention/purged-before") return [];
+      throw new Error(`unexpected GET ${path}`);
+    });
+  });
+
+  async function openWeek() {
+    const user = userEvent.setup();
+    renderBoard("week");
+    const button = await screen.findByRole("button", { name: /Fördela veckan/ });
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(button).toHaveAttribute("data-writes", "DRIFT");
+    expect(screen.queryByRole("button", { name: /Fördela dagen/ })).not.toBeInTheDocument();
+    await user.click(button);
+    return { user, dialog: await screen.findByRole("dialog") };
+  }
+
+  it("shows the week's proposal by day with who is asked, and applies the ticked rows with each day's basis", async () => {
+    post.mockImplementation(async (path: string) => {
+      if (path.endsWith("/proposal")) return WEEK;
+      if (path.endsWith("/apply")) return { applied: 1 };
+      throw new Error(`unexpected POST ${path}`);
+    });
+    const { user, dialog } = await openWeek();
+    expect(post).toHaveBeenCalledWith(`/api/v1/cover/weeks/${DATE}/proposal`, {});
+    expect(await within(dialog).findByRole("heading", { name: "Fördela veckan – vecka 42" })).toBeInTheDocument();
+    const days = within(dialog).getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
+    expect(days).toEqual(["måndag 14 oktober", "tisdag 15 oktober", "onsdag 16 oktober"]);
+    const monday = within(dialog).getByRole("list", { name: "Föreslagna vikarier, måndag 14 oktober" });
+    expect(within(monday).getByText("Anna Lind → Bo Ek")).toBeInTheDocument();
+    const tuesday = within(dialog).getByRole("list", { name: "Föreslagna vikarier, tisdag 15 oktober" });
+    expect(within(tuesday).getByText("Anna Lind → Cia Holm")).toBeInTheDocument();
+    expect(within(dialog).getAllByRole("heading", { name: "Frågade (1)" })).toHaveLength(2);
+    expect(within(dialog).getByText("frågan är ute till Dan Ström, Eva Lund")).toBeInTheDocument();
+
+    await user.click(within(monday).getByRole("checkbox"));
+    await user.click(within(dialog).getByRole("button", { name: "Tillämpa 1" }));
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(`/api/v1/cover/weeks/${DATE}/apply`, {
+        basis: WEEK.basis,
+        items: [{ lessonId: "l-sv", absenceId: "a-anna", userId: "t-cia" }],
+      }),
+    );
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("1 vikarie tillsatt"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it.each([
+    [{ date: TUE }, "Något har ändrats tisdag 15 oktober sedan förslaget gjordes, så ingen vikarie tillsattes. Veckan räknas om."],
+    [{ lessonId: "l-sv", date: TUE }, /^.*Svenska · 7A tisdag 15 oktober går inte längre ihop med resten, så ingen vikarie tillsattes\. Veckan räknas om\.$/],
+    [{}, "Veckan har ändrats sedan förslaget gjordes, så ingen vikarie tillsattes. Veckan räknas om."],
+  ] as const)("stays open, says which day or row it was and computes the week again when nothing could be written (%#)", async (params, sentence) => {
+    let applies = 0;
+    post.mockImplementation(async (path: string) => {
+      if (path.endsWith("/proposal")) return WEEK;
+      applies += 1;
+      if (applies === 1) throw new ApiError(409, "Dagen har ändrats.", "COVER_PROPOSAL_STALE", params);
+      throw new ApiError(500, "It took longer than the server allows.", "TRANSACTION_TIMED_OUT");
+    });
+    const { user, dialog } = await openWeek();
+    await user.click(await within(dialog).findByRole("button", { name: "Tillämpa 2" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(sentence);
+    await waitFor(() => expect(post.mock.calls.filter(([path]) => String(path).endsWith("/proposal"))).toHaveLength(2));
+    expect(toast.error).not.toHaveBeenCalled();
+    // The sentence is about that press: the next one says its own.
+    await user.click(await within(dialog).findByRole("button", { name: "Tillämpa 2" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("proposes nothing above the cap and says how many rows the week has", async () => {
+    post.mockImplementation(async () => ({ ...WEEK, rows: 201, basis: [], items: [], asked: [] }));
+    const { dialog } = await openWeek();
+    expect(
+      await within(dialog).findByText("Veckan har 201 öppna lektioner. Högst 200 går att fördela på en gång: använd Fördela dagen, en dag i taget."),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Det finns inga öppna lektioner/)).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Tillämpa 0" })).toBeDisabled();
+  });
+
+  it("says when there is nothing left to distribute", async () => {
+    post.mockImplementation(async () => ({ ...WEEK, rows: 0, basis: [], items: [], asked: [] }));
+    const { dialog } = await openWeek();
+    expect(await within(dialog).findByText("Det finns inga öppna lektioner att fördela resten av veckan.")).toBeInTheDocument();
+  });
+
+  it("leaves a person out of every day and asks again", async () => {
+    post.mockImplementation(async () => WEEK);
+    const { user, dialog } = await openWeek();
+    await user.click(await within(dialog).findByRole("button", { name: "Uteslut Bo Ek och räkna om" }));
+    await waitFor(() => expect(post).toHaveBeenLastCalledWith(`/api/v1/cover/weeks/${DATE}/proposal`, { excludeUserIds: ["t-bo"] }));
+    expect(await within(dialog).findByText("Utesluten: Bo Ek")).toBeInTheDocument();
+  });
+
+  it("says how many rastvaktspass are open that week, and shows them", async () => {
+    const open = {
+      shiftId: "s-gard",
+      date: TUE,
+      absenceId: "a-anna",
+      absentTeacherId: "t-anna",
+      areaId: "area-gard",
+      areaName: "Skolgården",
+      startsAt: `${TUE}T08:00:00.000Z`,
+      endsAt: `${TUE}T08:20:00.000Z`,
+      decision: null,
+      decidedAt: null,
+      substituteId: null,
+      status: "OPEN" as const,
+      decisionStale: false,
+      passed: false,
+      outsideAbsence: false,
+    };
+    get.mockImplementation(async (path: string) => {
+      if (path.startsWith("/api/v1/cover/board")) return { ...WEEK_BOARD, supervision: [open], supervisionSummary: { open: 1, covered: 0, handled: 0, passedOpen: 0 } };
+      if (path.startsWith("/api/v1/cover/counter")) return { date: DATE, rows: [] };
+      if (path.startsWith("/api/v1/cover/fairness")) return { from: DATE, to: DATE, rows: [] };
+      if (path === "/api/v1/retention/purged-before") return [];
+      throw new Error(`unexpected GET ${path}`);
+    });
+    post.mockImplementation(async () => WEEK);
+    const { user, dialog } = await openWeek();
+    expect(await within(dialog).findByText(/^Ett rastvaktspass hos de frånvarande är öppet den här veckan\./)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Visa passen" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 });
 

@@ -246,6 +246,23 @@ export interface DayProposal {
   unassigned: { lessonId: string; absenceId: string; why: "NO_FEASIBLE_CANDIDATE" | "CONSUMED" }[];
 }
 
+/**
+ * "Fördela veckan" (cover-suggestions.service.ts `weekProposal`): the day's proposal for each day from today to Sunday, each counting what the
+ * days before it gave. Above `cap` open rows nothing is proposed.
+ */
+export interface WeekProposal {
+  from: string;
+  to: string;
+  rows: number;
+  cap: number;
+  /** One fingerprint per day that was looked at, sent back with the apply. */
+  basis: { date: string; basis: string }[];
+  items: (DayProposal["items"][number] & { date: string })[];
+  unassigned: (DayProposal["unassigned"][number] & { date: string })[];
+  /** Rows with a question still out: left to whoever was asked. */
+  asked: { date: string; lessonId: string; absenceId: string; userIds: string[] }[];
+}
+
 export interface DecisionInput {
   lessonId: string;
   absenceId: string;
