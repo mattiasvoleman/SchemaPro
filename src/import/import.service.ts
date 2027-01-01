@@ -21,10 +21,9 @@ import { PrismaService } from '../database/prisma.service';
 import { requireSchoolId } from '../common/utils/request-context';
 import { holdPupils, holdTheSchoolsPeople, lockGroups } from '../common/lock-order';
 import { decidedTimplanConflict, rethrowPrismaError } from '../common/utils/prisma-errors';
-import { parseDateString } from '../common/utils/time';
+import { parseDateString, todayInZone } from '../common/utils/time';
 import { readYearBoundsForShare } from '../resources/academic-year-bounds';
 import { plannedStartFrom } from '../users/placement';
-import { todayInZone } from '../common/utils/time';
 import {
   CREATE_DEFAULT_SHAPE,
   LESSON_LENGTHS_TOO_MANY_KINDS,
