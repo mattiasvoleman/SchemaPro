@@ -118,12 +118,13 @@ async function groupRemovalConsequences(
     select: { id: true },
   });
   const all = [...named, ...halves.map((half) => half.id)];
-  const byKey = await countByKind(tx as PrismaClient, GROUP_KEYS, all, ['halves', 'successors']);
+  const byKey = await countByKind(tx as PrismaClient, GROUP_KEYS, all, ['halves', 'successors', 'plannedArrivals']);
   const inGroups = { studentGroupId: { in: all } };
   return {
     ...byKey,
     halves: halves.length,
     successors: await tx.studentGroup.count({ where: { predecessorId: { in: all }, id: { notIn: all } } }),
+    plannedArrivals: await tx.pupilChange.count({ where: { studentGroupId: { in: all }, doneAt: null } }),
     attendanceMarks: await tx.attendanceRecord.count({ where: { calendarLesson: inGroups } }),
     lessonLogs: await tx.lessonLog.count({ where: { calendarLesson: inGroups } }),
     lessonMoves: await tx.lessonPupilMove.count({ where: { OR: [{ fromLesson: inGroups }, { toLesson: inGroups }] } }),

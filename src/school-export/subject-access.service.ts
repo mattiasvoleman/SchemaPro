@@ -22,6 +22,8 @@ export interface SubjectAccessAnswer {
   subjectIsMarked: boolean;
   relatedIncluded: number;
   relatedHeldOut: number;
+  /** A planned last day at school waits for a pupil of the extract (E3a): the family does not see it in Rastra, so it is said before it is handed over. */
+  plannedLastDay: boolean;
 }
 
 class MemorySink implements ByteSink {
@@ -129,8 +131,9 @@ export class SubjectAccessService {
     const built = await buildArchive(zip, ctx, audit);
 
     // Recorded before it leaves: the persons the extract holds rows about, per kind of data.
-    await this.prisma.withRls(user, async (tx) => {
+    const plannedLastDay = await this.prisma.withRls(user, async (tx) => {
       for (const [kind, who] of Object.entries(built.readAbout)) await recordRead(tx, kind as never, who, user.channel);
+      return (await tx.pupilChange.count({ where: { studentId: { in: ids }, kind: 'END', doneAt: null } })) > 0;
     });
 
     const bytes = sink.bytes;
@@ -141,6 +144,7 @@ export class SubjectAccessService {
       subjectIsMarked,
       relatedIncluded: kept.length,
       relatedHeldOut: related.length - kept.length,
+      plannedLastDay,
     };
   }
 }

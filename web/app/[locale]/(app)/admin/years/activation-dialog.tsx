@@ -280,6 +280,15 @@ export function ActivationPlanView({
         </section>
       ) : null}
 
+      {plan.plannedChanges && plan.plannedChanges.classChanges > 0 ? (
+        <Notice tone="warning" role={null}>
+          {t("plannedClassChanges", { count: plan.plannedChanges.classChanges })}
+        </Notice>
+      ) : null}
+      {plan.plannedChanges && plan.plannedChanges.ends > 0 ? (
+        <p className="text-muted-foreground">{t("plannedEnds", { count: plan.plannedChanges.ends })}</p>
+      ) : null}
+
       <p className="text-xs text-muted-foreground">
         {t("untouched", {
           already: plan.alreadyInYear,

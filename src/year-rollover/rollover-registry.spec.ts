@@ -308,6 +308,8 @@ describe('the rollover registry', () => {
       'TeachingBlockPlacementRoom',
       // Rektorns bedömning (20270306090000): a level in the ordinance's span and an 11 § exception are a decision about one läsår, decided again.
       'AssignmentScopeAssessment',
+      // Planerade byten (20270508090000): a change waiting for a day names a class of the year it was made in.
+      'PupilChange',
     ];
     expect(
       createHash('sha256')

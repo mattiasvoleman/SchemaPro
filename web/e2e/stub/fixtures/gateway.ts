@@ -31,6 +31,7 @@ import { readRoutes } from "./gateway-reads";
 import { intakeRoutes } from "./gateway-intake";
 import { reportingRateRoutes } from "./gateway-reporting-rate";
 import { roleRoutes } from "./gateway-roles";
+import { pupilChangeRoutes } from "./gateway-pupil-changes";
 import { schoolContactRoutes } from "./gateway-school-contact";
 import { schoolDayRoutes } from "./gateway-school-day";
 import { staffingRoutes } from "./gateway-staffing";
@@ -56,6 +57,7 @@ export const ROUTE_FILES: Array<{ file: string; routes: GatewayRoute[] }> = [
   { file: "gateway-reads.ts", routes: readRoutes },
   { file: "gateway-leave.ts", routes: leaveRoutes },
   { file: "gateway-roles.ts", routes: roleRoutes },
+  { file: "gateway-pupil-changes.ts", routes: pupilChangeRoutes },
   { file: "gateway-candidates.ts", routes: candidateRoutes },
   { file: "gateway-lesson-logs.ts", routes: lessonLogRoutes },
   { file: "gateway-coming.ts", routes: comingRoutes },

@@ -331,6 +331,13 @@ export class EnvironmentVariables {
   ABSENCE_STATS_BACKGROUND: string = 'on';
 
   /**
+   * The planned class changes and ends (src/pupil-changes/pupil-changes.job.ts): every five minutes it makes those whose
+   * day has come. `on` unless set to `off`; the test setup turns it off.
+   */
+  @IsIn(['on', 'off'])
+  PUPIL_CHANGES_BACKGROUND: string = 'on';
+
+  /**
    * M15 B: whether *Lägg ett första schema* asks the engine first, for as many of the tray's lessons as go (src/first-schedule/first-schedule.engine.ts, DEPLOYMENT §61). `off`
    * unless set to `on`: with it off the run is the board's own steps alone.
    */

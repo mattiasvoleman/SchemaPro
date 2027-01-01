@@ -1820,8 +1820,12 @@
   </p>
   <p>
     <strong>En elev som slutar.</strong> <span class="ui">Avsluta</span> på
-    elevens rad, under <span class="ui">Fler åtgärder</span>, gäller från nu, så
-    gör det dagen efter sista skoldagen. Eleven kan inte logga in, försvinner ur
+    elevens rad, under <span class="ui">Fler åtgärder</span>, frågar när:
+    <span class="ui">Direkt</span>, som är förvalt, eller
+    <span class="ui">Ett datum</span>. Med ett datum anger du
+    <span class="ui">Sista skoldag</span> och väljer
+    <span class="ui">Planera avslutet</span>, och då avslutas eleven dagen
+    efter. Så länge fältet inte har en hel dag går det inte att spara. När eleven avslutas kan hen inte logga in, försvinner ur
     klasslistorna och ur vårdnadshavarnas schema, och kalenderprenumerationerna
     upphör. Närvaro och anmälningar sparas, och ingen ny frånvaroanmälan eller
     ledighetsansökan tas emot om eleven. En ledighetsansökan som väntar när
@@ -1831,6 +1835,34 @@
     kalenderprenumerationer får göras om. Är eleven inläst ur ett
     elevregister (7.2) och registret anger att eleven har slutat, avslutar nästa
     synk eleven igen: rätta registret först.
+  </p>
+  <p>
+    <strong>Klassbyte från en dag.</strong> Byter du klass för en elev till en
+    annan klass i det aktiva läsåret, i <span class="ui">Redigera</span>, väljer
+    du <span class="ui">Direkt</span>, som är förvalt, eller
+    <span class="ui">Ett datum</span>. Med ett datum anger du
+    <span class="ui">Från och med</span>, tidigast i morgon, och väljer
+    <span class="ui">Spara och planera bytet</span>; eleven står kvar i sin
+    klass till dess och byter när den dagen börjar. Så länge fältet inte har en
+    hel dag går det inte att spara.
+  </p>
+  <p>
+    <strong>Kommande ändringar.</strong> Det som är planerat för en elev står på
+    elevens rad när den är öppen, med dagen. Det som väntar räknas också i
+    dialogen när en klass tas bort och när ett läsår aktiveras.
+    <span class="ui">Gör nu</span> gör ändringen direkt och
+    <span class="ui">Ta bort</span> tar bort planen. Byter du själv elevens klass
+    före dagen försvinner det väntande klassbytet, men inte en sista skoldag.
+    Avslutar du eleven försvinner allt som väntar. Redigera och Avsluta säger
+    vilka planerade ändringar som tas bort, och vid en ändring för flera elever
+    står det hur många av de valda som har en. Går ändringen inte att göra på
+    dagen ligger den kvar med skälet tills du väljer
+    <span class="ui">Gör nu</span> eller <span class="ui">Ta bort</span>. Finns
+    klassen inte i årets läsår, för att den är borttagen eller hör till ett
+    annat läsår, kan den inte göras: planera om i en klass i årets läsår, eller
+    ta bort. Sista skoldagen visas aldrig för eleven eller vårdnadshavarna, och
+    ingen får notis om själva ändringen. En ny mentor får däremot, som vid ett
+    byte för hand, notis om de ledighetsansökningar som väntar.
   </p>
   <p>
     <span class="ui">Ta bort</span> för en enskild elev räknar på samma sätt som
@@ -2195,6 +2227,7 @@
       <tr data-gap="NO_STUDENTS" data-level="SOFT"><td class="k">Inga elever</td><td>Ger ett sämre schema</td><td>Generera går att köra, men salarnas kapacitet och matsalens platser prövas mot klassernas storlek, och en klass utan elever har ingen.</td></tr>
       <tr data-gap="STUDENTS_WITHOUT_CLASS" data-level="INFO"><td class="k">Elever utan klass</td><td>För andra steg</td><td>Aktiva elever som inte tillhör någon klass. Importen kan inte ge dem en klass i efterhand (3.6).</td></tr>
       <tr data-gap="PUPILS_WITHOUT_PLACE" data-level="INFO"><td class="k">Elever utan klass efter läsårsskiftet</td><td>För andra steg</td><td>Visas bara för det förberedda läsåret: elever vars klass inte fortsätter i det. Vilka de är står i förhandsvisningen av aktiveringen på <span class="path">Grunddata › Läsår</span>.</td></tr>
+      <tr data-gap="PLANNED_CHANGES_REFUSED" data-level="INFO"><td class="k">Planerade ändringar som inte gick att göra</td><td>För andra steg</td><td>Klassbyten och avslut med datum som en regel sade nej till, till exempel för att klassen är borttagen. De prövas inte igen av sig själva: öppna personen under <span class="path">Grunddata › Personer</span> och välj <b>Gör nu</b> eller <b>Ta bort</b>. Finns klassen inte i årets läsår: planera om i en klass i årets läsår, eller ta bort.</td></tr>
       <tr data-gap="TIMPLAN_MISSING" data-level="INFO"><td class="k">Lokal timplan saknas för en årskurs</td><td>För andra steg</td><td>Årskurser med en klass som läsåret inte kopplat till någon lokal timplan (4.1). Det stoppar inte Generera: en brist är <em>under mål</em> och aldrig ett nej.</td></tr>
       <tr data-gap="TIMPLAN_NOT_DECIDED" data-level="INFO"><td class="k">Timplanen är inte beslutad</td><td>För andra steg</td><td>Årskurser med en klass vars lokala timplan är ett utkast. Beslutet fattas av rektor eller en fullständig administratör.</td></tr>
       <tr data-gap="NO_REQUIREMENTS" data-level="HARD"><td class="k">Läsåret har inga timplansposter</td><td>Stoppar Generera</td><td>Utan poster finns inget att lägga, och motorn vägrar en tom vecka.</td></tr>
@@ -15168,7 +15201,9 @@
     <span class="ui">Registerutdrag</span> på samma sida. Rektor och fullständiga
     administratörer kan göra det. Välj personen och om vårdnadshavare eller barn
     ska följa med, och klicka på <span class="ui">Hämta registerutdrag</span>:
-    zip-filen byggs direkt.
+    zip-filen byggs direkt. Väntar en planerad sista skoldag för en elev i
+    utdraget säger sidan det: <em>Utdraget innehåller en planerad sista skoldag
+    som familjen inte ser i Rastra. Läs igenom det innan du lämnar ut det.</em>
   </p>
   <p>
     Utdraget är <strong>samma filer som hela skolans data, för personens rader</strong>,

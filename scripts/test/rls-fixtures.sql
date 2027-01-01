@@ -1799,6 +1799,20 @@ BEGIN
   END IF;
 END $$;
 
+-- Klassbyten och avslut med datum (20270508090000): the matrix school has one waiting end, so the role matrix (section
+-- 116) has a row of PupilChanges to probe. An end, which a change of class leaves.
+DO $$
+DECLARE
+  m uuid;
+BEGIN
+  SELECT id INTO m FROM "Schools" WHERE slug = 'rls-roller-school';
+  IF m IS NULL OR EXISTS (SELECT 1 FROM "PupilChanges" WHERE "schoolId" = m) THEN
+    RETURN;
+  END IF;
+  INSERT INTO "PupilChanges" ("schoolId", "studentId", kind, date)
+  SELECT u."schoolId", u.id, 'END', DATE '2030-06-07' FROM "Users" u WHERE u."authId" = '00000000-0000-4000-8000-000000000114';
+END $$;
+
 -- Flera skolor per inloggning (20261204090000): logins with a row in more
 -- than one school, for sections 240-244. A login with no school named
 -- resolves to the row that took the login first ("loginSince", which the

@@ -37,6 +37,7 @@ import { ResourcesModule } from './resources/resources.module';
 import { BoardTrayModule } from './board-tray/board-tray.module';
 import { BoardFillModule } from './board-fill/board-fill.module';
 import { RequirementPlacementsModule } from './requirement-placements/requirement-placements.module';
+import { PupilChangesModule } from './pupil-changes/pupil-changes.module';
 import { UsersModule } from './users/users.module';
 import { CalendarModule } from './calendar/calendar.module';
 import { SwapsModule } from './swaps/swaps.module';
@@ -167,6 +168,7 @@ import type { ThrottleConfig } from './config/configuration';
     BoardTrayModule,
     BoardFillModule,
     UsersModule,
+    PupilChangesModule,
     CalendarModule,
     SwapsModule,
     FirstScheduleModule,

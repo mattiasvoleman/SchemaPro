@@ -495,6 +495,16 @@ export const ROLLOVER_REGISTRY: Readonly<Record<string, Disposition>> = {
       'A pupil’s class history is written by the database when the activation moves them; the rollover writes none, and the old year’s history stays with it.',
   },
 
+  /**
+   * A change of class or an end of school planned for a day (20270508090000): it names a class of the year it was made in, and the database refuses one
+   * whose class is not of the active year. The rollover moves the pupils itself.
+   */
+  PupilChange: {
+    kind: 'SKIPPED',
+    reason:
+      'A planned change names a class of the old year and is not carried; one still waiting after the year change is planned again against the new classes.',
+  },
+
   MasterLesson: {
     kind: 'SKIPPED',
     previewCount: true,

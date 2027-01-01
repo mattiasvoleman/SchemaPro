@@ -24,7 +24,7 @@ describe('Whole-school export (e2e)', () => {
     withdraw: jest.fn(async () => undefined),
     openFile: jest.fn(),
   };
-  const access = { extract: jest.fn(async () => ({ filename: 'u.zip', contentType: 'application/zip', contentBase64: 'UEs=', subjectIsMarked: false, relatedIncluded: 0, relatedHeldOut: 0 })) };
+  const access = { extract: jest.fn(async () => ({ filename: 'u.zip', contentType: 'application/zip', contentBase64: 'UEs=', subjectIsMarked: false, relatedIncluded: 0, relatedHeldOut: 0, plannedLastDay: false })) };
 
   beforeAll(async () => {
     harness = await createTestApp({
