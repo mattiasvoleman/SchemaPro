@@ -92,8 +92,8 @@ Källa: AbsenceReports.
 | `typ` | Typ av frånvaro: SICK (sjukdom), APPOINTMENT (besök) eller OTHER. Tom i ett registerutdrag om anmälan inte gäller personen utdraget är om. |
 | `elev_id` | Elevens id (personer.csv). Tomt i ett registerutdrag om anmälan inte gäller personen utdraget är om. |
 | `elev_epost` | Elevens e-postadress. |
-| `anmald_av_id` | Id på den som anmälde (vårdnadshavare eller eleven). Tomt om personen har skyddad identitet. I ett utdrag om en person med skyddad identitet är den alltid tom, utom när personen själv anmälde. |
-| `anmald_av_epost` | E-postadress till den som anmälde. |
+| `anmald_av_id` | Id på den som anmälde (vårdnadshavare eller eleven). Tomt om personen är borttagen eller har skyddad identitet. I ett utdrag om en person med skyddad identitet är den alltid tom, utom när personen själv anmälde. |
+| `anmald_av_epost` | E-postadress till den som anmälde. Tom på samma villkor som id:t. |
 | `anteckning` | Anteckning till anmälan, om det finns en. Tom om den nämner en person med skyddad identitet, och i ett registerutdrag om anmälan inte gäller personen utdraget är om. |
 | `beviljad_ledighet` | ja om skolan beviljat frånvaron som ledighet. |
 | `skapad` | När anmälan gjordes (UTC). |
@@ -107,8 +107,8 @@ Källa: LeaveRequests.
 | `id` | Ansökans id. |
 | `elev_id` | Elevens id (personer.csv). Tomt i ett registerutdrag om ansökan inte gäller personen utdraget är om (en lärare som beslutat, en vårdnadshavare som ansökt). |
 | `elev_epost` | Elevens e-postadress. |
-| `begard_av_id` | Id på den som ansökte. Tomt om personen har skyddad identitet. I ett utdrag om en person med skyddad identitet är den alltid tom, utom när personen själv ansökte. |
-| `begard_av_epost` | E-postadress till den som ansökte. |
+| `begard_av_id` | Id på den som ansökte. Tomt om personen är borttagen eller har skyddad identitet. I ett utdrag om en person med skyddad identitet är den alltid tom, utom när personen själv ansökte. |
+| `begard_av_epost` | E-postadress till den som ansökte. Tom på samma villkor som id:t. |
 | `fran` | Första dagen (ÅÅÅÅ-MM-DD). |
 | `till` | Sista dagen (ÅÅÅÅ-MM-DD). |
 | `skal` | Skälet som ansökan gavs. Tomt om det nämner en person med skyddad identitet, och i ett registerutdrag om ansökan inte gäller personen utdraget är om. |

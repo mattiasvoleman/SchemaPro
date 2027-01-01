@@ -69,7 +69,7 @@ export interface ShiftBody {
  * dialog sends every field, and would PATCH the old ones back). The teacher
  * suggestions read the load, and the passes are in it.
  */
-function useInvalidate() {
+export function useInvalidate() {
   const queryClient = useQueryClient();
   return () =>
     Promise.all(

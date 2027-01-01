@@ -72,7 +72,7 @@ describe('FamilyService', () => {
       ({ where, select }: { where?: { id?: string }; select?: Record<string, unknown> }) =>
         Promise.resolve(
           where?.id === STUDENT_ID
-            ? asSelected({ id: STUDENT_ID, role: 'STUDENT', schoolId: SCHOOL_ID }, select)
+            ? asSelected({ id: STUDENT_ID, role: 'STUDENT', schoolId: SCHOOL_ID, isActive: true }, select)
             : null,
         ),
     );
@@ -350,6 +350,18 @@ describe('FamilyService', () => {
       );
     });
 
+    it('refuses a report about a pupil who has left, whoever sends it, and writes nothing', async () => {
+      tx.user.findUnique.mockResolvedValue({ schoolId: SCHOOL_ID, isActive: false });
+      tx.guardianStudent.findFirst.mockResolvedValue({ id: LINK_ID });
+      for (const user of [guardianUser(), testUser({ role: Role.SCHOOL_ADMIN, schoolId: SCHOOL_ID })]) {
+        for (const dto of [reportDto(), { ...reportDto(), date: '2027-03-04', endDate: '2027-03-08' }]) {
+          await expect(service.createAbsenceReport(dto as any, user)).rejects.toMatchObject({ status: 409, response: { code: 'FAMILY_PUPIL_INACTIVE' } });
+        }
+      }
+      expect(tx.absenceReport.create).not.toHaveBeenCalled();
+      expect(tx.absenceReport.createManyAndReturn).not.toHaveBeenCalled();
+    });
+
     it('refuses a pupil who is not of age, by the database’s answer, and writes nothing', async () => {
       // The day itself is PupilAdultDates', which the pupil does not read: the database answers yes or no, and no for a
       // pupil with no day on record (rls-policies.sql section 35 holds where the line goes).
@@ -497,6 +509,14 @@ describe('FamilyService', () => {
       await expect(
         service.removeAbsenceReport(REPORT_ID, testUser()),
       ).resolves.toEqual({ id: REPORT_ID });
+    });
+
+    it('lets the school, and no guardian, remove a report that names no reporter', async () => {
+      arrangeReport({ reportedById: null });
+
+      await expect(service.removeAbsenceReport(REPORT_ID, guardianUser())).rejects.toThrow('Only the reporter may remove this report.');
+      expect(tx.absenceReport.delete).not.toHaveBeenCalled();
+      await expect(service.removeAbsenceReport(REPORT_ID, testUser())).resolves.toEqual({ id: REPORT_ID });
     });
 
     it('forbids a non-admin who is not the reporter', async () => {

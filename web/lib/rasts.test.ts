@@ -115,6 +115,15 @@ describe("rastsFor", () => {
 });
 
 describe("rastWindows", () => {
+  it("names a band by the longer of two rows that start together, as publication does", () => {
+    const short = rast({ id: "a", name: "Lågstadiet", startTime: "09:30:00", endTime: "09:45:00" });
+    const long = rast({ id: "b", name: "Mellanstadiet", startTime: "09:30:00", endTime: "10:00:00" });
+
+    expect(rastWindows([short, long], SPAN_46, 1)).toEqual([
+      { id: "b", name: "Mellanstadiet", startMinutes: 570, endMinutes: 600 },
+    ]);
+  });
+
   it("merges two rows that touch into the one break a reader sees", () => {
     const first = rast({ startTime: "09:40:00", endTime: "10:00:00", name: "Förmiddag" });
     const second = rast({ startTime: "10:00:00", endTime: "10:10:00" });

@@ -102,6 +102,8 @@ describe("PublishReviewDialog", () => {
     expect(await screen.findByText("Publicerat schema som gäller i dag: 2026-08-17 – 2027-06-11.")).toBeInTheDocument();
     expect(await screen.findByText("Kalendern får 812 nya lektioner och 3 inställda. 40 finns redan eller faller på lov.")).toBeInTheDocument();
     expect(screen.getByText("Ingen kontroll har något att invända.")).toBeInTheDocument();
+    // The days the board's "Inte i kalendern" counts (G2), said on screen.
+    expect(screen.getByText("Förvalt är från i dag till läsårets slut. Samma dagar räknar brädet när det säger hur många lektioner som inte finns i kalendern.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Publicera" }));
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith("/api/v1/publications", {

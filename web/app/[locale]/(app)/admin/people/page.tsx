@@ -15,6 +15,8 @@ import {
   Unlink,
   Upload,
   UserCheck,
+  UserMinus,
+  UserPlus,
 } from "lucide-react";
 import { LazyCsvImportDialog } from "@/components/import/lazy-csv-import-dialog";
 import { CsvExportButton } from "@/components/import/csv-export-button";
@@ -85,7 +87,9 @@ const InviteAllDialog = lazy(() => import("./invite-all-dialog").then((module) =
 const StudentsBulkDialogs = lazy(() =>
   import("./students-bulk-dialogs").then((module) => ({ default: module.StudentsBulkDialogs })),
 );
-import type { BulkMode } from "./students-bulk-dialogs";
+// One pupil's Ta bort, Avsluta and Börja igen: the same chunk, fetched on the first click.
+const PupilDialog = lazy(() => import("./students-bulk-dialogs").then((module) => ({ default: module.PupilDialog })));
+import type { BulkMode, PupilMode } from "./students-bulk-dialogs";
 import { useBulkSelection } from "@/lib/bulk-selection";
 import { BulkSelectionBar, SelectAllCheckbox, SelectRowCheckbox } from "@/components/bulk/bulk-selection";
 import { studentsToCsv, teacherQualificationsToCsv, teachersToCsv } from "@/lib/csv-export";
@@ -191,9 +195,9 @@ const NO_GROUP = "__none__";
 /** The register's columns; the detail row spans them all. */
 const COLUMNS = 7;
 /**
- * Every action a row can have — edit, guardians or working time, the
- * invitation, delete — as an icon, none behind "Fler åtgärder". Four, the
- * most any row has; the Åtgärder column is w-40 to hold them.
+ * A row shows at most four icons; the Åtgärder column is w-40 to hold them.
+ * Only an active pupil's row has five (edit, guardians, invitation, Avsluta,
+ * delete): there Avsluta and delete are behind "Fler åtgärder".
  */
 const PEOPLE_INLINE_ACTIONS = 4;
 
@@ -655,6 +659,8 @@ export default function PeoplePage() {
   const [importOpen, setImportOpen] = useState(false);
   const [editing, setEditing] = useState<Person | null>(null);
   const [deleting, setDeleting] = useState<Person | null>(null);
+  /** The pupil whose Ta bort, Avsluta or Börja igen is open. */
+  const [pupil, setPupil] = useState<{ mode: PupilMode; person: Person } | null>(null);
   /**
    * The home classes the form offers: the active year's classes, plus the
    * class the pupil is in now when that is elsewhere, named with its year.
@@ -978,10 +984,9 @@ export default function PeoplePage() {
 
   /**
    * A row's actions in order of use: edit first, then what only that role
-   * has (guardians, working time), then the invitation, then delete last.
-   * All of them stay icons on the row (PEOPLE_INLINE_ACTIONS): a row has at
-   * most four, as before the 2026-10-11 overhaul, and the manual sends the
-   * reader to the envelope on the row to invite one person.
+   * has (guardians, working time), then the invitation, then a pupil's Avsluta
+   * or Börja igen, and delete last. The invitation stays an icon on every row
+   * (PEOPLE_INLINE_ACTIONS): the manual sends the reader to the envelope.
    */
   // The imports this profile writes: the register personal's, behörigheter and uppdrag planering's.
   const importKinds = [
@@ -1040,12 +1045,22 @@ export default function PeoplePage() {
         disabled: invitations.inviteOne.isPending || lockedAdmin || person.email === null,
       });
     }
+    // A pupil who leaves is ended, and keeps their history; one who returns is enrolled again.
+    if (person.role === "STUDENT" && writesPeople) {
+      actions.push({
+        label: person.isActive ? t("endPupil") : t("returnPupil"),
+        icon: person.isActive ? UserMinus : UserPlus,
+        ariaLabel: person.isActive ? t("endPupilNamed", { name }) : t("returnPupilNamed", { name }),
+        onSelect: () => setPupil({ mode: person.isActive ? "end" : "return", person }),
+      });
+    }
     if (writesPeople) {
       actions.push({
         label: tCommon("delete"),
         icon: Trash2,
         ariaLabel: tCommon("deleteNamed", { name }),
-        onSelect: () => setDeleting(person),
+        // A pupil's delete counts what goes with it first, as for several.
+        onSelect: () => (person.role === "STUDENT" ? setPupil({ mode: "delete", person }) : setDeleting(person)),
         disabled: lockedAdmin,
       });
     }
@@ -1392,6 +1407,22 @@ export default function PeoplePage() {
               setBulkMode(null);
               selection.clear();
             }}
+          />
+        </Suspense>
+      ) : null}
+
+      {pupil ? (
+        <Suspense fallback={null}>
+          <PupilDialog
+            key={pupil.person.id}
+            mode={pupil.mode}
+            person={pupil.person}
+            groups={groups ?? []}
+            years={years ?? []}
+            activeYearId={activeYearId}
+            update={(body) => mutations.update.mutateAsync(body)}
+            onMode={(mode) => setPupil({ mode, person: pupil.person })}
+            onClose={() => setPupil(null)}
           />
         </Suspense>
       ) : null}

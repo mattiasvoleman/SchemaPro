@@ -212,6 +212,10 @@ const CLASSIFIED: Record<string, { basis: Basis; why: string }> = {
     basis: 'POST',
     why: 'Byten och flyttar reads the days and the limit for teaching in a row of the posts of the teachers who teach a placed lesson, to count the breaches a swap makes or mends; no figure of the post (percent, reduction, target) and no period',
   },
+  'src/supervision/supervision-proposal.service.ts': {
+    basis: 'PERIODS',
+    why: 'Föreslå rastvakter divides the rastvakt minutes a teacher holds by the tjänstgöringsgrad in force today (postOn), where the school has no uppdrag Rastvakt; the figure itself is never answered, and the read is logged as EMPLOYMENT',
+  },
   'src/analysis/analysis.service.ts': {
     basis: 'PERIODS',
     why: 'Analys och planering: the payroll basis reads each teacher’s tjänstgöringsgrad on the period’s last day (postOn), and the Löne-id of the year’s posts (payrollNumber, which no period changes), for readers of HR data alone; the key figures on the school’s today inside the läsår, with the day in the answer',

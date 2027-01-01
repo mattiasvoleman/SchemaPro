@@ -30,6 +30,7 @@ export function SchoolDecisionButton({ request, school, period }: { request: Lea
         note: request.decisionNote,
         reason: request.reason,
         requestedBy: request.requestedBy,
+        requesterRemoved: request.requestedById === null,
         requestedAt: request.createdAt,
       }}
     />

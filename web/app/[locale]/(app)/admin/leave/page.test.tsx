@@ -57,6 +57,9 @@ vi.mock("next/navigation", async (importOriginal) => ({
   useSearchParams: () => new URLSearchParams(window.location.search),
 }));
 
+// The school's print asks its marks of protected identity first: nobody is marked.
+vi.mock("@/lib/protected-people", () => ({ readMarks: vi.fn().mockResolvedValue(new Set<string>()) }));
+
 const DELEGATION = { mentorMaxSchoolDays: 3, reference: "Dnr 2026:12", decidedAt: "2026-08-10T08:00:00.000Z", decidedBy: "Rut Rektor" };
 const ANNA = { id: "t-anna", name: "Anna Mentor" };
 const YEAR = { name: "2026/27", startDate: "2026-08-17", endDate: "2027-06-11", approvedDays: 5, approvedRequests: 2, pendingRequests: 1 };
@@ -131,6 +134,23 @@ describe("Ledighetsansökningar", () => {
     expect(screen.getByRole("button", { name: /^Spara beslutet för Ada Berg, 19.*21.*som PDF eller skriv ut$/ })).toBeInTheDocument();
   });
 
+  it("says on the saved decision that the person who applied has been removed", async () => {
+    vi.stubGlobal("print", vi.fn());
+    state.inbox = {
+      data: [
+        request({ status: "APPROVED", decidedAs: "ADMIN", decidedByName: "Rut Rektor", decides: null, decidedAt: "2026-10-11T08:00:00.000Z", requestedById: null, requestedBy: null }),
+      ],
+      isLoading: false,
+      isError: false,
+    };
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole("button", { name: /^Spara beslutet för Ada Berg/ }));
+    await waitFor(() => expect(document.querySelector("body > .print-sheet-root")).toHaveTextContent("Ansökt avEn person som är borttagen"));
+    document.documentElement.classList.remove("printing-sheet");
+    vi.unstubAllGlobals();
+  });
+
   it("offers it on no request that still waits", () => {
     state.inbox = { data: [request({})], isLoading: false, isError: false };
     renderPage();
@@ -159,6 +179,36 @@ describe("Ledighetsansökningar", () => {
     await user.click(screen.getByRole("button", { name: /^Bevilja Ada Berg/ }));
     await waitFor(() => expect(decide).toHaveBeenCalledWith({ id: "l-1", status: "APPROVED", note: "Ha det fint" }));
     expect(toast.success).toHaveBeenCalledWith("Beviljad — 3 frånvarodagar registrerade");
+  });
+
+  it("says who applied is removed, and before the decision that no one is told", async () => {
+    const told = "Den som ansökte är borttagen, så ingen får besked i Rastra. Meddela hemmet.";
+    state.inbox = {
+      data: [request({ requestedById: null, requestedBy: null, decisionNoticeReachesNobody: true })],
+      isLoading: false,
+      isError: false,
+    };
+    const user = userEvent.setup();
+    renderPage();
+    expect(screen.getByText(/Ansökt av en person som är borttagen/)).toBeInTheDocument();
+    expect(screen.getByText(told)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Bevilja Ada Berg/ })).toHaveAccessibleDescription(told);
+    await user.click(screen.getByRole("button", { name: /^Avslå Ada Berg/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent(`${told} Ett beslut kan inte ändras efteråt.`);
+    expect(dialog).not.toHaveTextContent("Vårdnadshavaren får beskedet");
+  });
+
+  it("names a requester it may not read as a dash, and warns of nothing when someone is told", () => {
+    state.inbox = {
+      data: [request({ requestedBy: null }), request({ id: "l-2", requestedById: null, requestedBy: null, decisionNoticeReachesNobody: false })],
+      isLoading: false,
+      isError: false,
+    };
+    renderPage();
+    expect(screen.getByText(/Ansökt av —/)).toBeInTheDocument();
+    expect(screen.getByText(/Ansökt av en person som är borttagen/)).toBeInTheDocument();
+    expect(screen.queryByText(/ingen får besked/)).not.toBeInTheDocument();
   });
 
   it("says an approval that covered no skoldag wrote no absence", async () => {

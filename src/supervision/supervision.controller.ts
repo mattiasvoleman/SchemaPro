@@ -21,12 +21,16 @@ import { RolesGuard } from '../auth/roles.guard';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import {
   CreateSupervisionAreaDto,
+  CreateSupervisionBatchDto,
   CreateSupervisionShiftDto,
+  SupervisionProposalQueryDto,
   SupervisionRotaQueryDto,
   SupervisionWeekQueryDto,
+  UndoSupervisionBatchDto,
   UpdateSupervisionAreaDto,
   UpdateSupervisionShiftDto,
 } from './dto/supervision.dto';
+import { SupervisionProposalService } from './supervision-proposal.service';
 import { SupervisionService, type WeekPass } from './supervision.service';
 
 const uuid = () => new ParseUUIDPipe({ version: '4' });
@@ -74,7 +78,10 @@ export class SupervisionAreasController {
 @Roles(Role.SCHOOL_ADMIN)
 @Area('PLANERING')
 export class SupervisionShiftsController {
-  constructor(private readonly supervision: SupervisionService) {}
+  constructor(
+    private readonly supervision: SupervisionService,
+    private readonly proposals: SupervisionProposalService,
+  ) {}
 
   /** `?academicYearId=` — the areas, the passes, the breaks, the gaps and the teachers' minutes. */
   @Get('supervision-rota')
@@ -90,6 +97,25 @@ export class SupervisionShiftsController {
   @Patch('supervision-shifts/:id')
   update(@Param('id', uuid()) id: string, @Body() dto: UpdateSupervisionShiftDto, @CurrentUser() user: AuthenticatedUser) {
     return this.supervision.updateShift(id, dto, user);
+  }
+
+  /** Who could take each pass the schedule is short of (G4). Writes nothing. */
+  @Get('supervision-proposal')
+  proposal(@Query() query: SupervisionProposalQueryDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.proposals.proposal(query.academicYearId, user);
+  }
+
+  /** The proposed passes the administrator kept, all or none. */
+  @Post('supervision-shifts/batch')
+  createBatch(@Body() dto: CreateSupervisionBatchDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.proposals.createBatch(dto, user);
+  }
+
+  /** Ångra: what a batch made, where it still stands as made. */
+  @Post('supervision-shifts/batch/undo')
+  @HttpCode(HttpStatus.OK)
+  undoBatch(@Body() dto: UndoSupervisionBatchDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.proposals.undoBatch(dto, user);
   }
 
   @Delete('supervision-shifts/:id')
