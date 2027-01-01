@@ -88,7 +88,7 @@ async function main(): Promise<void> {
       return { authId: row.authId, userId: row.id, schoolId: S, role: Role.SCHOOL_ADMIN, adminProfile: 'FULL', hrRead: false, channel: 'OTHER' };
     };
     const admin = await signedIn('Admin');
-    const rektor = await signedIn('Rektor', { teaches: true });
+    const rektor = await signedIn('Rektor');
     const id: Record<string, string> = { R: rektor.userId! };
     const names = new Map<string, string>([[rektor.userId!, 'R'], [admin.userId!, 'Admin']]);
     for (const name of ['A', 'B', 'C']) {
@@ -97,6 +97,9 @@ async function main(): Promise<void> {
       names.set(row.id, name);
     }
     const year = await owner.academicYear.create({ data: { schoolId: S, name: slug, startDate: day(YEAR_START), endDate: day(YEAR_END), gradeNumbering: 'NIOARIG', isActive: true } });
+    // En administratör som undervisar har en tjänst (TEACHES_NEEDS_A_POST).
+    await owner.teacherEmployment.create({ data: { schoolId: S, userId: id['R']!, academicYearId: year.id, employmentPercent: 50 } });
+    await owner.user.update({ where: { id: id['R']! }, data: { teaches: true } });
     const subject = await owner.subject.create({ data: { schoolId: S, name: 'Notisämnet' } });
     const group = await owner.studentGroup.create({ data: { schoolId: S, academicYearId: year.id, name: `${slug} 7A`, kind: 'CLASS', gradeLevel: 7 } });
     const pupil = await person('Elev', 'STUDENT', { studentGroupId: group.id });
