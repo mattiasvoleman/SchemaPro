@@ -35,6 +35,11 @@ import type { RankReason } from './cover-rank';
  * rules skip the lesson's own id when they look for an overlap, so without
  * this the second pair would name the same person and the apply would fail
  * on SUBSTITUTE_ON_LESSON.
+ *
+ * "FÖRDELA VECKAN" is this, once per day in date order, with the picks of the
+ * days before standing as lessons of theirs (`already`): they count in the
+ * rest over the night, the teaching days of a week and the ranking's counters,
+ * and no swap moves them.
  */
 
 export interface ProposalLesson {
@@ -47,6 +52,8 @@ export interface ProposalLesson {
 
 export interface ProposalDeps {
   day(userId: string): PersonDay | undefined;
+  /** The lessons given to them on earlier days of the same proposal, which is written as one; none for a day alone. */
+  already?(userId: string): readonly PersonLesson[];
   /**
    * The score of `userId` for `lesson`, given the lessons already given to
    * them in this proposal (`picked`): their presence and counter move.
@@ -93,7 +100,8 @@ const keyOf = (lesson: { lessonId: string; absenceId: string }): string => `${le
 
 export function proposeDay(lessons: readonly ProposalLesson[], deps: ProposalDeps): DayProposal {
   const picks = new Map<string, ProposalLesson[]>();
-  const pickedOf = (userId: string) => (picks.get(userId) ?? []).map(asPick);
+  const alreadyOf = (userId: string) => deps.already?.(userId) ?? [];
+  const pickedOf = (userId: string) => [...alreadyOf(userId), ...(picks.get(userId) ?? []).map(asPick)];
   /** Feasible against `picked`; never a second pair of a lesson this person already has. */
   const feasible = (lesson: ProposalLesson, userId: string, picked: readonly PersonLesson[]) => {
     if (picked.some((pick) => pick.id === lesson.target.id)) return false;
@@ -101,8 +109,9 @@ export function proposeDay(lessons: readonly ProposalLesson[], deps: ProposalDep
     return day !== undefined && isFeasible(day, lesson.target, picked);
   };
 
+  // The day as it is: with the days before it, as it would be had they been written.
   const initial = new Map(
-    lessons.map((lesson) => [keyOf(lesson), lesson.candidates.filter((userId) => feasible(lesson, userId, [])).length]),
+    lessons.map((lesson) => [keyOf(lesson), lesson.candidates.filter((userId) => feasible(lesson, userId, alreadyOf(userId))).length]),
   );
   const order = [...lessons].sort(
     (a, b) =>
@@ -152,7 +161,7 @@ export function proposeDay(lessons: readonly ProposalLesson[], deps: ProposalDep
   function repair(lesson: ProposalLesson): boolean {
     for (const c of [...lesson.candidates].sort()) {
       for (const earlier of [...(picks.get(c) ?? [])].sort((a, b) => keyOf(a).localeCompare(keyOf(b)))) {
-        const without = (picks.get(c) ?? []).filter((entry) => keyOf(entry) !== keyOf(earlier)).map(asPick);
+        const without = [...alreadyOf(c), ...(picks.get(c) ?? []).filter((entry) => keyOf(entry) !== keyOf(earlier)).map(asPick)];
         if (!feasible(lesson, c, without)) continue;
         for (const other of [...earlier.candidates].sort()) {
           if (other === c) continue;

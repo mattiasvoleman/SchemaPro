@@ -394,6 +394,31 @@ export class ApplyDto {
   items!: ApplyItemDto[];
 }
 
+export class DayBasisDto {
+  @Matches(ISO_DATE, { message: 'date: YYYY-MM-DD.' })
+  date!: string;
+
+  @Matches(/^[0-9a-f]{64}$/, { message: 'basis: förslagets underlag, som det kom.' })
+  basis!: string;
+}
+
+/** "Fördela veckan" applied: the proposal's fingerprint of each day it looked at, and the rows that are still ticked. */
+export class ApplyWeekDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(7)
+  @ValidateNested({ each: true })
+  @Type(() => DayBasisDto)
+  basis!: DayBasisDto[];
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => ApplyItemDto)
+  items!: ApplyItemDto[];
+}
+
 export class CounterQueryDto {
   @Matches(ISO_DATE, { message: 'date: YYYY-MM-DD.' })
   date!: string;

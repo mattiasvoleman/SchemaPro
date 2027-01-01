@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma, type CoverPoolPreference, type PrismaClient, type TeacherQualificationKind } from '@prisma/client';
 import { recordRead } from '../access-log/access-log';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
@@ -12,20 +12,23 @@ import { dayOf, dutyRunsOn } from '../staffing/duty-dates';
 import { changesDuringYear, postOfWeek } from '../staffing/employment-periods';
 import { readsHr } from '../staffing/hr-visibility';
 import { readHeldQualifications } from '../staffing/qualification-inheritance';
-import { attendanceSpan } from '../staffing/staffing-enforcement';
+import { attendanceSpan, batchedQualificationSource, type QualificationSource } from '../staffing/staffing-enforcement';
 import { toNioarigSpan, type GradeNumbering } from '../common/grade-numbering';
 import { gradesParam } from '../staffing/staffing-checks';
 import { targetMinutesPerWeek, yearTargetMinutesPerWeek, type LoadEmployment, type LoadPolicy } from '../staffing/teacher-load';
-import { pairsStatement, toBoardItem, type PairRow } from './cover-board';
+import { pairsStatement, toBoardItem, type BoardItem, type PairRow } from './cover-board';
 import {
   asDay,
   dayBounds,
   dayDate,
+  isoWeekOf,
+  localDateOf,
   readCounter,
   readPersonDays,
   readWeekMinutes,
   schoolTimezone,
   strongestOn,
+  termOf,
   type CounterRow,
   type DayRead,
   type QualificationRow,
@@ -46,12 +49,16 @@ import {
   type PersonLesson,
   type RuleFinding,
 } from './cover-rules';
-import { CoverService, emptyEffects, merge, naming, notAffected, unsaid, type NoticeReport } from './cover.service';
+import { COVER_RANGE, CoverService, emptyEffects, merge, naming, notAffected, unsaid, type NoticeReport } from './cover.service';
 import { proposeDay, type DayProposal, type ProposalLesson } from './day-proposal';
-import type { ApplyDto } from './dto/cover.dto';
+import { asWritten, countedAsWritten, datesFrom, WEEK_PROPOSAL_CAP, type Taken, type WeekProposal } from './week-proposal';
+import type { ApplyDto, ApplyWeekDto } from './dto/cover.dto';
 import { LESSON_NOT_FOUND } from '../common/problems';
 
 export const COVER_PROPOSAL_STALE = 'COVER_PROPOSAL_STALE';
+
+/** A week's proposal reads a day at a time: as long as the preview of "Vikarie till markerade" is given. */
+const WEEK_PROPOSAL_MS = 30_000;
 
 export interface Candidate {
   userId: string;
@@ -119,7 +126,8 @@ interface RankContext {
 
 /**
  * SUGGESTIONS (cover-rules.ts filters, cover-rank.ts ranks) for one lesson,
- * and "Fördela dagen" (day-proposal.ts) with its apply. Admin only. Every
+ * "Fördela dagen" (day-proposal.ts) with its apply, and "Fördela veckan"
+ * (week-proposal.ts), which is the same a day at a time. Admin only. Every
  * candidate is judged by the same rules; nothing here reads a reason.
  */
 @Injectable()
@@ -246,49 +254,12 @@ export class CoverSuggestionsService {
       const given = new Map<string, PersonLesson[]>();
       for (const item of dto.items) {
         const lesson = lessons.get(item.lessonId);
-        const day = read.days.get(item.userId);
-        if (!lesson || lesson.date !== date || !day) throw proposalStale(item.lessonId);
-        const target = targetOf(lesson);
-        const earlier = given.get(item.userId) ?? [];
-        // The rules skip the lesson's own id when they look for an overlap,
-        // so one person on two pairs of one lesson is refused here.
-        if (earlier.some((pick) => pick.id === target.id)) throw proposalStale(item.lessonId);
-        // The cap and the deltid in days are judged here as everything else:
-        // the person's week read again under their lock, the earlier items as
-        // picks. A lesson put in on another day of the week since the
-        // proposal moves no basis (basisOf hashes the day); it lands here.
-        if (hardFindings(day, target, earlier).length > 0) throw proposalStale(item.lessonId);
-        given.set(item.userId, [...earlier, pickOf(target)]);
+        if (!lesson || lesson.date !== date) throw proposalStale(item.lessonId);
+        takeRow(item, targetOf(lesson), read, given, () => proposalStale(item.lessonId));
       }
 
-      const day = await loadDayStore(tx, { schoolId, timezone, user, items: dto.items, days: new Map([[date, read]]), yearId: year?.id ?? null });
-      const all = emptyEffects();
-      for (const item of dto.items) {
-        try {
-          merge(
-            all,
-            await this.cover.decideInTransaction(
-              tx,
-              { lessonId: item.lessonId, absenceId: item.absenceId, kind: 'SUBSTITUTE', substituteId: item.userId, expected: 'OPEN' },
-              user,
-              day.store,
-            ),
-          );
-        } catch (error) {
-          throw naming(error, item.lessonId);
-        }
-      }
-      try {
-        await day.flush();
-      } catch (error) {
-        // A reference to a row that is gone (a person or a lesson removed while the day was decided; an absence's removal waits for this write since lockAbsent) aborts the
-        // transaction, so nothing can be read to name the lesson in it: the refusal is carried out and named after the rollback, below (g614 L-1).
-        throw isKeyRefusal(error) ? new DayKeyRefused(error) : error;
-      }
-      await this.cover.tellWithin(tx, user, all);
-      // Last before the commit: what has been withdrawn by now refuses the apply (everything above is rolled back).
-      await refuseWithdrawn(tx, dto.items, lessons, day.hadDecision);
-      return { effects: all, already: 0 };
+      const effects = await this.decideAll(tx, user, { schoolId, timezone, items: dto.items, lessons, reads: new Map([[date, read]]), yearId: year?.id ?? null });
+      return { effects, already: 0 };
     }).catch((error: unknown) => this.nameWhatIsGone(error, dto, user));
     if (outcome.already > 0) {
       this.logger.log(`Cover day had been applied [date=${date}, items=${outcome.already}]`);
@@ -297,6 +268,211 @@ export class CoverSuggestionsService {
     const report = await this.cover.afterCommit(user, outcome.effects);
     this.logger.log(`Cover day applied [date=${date}, items=${dto.items.length}]`);
     return { applied: dto.items.length, ...unsaid(report) };
+  }
+
+  /**
+   * "Fördela veckan": the day's proposal for each day from today to Sunday, in
+   * date order, each as though the days before had been written
+   * (week-proposal.ts). A row with a question still out is left to whoever was
+   * asked and listed apart. Writes nothing but its läslogg row.
+   */
+  async weekProposal(date: string, excludeUserIds: readonly string[], user: AuthenticatedUser): Promise<WeekProposal> {
+    const schoolId = requireSchoolId(user);
+    const week = isoWeekOf(date);
+    return this.prisma.withRls(
+      user,
+      async (tx) => {
+        const timezone = await schoolTimezone(tx, schoolId);
+        const now = this.cover.now();
+        const answer: WeekProposal = { ...week, rows: 0, cap: WEEK_PROPOSAL_CAP, basis: [], items: [], unassigned: [], asked: [] };
+        // A day that is over has nothing left to cover.
+        const dates = datesFrom(week, localDateOf(now, timezone));
+        if (dates.length === 0) return answer;
+        const open = await this.openPairs(tx, schoolId, dates[0]!, week.to, timezone);
+        const questions = await openQuestions(tx, open.map((item) => item.lessonId), now);
+        const questionOf = (item: BoardItem) => questions.get(`${item.lessonId}:${item.absenceId}`);
+        answer.asked = open
+          .flatMap((item) => {
+            const userIds = questionOf(item);
+            return userIds ? [{ date: item.date, lessonId: item.lessonId, absenceId: item.absenceId, userIds }] : [];
+          })
+          .sort((a, b) => a.date.localeCompare(b.date) || a.lessonId.localeCompare(b.lessonId) || a.absenceId.localeCompare(b.absenceId));
+        const free = open.filter((item) => !questionOf(item));
+        answer.rows = free.length;
+        if (free.length === 0 || free.length > WEEK_PROPOSAL_CAP) return answer;
+        for (const day of dates) answer.basis.push({ date: day, basis: await basisOf(tx, schoolId, day, timezone) });
+
+        const lessons = new Map((await this.readLessons(tx, free.map((item) => item.lessonId))).map((lesson) => [lesson.id, lesson]));
+        // Every lesson's attendance from one read of the year's rosters, not one per lesson.
+        const spans = batchedQualificationSource(
+          tx,
+          schoolId,
+          [...lessons.values()].map((lesson) => ({
+            subjectId: lesson.subjectId,
+            groupIds: [lesson.studentGroupId, ...lesson.extraGroupIds],
+            studentIds: lesson.studentIds,
+          })),
+        );
+        const excluded = new Set(excludeUserIds);
+        const reads = new Map<string, DayRead>();
+        const picks = new Map<string, PersonLesson[]>();
+        const taken: Taken[] = [];
+        for (const day of [...new Set(free.map((item) => item.date))].sort()) {
+          const theirs = free.filter((item) => item.date === day);
+          const dayLessons = theirs.flatMap((item) => lessons.get(item.lessonId) ?? []);
+          if (dayLessons.length === 0) continue;
+          const year = await this.yearOf(tx, dayLessons[0]!.studentGroupId);
+          reads.set(day, await readPersonDays(tx, { schoolId, date: day, timezone, academicYearId: year?.id ?? null, withPeriods: true, otherSchool: true }));
+          const read = asWritten(reads, day, taken);
+          const context = await this.rankContext(tx, user, schoolId, dayLessons, day, year, read.employments, spans);
+          const proposal = this.proposeFrom(theirs, lessons, read, { ...context, ...countedAsWritten(context, taken, day, year) }, excluded, picks);
+          for (const item of proposal.items) {
+            const lesson = lessons.get(item.lessonId)!;
+            const pair = theirs.find((row) => row.lessonId === item.lessonId && row.absenceId === item.absenceId)!;
+            picks.set(item.userId, [...(picks.get(item.userId) ?? []), pickOf(targetOf(lesson))]);
+            taken.push(takenBy(pair, lesson));
+          }
+          answer.items.push(...proposal.items.map((item) => ({ ...item, date: day })));
+          answer.unassigned.push(...proposal.unassigned.map((item) => ({ ...item, date: day })));
+        }
+        await recordRead(tx, 'EMPLOYMENT', answer.items.map((item) => item.userId), user.channel);
+        return answer;
+      },
+      { timeoutMs: WEEK_PROPOSAL_MS },
+    );
+  }
+
+  /**
+   * The week's reviewed proposal in ONE transaction, as the day's: every day
+   * it looked at is locked, in date order, and its basis recomputed. One day
+   * moved and nothing is written (409 COVER_PROPOSAL_STALE with `date`); a row
+   * that no longer goes, alone or with an earlier day's, is named
+   * (`lessonId`, `date`). A press again whose every row is already decided is
+   * answered as done.
+   */
+  async applyWeek(date: string, dto: ApplyWeekDto, user: AuthenticatedUser): Promise<{ applied: number; alreadyApplied?: number } & Partial<NoticeReport>> {
+    const schoolId = requireSchoolId(user);
+    const week = isoWeekOf(date);
+    const claimed = [...dto.basis].sort((a, b) => a.date.localeCompare(b.date));
+    if (new Set(claimed.map((day) => day.date)).size !== claimed.length || claimed.some((day) => day.date < week.from || day.date > week.to)) {
+      throw new BadRequestException({ message: 'basis: en rad per dag i veckan.', code: COVER_RANGE });
+    }
+    const lessonIds = dto.items.map((item) => item.lessonId);
+    const userIds = dto.items.map((item) => item.userId);
+    const outcome = await this.cover.write(user, async (tx) => {
+      await enterGrundschemaWrite(tx, schoolId);
+      for (const day of claimed) await lockCoverDay(tx, schoolId, day.date);
+      const timezone = await schoolTimezone(tx, schoolId);
+      let moved: string | undefined;
+      for (const day of claimed) {
+        if ((await basisOf(tx, schoolId, day.date, timezone)) !== day.basis) {
+          moved = day.date;
+          break;
+        }
+      }
+      await lockAbsent(tx, lessonIds, dto.items.map((item) => item.absenceId), userIds);
+      await lockLessonsTogether(tx, lessonIds);
+      await lockTeachersTogether(tx, userIds);
+      if (moved) {
+        if (await alreadyDecided(tx, dto.items, user.userId ?? null)) return { effects: emptyEffects(), already: dto.items.length };
+        throw proposalStale(undefined, moved);
+      }
+
+      const lessons = new Map((await this.readLessons(tx, lessonIds)).map((lesson) => [lesson.id, lesson]));
+      const covered = new Set(claimed.map((day) => day.date));
+      for (const item of dto.items) {
+        if (!covered.has(lessons.get(item.lessonId)?.date ?? '')) throw proposalStale(item.lessonId);
+      }
+      // In the order the days are lived, so that of two rows that do not go together the later one is named.
+      const items = [...dto.items].sort((a, b) => {
+        const key = (item: (typeof dto.items)[number]) => `${lessons.get(item.lessonId)!.startsAt.toISOString()} ${item.lessonId} ${item.absenceId}`;
+        return key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0;
+      });
+      const absent = new Map(
+        (
+          (await tx.teacherAbsence.findMany({
+            where: { id: { in: [...new Set(items.map((item) => item.absenceId))] } },
+            select: { id: true, userId: true },
+          })) ?? []
+        ).map((row) => [row.id, row.userId]),
+      );
+      const reads = new Map<string, DayRead>();
+      const given = new Map<string, PersonLesson[]>();
+      const taken: Taken[] = [];
+      let yearId: string | null = null;
+      for (const day of [...new Set(items.map((item) => lessons.get(item.lessonId)!.date))]) {
+        const theirs = items.filter((item) => lessons.get(item.lessonId)!.date === day);
+        const year = await this.yearOf(tx, lessons.get(theirs[0]!.lessonId)!.studentGroupId);
+        yearId ??= year?.id ?? null;
+        reads.set(day, await readPersonDays(tx, { schoolId, date: day, timezone, academicYearId: year?.id ?? null, userIds, otherSchool: true }));
+        const read = asWritten(reads, day, taken);
+        for (const item of theirs) {
+          takeRow(item, targetOf(lessons.get(item.lessonId)!), read, given, () => proposalStale(item.lessonId, day));
+        }
+        for (const item of theirs) {
+          const userId = absent.get(item.absenceId);
+          const lesson = lessons.get(item.lessonId)!;
+          if (userId) taken.push({ userId, lessonId: lesson.id, date: day, minutes: 0, asSubstitute: false });
+        }
+      }
+
+      const effects = await this.decideAll(tx, user, { schoolId, timezone, items, lessons, reads, yearId });
+      return { effects, already: 0 };
+    }).catch((error: unknown) => this.nameWhatIsGone(error, dto, user));
+    if (outcome.already > 0) {
+      this.logger.log(`Cover week had been applied [from=${week.from}, items=${outcome.already}]`);
+      return { applied: 0, alreadyApplied: outcome.already };
+    }
+    const report = await this.cover.afterCommit(user, outcome.effects);
+    this.logger.log(`Cover week applied [from=${week.from}, items=${dto.items.length}]`);
+    return { applied: dto.items.length, ...unsaid(report) };
+  }
+
+  /**
+   * The rows of an apply, each decided as a board decision, read once for all
+   * of them and written as sets (day-apply-store.ts), with their notices.
+   */
+  private async decideAll(
+    tx: PrismaClient,
+    user: AuthenticatedUser,
+    input: {
+      schoolId: string;
+      timezone: string;
+      items: ApplyDto['items'];
+      lessons: ReadonlyMap<string, LessonInfo>;
+      reads: ReadonlyMap<string, DayRead>;
+      yearId: string | null;
+    },
+  ) {
+    const { schoolId, timezone, items, lessons, reads, yearId } = input;
+    const day = await loadDayStore(tx, { schoolId, timezone, user, items, days: reads, yearId });
+    const all = emptyEffects();
+    for (const item of items) {
+      try {
+        merge(
+          all,
+          await this.cover.decideInTransaction(
+            tx,
+            { lessonId: item.lessonId, absenceId: item.absenceId, kind: 'SUBSTITUTE', substituteId: item.userId, expected: 'OPEN' },
+            user,
+            day.store,
+          ),
+        );
+      } catch (error) {
+        throw naming(error, item.lessonId);
+      }
+    }
+    try {
+      await day.flush();
+    } catch (error) {
+      // A reference to a row that is gone (a person or a lesson removed while the day was decided; an absence's removal waits for this write since lockAbsent) aborts the
+      // transaction, so nothing can be read to name the lesson in it: the refusal is carried out and named after the rollback, below (g614 L-1).
+      throw isKeyRefusal(error) ? new DayKeyRefused(error) : error;
+    }
+    await this.cover.tellWithin(tx, user, all);
+    // Last before the commit: what has been withdrawn by now refuses the apply (everything above is rolled back).
+    await refuseWithdrawn(tx, items, lessons, day.hadDecision);
+    return all;
   }
 
   /**
@@ -324,18 +500,32 @@ export class CoverSuggestionsService {
     timezone: string,
     excludeUserIds: readonly string[],
   ): Promise<DayProposal> {
-    const bounds = dayBounds(date, timezone);
-    const rows =
-      (await tx.$queryRaw<PairRow[]>(pairsStatement({ schoolId, kind: 'window', from: date, to: date, winFrom: bounds.start, winTo: bounds.end }))) ??
-      [];
-    const now = this.cover.now();
-    const open = coveredTogether(rows.map((row) => toBoardItem(row, now)).filter((item) => item.status === 'OPEN' && !item.passed));
+    const open = await this.openPairs(tx, schoolId, date, date, timezone);
     if (open.length === 0) return { items: [], unassigned: [] };
     const lessons = new Map((await this.readLessons(tx, open.map((item) => item.lessonId))).map((lesson) => [lesson.id, lesson]));
     const year = await this.yearOf(tx, [...lessons.values()][0]!.studentGroupId);
     const read = await readPersonDays(tx, { schoolId, date, timezone, academicYearId: year?.id ?? null, withPeriods: true, otherSchool: true });
     const context = await this.rankContext(tx, user, schoolId, [...lessons.values()], date, year, read.employments);
-    const excluded = new Set(excludeUserIds);
+    return this.proposeFrom(open, lessons, read, context, new Set(excludeUserIds), new Map());
+  }
+
+  /** The open, not yet held pairs of the dates that a proposal decides. */
+  private async openPairs(tx: PrismaClient, schoolId: string, from: string, to: string, timezone: string): Promise<BoardItem[]> {
+    const window = { winFrom: dayBounds(from, timezone).start, winTo: dayBounds(to, timezone).end };
+    const rows = (await tx.$queryRaw<PairRow[]>(pairsStatement({ schoolId, kind: 'window', from, to, ...window }))) ?? [];
+    const now = this.cover.now();
+    return coveredTogether(rows.map((row) => toBoardItem(row, now)).filter((item) => item.status === 'OPEN' && !item.passed));
+  }
+
+  /** One day's proposal from what was read for it; `already` are the picks of the days before (none for a day alone). */
+  private proposeFrom(
+    open: readonly BoardItem[],
+    lessons: ReadonlyMap<string, LessonInfo>,
+    read: DayRead,
+    context: RankContext,
+    excluded: ReadonlySet<string>,
+    already: ReadonlyMap<string, readonly PersonLesson[]>,
+  ): DayProposal {
     const candidates = [...read.days.keys()].filter((id) => !excluded.has(id)).sort();
     const proposalLessons: ProposalLesson[] = open.flatMap((item) => {
       const lesson = lessons.get(item.lessonId);
@@ -343,6 +533,7 @@ export class CoverSuggestionsService {
     });
     return proposeDay(proposalLessons, {
       day: (userId) => read.days.get(userId),
+      already: (userId) => already.get(userId) ?? [],
       score: (entry, userId, picked) => {
         const lesson = lessons.get(entry.lessonId)!;
         const candidate = this.candidateOf(lesson, userId, read, context, picked);
@@ -403,8 +594,10 @@ export class CoverSuggestionsService {
     const counted = context.counter.get(userId);
     const pickedMinutes = picked.reduce((sum, row) => sum + (row.end - row.start) / 60_000, 0);
     const kind: 'STAFF' | 'POOL' = day.pool.member && !day.pool.hasEmployment ? 'POOL' : 'STAFF';
+    // A pick on an earlier day of a week's proposal can lie in the term before.
+    const term = termOf(lesson.date, context.year);
     const weekLessons = (counted?.weekLessons ?? 0) + picked.length;
-    const termLessons = (counted?.termLessons ?? 0) + picked.length;
+    const termLessons = (counted?.termLessons ?? 0) + picked.filter((row) => row.date >= term.from && row.date <= term.to).length;
     const weekMinutes = Math.round((context.weekMinutes.get(userId) ?? 0) + pickedMinutes);
     const ranked = rankCandidate({
       userId,
@@ -457,6 +650,8 @@ export class CoverSuggestionsService {
     date: string,
     year: YearInfo | null,
     employments: ReadonlyMap<string, LoadEmployment>,
+    /** The attendance of many lessons read once (a week's proposal); a day reads each lesson's as it always has. */
+    spans?: QualificationSource,
   ): Promise<RankContext> {
     const subjectIds = [...new Set(lessons.map((lesson) => lesson.subjectId))];
     const groupIds = [...new Set(lessons.flatMap((lesson) => [lesson.studentGroupId, ...lesson.extraGroupIds]))];
@@ -466,15 +661,13 @@ export class CoverSuggestionsService {
     const spanOf = new Map<string, { min: number; max: number } | null>();
     if (year && qualifications.length > 0) {
       for (const lesson of lessons) {
-        spanOf.set(
-          lesson.id,
-          await attendanceSpan(tx, {
-            academicYearId: year.id,
-            groupIds: [lesson.studentGroupId, ...lesson.extraGroupIds],
-            studentIds: lesson.studentIds,
-            rosters: { viewer: user, known: year },
-          }),
-        );
+        const attendance = {
+          academicYearId: year.id,
+          groupIds: [lesson.studentGroupId, ...lesson.extraGroupIds],
+          studentIds: lesson.studentIds,
+          rosters: { viewer: user, known: year },
+        };
+        spanOf.set(lesson.id, spans ? await spans.span(attendance) : await attendanceSpan(tx, attendance));
       }
     }
     const requirements = year
@@ -683,12 +876,71 @@ export async function alreadyDecided(
   return items.every((item) => found.has(`${item.absenceId}:${item.lessonId}:${item.userId}`));
 }
 
-export function proposalStale(lessonId?: string): ConflictException {
+export function proposalStale(lessonId?: string, date?: string): ConflictException {
+  const params = { ...(lessonId ? { lessonId } : {}), ...(date ? { date } : {}) };
   return new ConflictException({
     message: 'Dagen har ändrats sedan förslaget gjordes. Gör ett nytt förslag.',
     code: COVER_PROPOSAL_STALE,
-    ...(lessonId ? { params: { lessonId } } : {}),
+    ...(lessonId || date ? { params } : {}),
   });
+}
+
+/**
+ * One row of an apply, checked again against the person's day with the rows
+ * before it, and added to what they have been given. `refuse` says how a row
+ * that no longer goes is named.
+ */
+function takeRow(
+  item: ApplyDto['items'][number],
+  target: CoverTarget,
+  read: DayRead,
+  given: Map<string, PersonLesson[]>,
+  refuse: () => Error,
+): void {
+  const day = read.days.get(item.userId);
+  if (!day) throw refuse();
+  const earlier = given.get(item.userId) ?? [];
+  // The rules skip the lesson's own id when they look for an overlap, so one
+  // person on two pairs of one lesson is refused here.
+  if (earlier.some((pick) => pick.id === target.id)) throw refuse();
+  // The cap and the deltid in days are judged here as everything else: the
+  // person's week read again under their lock, the earlier rows as picks. A
+  // lesson put in on another day of the week since a day's proposal moves no
+  // basis (basisOf hashes the day); it lands here.
+  if (hardFindings(day, target, earlier).length > 0) throw refuse();
+  given.set(item.userId, [...earlier, pickOf(target)]);
+}
+
+/** The lesson an accepted row takes from the absent teacher of its pair (week-proposal.ts). */
+function takenBy(pair: BoardItem, lesson: LessonInfo): Taken {
+  return {
+    userId: pair.absentTeacherId,
+    lessonId: lesson.id,
+    date: lesson.date,
+    minutes: Math.round((lesson.endsAt.getTime() - lesson.startsAt.getTime()) / 60_000),
+    asSubstitute: pair.absentRole === 'SUBSTITUTE',
+  };
+}
+
+/** The pairs of these lessons with a question somebody has still not answered, by `lessonId:absenceId`: who is asked. */
+async function openQuestions(tx: PrismaClient, lessonIds: readonly string[], now: Date): Promise<Map<string, string[]>> {
+  const questions = new Map<string, string[]>();
+  if (lessonIds.length === 0) return questions;
+  const lines =
+    (await tx.coverRequestLesson.findMany({
+      where: { open: true, calendarLessonId: { in: [...new Set(lessonIds)] }, request: { status: 'OPEN', expiresAt: { gt: now } } },
+      select: {
+        absenceId: true,
+        calendarLessonId: true,
+        request: { select: { recipients: { where: { answer: 'PENDING' }, select: { userId: true } } } },
+      },
+    })) ?? [];
+  for (const line of lines) {
+    const userIds = line.request.recipients.map((recipient) => recipient.userId).sort();
+    // A question everybody has said no to asks nobody: its row is distributed with the rest.
+    if (userIds.length > 0) questions.set(`${line.calendarLessonId}:${line.absenceId}`, userIds);
+  }
+  return questions;
 }
 
 /**
