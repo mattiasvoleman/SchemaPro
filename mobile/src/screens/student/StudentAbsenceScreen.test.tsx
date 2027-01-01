@@ -17,7 +17,15 @@ import type { AbsenceReportRow } from '../../types';
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 const mockPush = jest.fn();
 const mockNavigate = jest.fn();
+/** The tabs the pupil's layout declares, as it declares them. */
+const mockTabs: Array<{ name: string; options?: { href?: null } }> = [];
 jest.mock('expo-router', () => ({
+  Tabs: Object.assign(({ children }: { children?: React.ReactNode }) => children, {
+    Screen: (screen: { name: string; options?: { href?: null } }) => {
+      mockTabs.push(screen);
+      return null;
+    },
+  }),
   useRouter: () => ({ push: mockPush, navigate: mockNavigate }),
   useFocusEffect: (effect: () => void | (() => void)) => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -57,6 +65,8 @@ import { ApiError } from '../../services/api';
 import { fetchAbsenceReports, removeAbsenceReport, reportAbsence } from '../../services/absenceReports';
 import { fetchFamilySchedule, type FamilySchedule } from '../../services/familySchedule';
 import { StudentAbsenceScreen } from './StudentAbsenceScreen';
+import StudentLayout from '../../../app/(student)/_layout';
+import AbsenceRoute from '../../../app/(student)/absence';
 import { StudentScheduleScreen } from './StudentScheduleScreen';
 
 type Tree = TestRenderer.ReactTestRenderer;
@@ -130,6 +140,13 @@ async function press(label: string): Promise<void> {
   await settle();
 }
 
+/** Answers the question last asked with its button that reads `label`. */
+async function answer(label: string): Promise<void> {
+  const buttons = jest.mocked(Alert.alert).mock.lastCall?.[2] ?? [];
+  await act(async () => buttons.find((button) => button.text === label)!.onPress?.());
+  await settle();
+}
+
 const day = (label: string): Instance => tree.root.findAllByType(DateButton).find((n) => n.props.label === label)!;
 
 async function pick(label: string, value: string): Promise<void> {
@@ -199,8 +216,71 @@ describe('a pupil of age', () => {
     ]);
     expect(texts(tree).filter((text) => text === t('common.delete'))).toHaveLength(1);
     await press(t('common.delete'));
+    await answer(t('common.delete'));
     expect(removeAbsenceReport).toHaveBeenCalledWith('r1');
     expect(fetchAbsenceReports).toHaveBeenCalledTimes(2);
+  });
+
+  it('is asked before a report is taken back, and a no sends nothing', async () => {
+    jest.mocked(fetchAbsenceReports).mockResolvedValue([report('r1', '2099-01-02', true)]);
+    await render();
+    const [button] = pressables(t('common.delete'));
+    expect(button!.props.accessibilityLabel).toBe('Ta bort anmälan, 2 januari 2099');
+    await press(t('common.delete'));
+    expect(Alert.alert).toHaveBeenLastCalledWith('Ta bort anmälan, 2 januari 2099?', t('studentAbsence.deleteBody'), expect.anything());
+    await answer(t('common.cancel'));
+    expect(removeAbsenceReport).not.toHaveBeenCalled();
+  });
+
+  it('sends one withdrawal until the list has been read again', async () => {
+    jest.mocked(fetchAbsenceReports).mockResolvedValueOnce([report('r1', '2099-01-02', true), report('r2', '2099-01-03', true)]);
+    let gone!: () => void;
+    jest.mocked(removeAbsenceReport).mockReturnValueOnce(new Promise((resolve) => { gone = () => resolve({ id: 'r1' }); }));
+    await render();
+    await act(async () => pressables(t('common.delete'))[0]!.props.onPress());
+    await answer(t('common.delete'));
+    await answer(t('common.delete'));
+    expect(removeAbsenceReport).toHaveBeenCalledTimes(1);
+    expect(pressables(t('common.delete')).map((button) => [button.props.disabled, button.props.accessibilityState])).toEqual([
+      [true, { disabled: true, busy: true }],
+      [true, { disabled: true, busy: false }],
+    ]);
+    // The other report can be taken back once this one is done.
+    jest.mocked(fetchAbsenceReports).mockResolvedValue([report('r2', '2099-01-03', true)]);
+    await act(async () => gone());
+    await settle();
+    expect(pressables(t('common.delete')).map((button) => button.props.disabled)).toEqual([false]);
+    await press(t('common.delete'));
+    await answer(t('common.delete'));
+    expect(jest.mocked(removeAbsenceReport).mock.calls).toEqual([['r1'], ['r2']]);
+  });
+
+  it('is shown 30 reports, and the rest when asked for', async () => {
+    const many = Array.from({ length: 32 }, (_, i) => report(`r${i}`, `2099-0${i < 16 ? 2 : 1}-${String(28 - (i % 16)).padStart(2, '0')}`, i === 31));
+    jest.mocked(fetchAbsenceReports).mockResolvedValue(many);
+    await render();
+    const rows = (): string[] => texts(tree).filter((text) => text.startsWith('2099-0'));
+    expect(rows()).toHaveLength(30);
+    expect(texts(tree)).not.toContain(t('common.delete'));
+    await press('Visa alla 32 anmälningar');
+    expect(rows()).toHaveLength(32);
+    expect(texts(tree)).toContain(t('common.delete'));
+    expect(pressables('Visa alla 32 anmälningar')).toEqual([]);
+  });
+
+  it('is offered no more where 30 is all there is', async () => {
+    jest.mocked(fetchAbsenceReports).mockResolvedValue(Array.from({ length: 30 }, (_, i) => report(`r${i}`, '2099-01-02', false)));
+    await render();
+    expect(texts(tree).filter((text) => text.startsWith('Visa alla'))).toEqual([]);
+  });
+
+  it('keeps the school’s day when only the week cannot be read', async () => {
+    await render();
+    jest.mocked(fetchFamilySchedule).mockRejectedValue(new Error('offline'));
+    await act(async () => appState!('active'));
+    await settle();
+    expect(fetchAbsenceReports).toHaveBeenCalledTimes(2);
+    expect([day(t('guardian.from')).props.value, day(t('guardian.from')).props.min]).toEqual(['2099-01-01', '2099-01-01']);
   });
 
   it('goes to the school’s new today when the gateway says the day has passed', async () => {
@@ -281,6 +361,66 @@ describe('a pupil who is not of age', () => {
     expect(pressables(t('guardian.submit'))).toEqual([]);
     expect(fetchAbsenceReports).not.toHaveBeenCalled();
     expect(fetchFamilySchedule).not.toHaveBeenCalled();
+  });
+});
+
+describe('the view among the pupil’s tabs', () => {
+  it('is a route and no tab of its own', async () => {
+    mockTabs.length = 0;
+    await render(StudentLayout);
+    expect(mockTabs.filter((tab) => tab.options?.href !== null).map((tab) => tab.name)).toEqual(['schedule', 'notifications', 'settings']);
+    expect(mockTabs.map((tab) => tab.name)).toContain('absence');
+    expect(AbsenceRoute).toBe(StudentAbsenceScreen);
+  });
+});
+
+describe('what the pupil is shown and told', () => {
+  it('has a title said as a heading, and rows that are the report and its button and nothing else', async () => {
+    jest.mocked(fetchAbsenceReports).mockResolvedValue([report('r1', '2099-01-02', true), report('r2', '2099-01-03', false)]);
+    await render();
+    const titles = tree.root.findAll((n) => isHostOf(n, 'Text') && textOf(n) === t('studentAbsence.title'));
+    expect(titles.filter((n) => n.props.accessibilityRole === 'header')).toHaveLength(1);
+    const all = texts(tree);
+    expect(all.slice(all.indexOf(t('guardian.reportsTitle')) + 1)).toEqual([
+      expect.stringContaining('2099-01-02'),
+      t('common.delete'),
+      expect.stringContaining('2099-01-03'),
+    ]);
+  });
+
+  it.each([
+    ['could not be sent', new Error('offline'), 'guardian.removeFailed'],
+    ['is gone already', new ApiError(404, 'refused', 'ABSENCE_REPORT_NOT_FOUND'), 'guardian.removeGone'],
+    ['is about a day that has passed', new ApiError(400, 'refused', 'REQUEST_NOT_VALID', { reason: 'PAST_ABSENCE_REPORTS_CANNOT_BE' }), 'guardian.removePast'],
+  ] as const)('is told when the withdrawal of a report %s, and the list is read again', async (_case, refusal, says) => {
+    jest.mocked(fetchAbsenceReports).mockResolvedValueOnce([report('r1', '2099-01-02', true)]);
+    jest.mocked(removeAbsenceReport).mockRejectedValue(refusal);
+    await render();
+    await press(t('common.delete'));
+    await answer(t('common.delete'));
+    expect(Alert.alert).toHaveBeenLastCalledWith(t('guardian.alertTitle'), t(says));
+    expect(fetchAbsenceReports).toHaveBeenCalledTimes(2);
+    expect(texts(tree)).toContain(t('guardian.reportsEmpty'));
+  });
+
+  it('cannot send twice while a report is on its way', async () => {
+    jest.mocked(reportAbsence).mockReturnValue(new Promise(() => undefined));
+    await render();
+    const [button] = pressables(t('guardian.submit'));
+    await act(async () => button!.props.onPress());
+    expect(button!.props.disabled).toBe(true);
+  });
+
+  it('keeps the latest answer when an earlier read lands after it', async () => {
+    let late!: (rows: AbsenceReportRow[]) => void;
+    jest.mocked(fetchAbsenceReports).mockReturnValueOnce(new Promise((resolve) => { late = resolve; }));
+    jest.mocked(fetchAbsenceReports).mockResolvedValue([report('new', '2099-01-03', true)]);
+    await render();
+    await act(async () => appState!('active'));
+    await settle();
+    await act(async () => late([report('old', '2099-01-02', true)]));
+    await settle();
+    expect(texts(tree).filter((text) => text.startsWith('2099-01-0'))).toEqual([expect.stringContaining('2099-01-03')]);
   });
 });
 

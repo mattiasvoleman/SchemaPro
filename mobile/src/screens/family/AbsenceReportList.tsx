@@ -1,9 +1,13 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { Alert, Text, TouchableOpacity, View } from 'react-native';
 import { makeStyles } from '../../theme/ThemeContext';
 import { useI18n } from '../../context/LocaleContext';
-import { mayWithdraw, removeAbsenceReport } from '../../services/absenceReports';
+import { formatDate } from '../../i18n/format';
+import { mayWithdraw, removeAbsenceReport, removeErrorKey } from '../../services/absenceReports';
 import type { AbsenceReportRow } from '../../types';
+
+/** How many are shown before the reader asks for the rest. */
+const SHOWN = 30;
 
 export interface AbsenceReportListProps {
   readonly reports: readonly AbsenceReportRow[];
@@ -12,32 +16,53 @@ export interface AbsenceReportListProps {
   todayFor(studentId: string): string;
   /** The name a row is about; absent where every row is the reader's own. */
   readonly nameOf?: (studentId: string) => string;
-  /** A report was taken back. */
+  /** A report was taken back, or the gateway would not: the list is read again. */
   onRemoved(): Promise<unknown>;
 }
 
 /** What has been reported, newest day first, with a way to take back what the gateway lets the reader take back. */
 export function AbsenceReportList({ reports, me, todayFor, nameOf, onRemoved }: AbsenceReportListProps): React.JSX.Element {
   const styles = useStyles();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const [removing, setRemoving] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
+  // One at a time, until the list has been read again: a second yes sends nothing.
+  const inFlight = useRef(false);
 
   const remove = useCallback(
     async (id: string) => {
+      if (inFlight.current) return;
+      inFlight.current = true;
+      setRemoving(id);
       try {
-        await removeAbsenceReport(id);
-      } catch {
-        Alert.alert(t('guardian.alertTitle'), t('guardian.reportFailed'));
-        return;
+        await removeAbsenceReport(id).catch((error: unknown) => Alert.alert(t('guardian.alertTitle'), t(removeErrorKey(error))));
+        // Also after a refusal: the report may be gone, or its day past.
+        await onRemoved();
+      } finally {
+        inFlight.current = false;
+        setRemoving(null);
       }
-      await onRemoved();
     },
     [onRemoved, t],
   );
 
+  const dayOf = (report: AbsenceReportRow): string => formatDate(report.date.slice(0, 10), locale);
+  const askToRemove = (report: AbsenceReportRow): void => {
+    const date = dayOf(report);
+    Alert.alert(
+      nameOf ? t('guardian.deleteTitle', { name: nameOf(report.studentId), date }) : t('studentAbsence.deleteTitle', { date }),
+      t(nameOf ? 'guardian.deleteBody' : 'studentAbsence.deleteBody'),
+      [
+        { text: t('common.cancel'), style: 'cancel' },
+        { text: t('common.delete'), style: 'destructive', onPress: () => void remove(report.id) },
+      ],
+    );
+  };
+
   if (reports.length === 0) return <Text style={styles.empty}>{t('guardian.reportsEmpty')}</Text>;
   return (
     <>
-      {reports.map((report) => (
+      {(all ? reports : reports.slice(0, SHOWN)).map((report) => (
         <View key={report.id} style={styles.row}>
           <View style={styles.info}>
             {nameOf ? <Text style={styles.name}>{nameOf(report.studentId)}</Text> : null}
@@ -58,14 +83,26 @@ export function AbsenceReportList({ reports, me, todayFor, nameOf, onRemoved }: 
           {mayWithdraw(report, me, todayFor(report.studentId)) ? (
             <TouchableOpacity
               accessibilityRole="button"
-              accessibilityLabel={t('guardian.deleteA11y')}
-              onPress={() => void remove(report.id)}
+              accessibilityLabel={
+                nameOf
+                  ? t('guardian.deleteA11y', { name: nameOf(report.studentId), date: dayOf(report) })
+                  : t('studentAbsence.deleteA11y', { date: dayOf(report) })
+              }
+              accessibilityState={{ disabled: removing !== null, busy: removing === report.id }}
+              disabled={removing !== null}
+              onPress={() => askToRemove(report)}
+              style={[styles.delete, removing !== null && styles.disabled]}
             >
               <Text style={styles.deleteText}>{t('common.delete')}</Text>
             </TouchableOpacity>
           ) : null}
         </View>
       ))}
+      {!all && reports.length > SHOWN ? (
+        <TouchableOpacity accessibilityRole="button" onPress={() => setAll(true)} style={styles.more}>
+          <Text style={styles.moreText}>{t('guardian.showAllReports', { count: reports.length })}</Text>
+        </TouchableOpacity>
+      ) : null}
     </>
   );
 }
@@ -87,5 +124,10 @@ const useStyles = makeStyles((c) => ({
   info: { flexShrink: 1 },
   name: { color: c.text, fontWeight: '600' },
   meta: { color: c.textMuted, fontSize: 12, marginTop: 2 },
+  // 44 to touch, and the row no taller for it.
+  delete: { minHeight: 44, minWidth: 44, marginVertical: -10, marginLeft: 8, justifyContent: 'center', alignItems: 'flex-end' },
+  disabled: { opacity: 0.5 },
   deleteText: { color: c.danger, fontWeight: '600' },
+  more: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 16 },
+  moreText: { color: c.text, fontWeight: '600', textDecorationLine: 'underline' },
 }));

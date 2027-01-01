@@ -42,7 +42,8 @@ export function StudentAbsenceScreen(): React.JSX.Element {
   const router = useRouter();
   const pupilId = authState.teacherId;
   const ofAge = authState.ofAge === true;
-  // Today as the school says it, with the pupil's week; undefined until it has, and the phone's own day then.
+  // Today as the school last said it, with the pupil's week; undefined until it has, and the phone's own day then. A week
+  // that could not be read leaves it: a day that has passed since is refused, while the phone's may be another day abroad.
   const [schoolToday, setSchoolToday] = useState<string | undefined>(undefined);
   // Null: not read, or the last read failed.
   const [reports, setReports] = useState<AbsenceReportRow[] | null>(null);
@@ -58,7 +59,7 @@ export function StudentAbsenceScreen(): React.JSX.Element {
     const mine = ++asked.current;
     const [week, own] = await Promise.allSettled([fetchFamilySchedule(pupilId, null), fetchAbsenceReports()]);
     if (mine !== asked.current) return;
-    setSchoolToday(week.status === 'fulfilled' ? week.value.today : undefined);
+    if (week.status === 'fulfilled') setSchoolToday(week.value.today);
     setReports(own.status === 'fulfilled' ? own.value.filter((report) => report.studentId === pupilId) : null);
     setFailed(own.status === 'rejected');
     setIsLoading(false);

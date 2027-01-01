@@ -59,7 +59,7 @@ import { DateButton } from '../../components/DateButton';
 import { TimeButton } from '../../components/TimeButton';
 import { ApiError } from '../../services/api';
 import { fetchChildren } from '../../services/children';
-import { fetchAbsenceReports, reportAbsence } from '../../services/absenceReports';
+import { fetchAbsenceReports, removeAbsenceReport, reportAbsence } from '../../services/absenceReports';
 import { DEFAULT_LEAVE_POLICY, fetchLeavePolicy, fetchLeaveRequests, requestLeave } from '../../services/leaveRequests';
 import { GuardianHomeScreen } from './GuardianHomeScreen';
 import { LeaveRequestsScreen } from './LeaveRequestsScreen';
@@ -217,7 +217,7 @@ describe('GuardianHomeScreen', () => {
     /** The date of each report that has a button to take it back, as the row shows it. */
     function withdrawableDates(root: Tree): string[] {
       const meta = /^(\d{4}-\d{2}-\d{2}) · /;
-      const buttons = root.root.findAll((n) => isHost(n) && n.props.accessibilityLabel === t('guardian.deleteA11y'));
+      const buttons = root.root.findAll((n) => isHost(n) && /^Ta bort anmälan för /.test(n.props.accessibilityLabel ?? ''));
       return buttons.map((button) => {
         const row = ancestors(button).find((a) => a.findAll((n) => isHostOf(n, 'Text') && meta.test(textOf(n))).length > 0)!;
         return meta.exec(textOf(row.find((n) => isHostOf(n, 'Text') && meta.test(textOf(n)))))![1]!;
@@ -253,6 +253,11 @@ describe('GuardianHomeScreen', () => {
       // Once as a chip of the form, once on the report.
       expect(words.filter((word) => word === 'Ella Svensson, 7B')).toHaveLength(2);
       expect(words.filter((word) => word === 'Ella Svensson, 7A')).toHaveLength(1);
+      // The button, and the question before anything is taken back, say which child and day.
+      const button = tree.root.find((n) => isHost(n) && n.props.accessibilityLabel === 'Ta bort anmälan för Ella Svensson, 7B, 1 januari 2099');
+      await act(async () => [button, ...ancestors(button)].find((n) => typeof n.props.onPress === 'function')!.props.onPress());
+      expect(Alert.alert).toHaveBeenLastCalledWith('Ta bort anmälan för Ella Svensson, 7B, 1 januari 2099?', t('guardian.deleteBody'), expect.anything());
+      expect(removeAbsenceReport).not.toHaveBeenCalled();
     });
 
     it("follows the gateway's removable over the day when it has said one, whichever way it points", async () => {

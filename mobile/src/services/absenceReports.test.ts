@@ -1,6 +1,6 @@
 import { getAccessToken, getSupabase } from './supabase';
 import { ApiError } from './api';
-import { fetchAbsenceReports, mayWithdraw, removeAbsenceReport, reportAbsence, reportErrorKey } from './absenceReports';
+import { fetchAbsenceReports, mayWithdraw, removeAbsenceReport, removeErrorKey, reportAbsence, reportErrorKey } from './absenceReports';
 import type { AbsenceReportRow } from '../types';
 
 jest.mock('./supabase', () => ({ getAccessToken: jest.fn(), getSupabase: jest.fn() }));
@@ -48,7 +48,7 @@ beforeEach(() => {
 });
 
 describe('fetchAbsenceReports', () => {
-  it('asks the gateway, and shows the first 30 in the gateway’s order', async () => {
+  it('asks the gateway, and answers every report in the gateway’s order', async () => {
     // Newest day first, two reports on one day newest first: the order a
     // re-sort by date alone would be free to swap.
     const rows = [
@@ -65,9 +65,7 @@ describe('fetchAbsenceReports', () => {
       // Not kept by the phone's HTTP cache: a report can say that a child is ill.
       headers: { 'X-SchemaPro-Client': 'app', 'Cache-Control': 'no-store', Authorization: 'Bearer jwt-guardian' },
     });
-    expect(shown).toHaveLength(30);
-    expect(shown.map((row) => row.id)).toEqual(rows.slice(0, 30).map((row) => row.id));
-    expect(shown[0]).toEqual(rows[0]);
+    expect(shown).toEqual(rows);
     expect(getSupabase).not.toHaveBeenCalled();
   });
 
@@ -172,6 +170,16 @@ describe('removeAbsenceReport', () => {
       status: 400,
       message: 'Past absence reports cannot be removed.',
     });
+  });
+
+  it.each([
+    [404, { code: 'ABSENCE_REPORT_NOT_FOUND' }, 'guardian.removeGone'],
+    [400, { code: 'REQUEST_NOT_VALID', params: { reason: 'PAST_ABSENCE_REPORTS_CANNOT_BE' } }, 'guardian.removePast'],
+    [400, { code: 'REQUEST_NOT_VALID', params: { reason: 'OTHER' } }, 'guardian.removeFailed'],
+    [403, { code: 'ABSENCE_ONLY_REPORTER' }, 'guardian.removeFailed'],
+  ] as const)('says what a %i %o means for the reader', async (status, problem, says) => {
+    fetchMock.mockResolvedValue(answer(status, { message: 'refused', ...problem }));
+    expect(removeErrorKey(await removeAbsenceReport(REPORT).catch((error: unknown) => error))).toBe(says);
   });
 });
 
