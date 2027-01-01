@@ -114,6 +114,27 @@ function parseDay(value: string): Date | null {
   return Number.isNaN(day.getTime()) || toDateString(day) !== value ? null : day;
 }
 
+/**
+ * A whole day as people write it, as yyyy-mm-dd, or null: 2027-06-11, 2027-6-11, 20270611, 11/6 2027 and 11.6.2027. The day
+ * stands before the month when the year is last, in both languages, and the box then shows what was read. The year is
+ * never guessed.
+ *
+ * "2027-06-1" is refused though "2027-6-1" is read: with the month's zero there it is a date on its way to
+ * 2027-06-17, or one that has lost a digit.
+ */
+export function readDay(text: string): string | null {
+  const written = text.trim();
+  const yearFirst =
+    /^(\d{4})[-/.](\d\d?)[-/.](\d\d)$/.exec(written) ??
+    /^(\d{4})[-/.](\d)[-/.](\d)$/.exec(written) ??
+    /^((?:19|20)\d\d)(\d\d)(\d\d)$/.exec(written);
+  const dayFirst = /^(\d\d?)[/.](\d\d?)(?:[-/.] ?| )(\d{4})$/.exec(written);
+  const [, year, month, day] = yearFirst ?? (dayFirst ? ["", dayFirst[3], dayFirst[2], dayFirst[1]] : []);
+  if (!year || !month || !day) return null;
+  const iso = `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
+  return parseDay(iso) ? iso : null;
+}
+
 function startOfMonth(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), 1);
 }
@@ -209,13 +230,33 @@ export function DateField({
    * bound to `onChange` would have handed them exactly that.
    *
    * So the box shows the draft, and `onChange` fires only when the draft is a
-   * real date or has been cleared. The contract the eighteen call sites already
-   * rely on is unchanged, which is why none of them needed a guard rewritten.
+   * real date or has been cleared. The contract the call sites rely on is
+   * unchanged, which is why none of them needed a guard rewritten.
    */
   const [draft, setDraft] = React.useState(value);
+  /*
+   * What was typed and could not be read, said under the box until something
+   * else is typed or chosen. The box itself goes back to what the form holds
+   * (see onBlur), so without this a date written wrongly was gone without a
+   * word, and in a field that may be empty the form went on without one.
+   */
+  const [refused, setRefused] = React.useState<string | null>(null);
+  const refusedId = React.useId();
   // Re-synced when the value is changed from outside — picking a day in the
   // calendar, or a form being reset for a different row.
-  React.useEffect(() => setDraft(value), [value]);
+  React.useEffect(() => {
+    setDraft(value);
+    setRefused(null);
+  }, [value]);
+
+  /** Takes the day the box holds, or says that it holds none. True when there is nothing to say. */
+  const settle = (): boolean => {
+    const read = readDay(draft);
+    if (read !== null && read !== value) onChange(read);
+    const unread = read === null && draft.trim() !== "";
+    setRefused(unread ? draft.trim().slice(0, 30) : null);
+    return !unread;
+  };
   // The month and weekday names come from the ACTIVE locale, not from a string
   // in the catalog: twelve month names and seven weekday names translated by
   // hand is thirty-eight strings that Intl already has, in every language, with
@@ -356,6 +397,7 @@ export function DateField({
     // its own check, in onGridKeyDown, because that one IS reachable.
     const iso = toDateString(day);
     onChange(iso);
+    setRefused(null);
     setOpen(false);
     triggerRef.current?.focus();
   };
@@ -459,11 +501,22 @@ export function DateField({
           placeholder={t("placeholder")}
           value={draft}
           disabled={disabled}
-          aria-invalid={draft !== "" && parseDay(draft) === null ? true : undefined}
+          aria-invalid={refused !== null || (draft !== "" && readDay(draft) === null) ? true : undefined}
           onChange={(event) => {
             const next = event.target.value;
             setDraft(next);
-            if (next === "" || parseDay(next) !== null) onChange(next);
+            setRefused(null);
+            /*
+             * A date that begins with its year and lacks a zero waits for the box to be left: "2027-6-1" may be on its way to
+             * 2027-6-11, and "2027-1-11" is 2027-11-11 being changed to 2027-12-11. Taken at once, the box would be written
+             * over under the cursor.
+             */
+            const read = ISO_DATE.test(next) || !/^\d{4}\D/.test(next) ? readDay(next) : null;
+            if (next === "" || read !== null) onChange(read ?? "");
+          }}
+          // Enter sends the form the box is in: with the day in the box, or not at all while the box holds no day.
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !settle()) event.preventDefault();
           }}
           /*
            * Leaving the box shows what the form actually holds. Always, not
@@ -482,8 +535,12 @@ export function DateField({
            * which is why no call site guards against it. If a draft is really
            * the value, this assignment is a no-op.
            */
-          onBlur={() => setDraft(value)}
+          onBlur={() => {
+            settle();
+            setDraft(value);
+          }}
           {...aria}
+          aria-describedby={[aria["aria-describedby"], refused !== null && refusedId].filter(Boolean).join(" ") || undefined}
         />
         <button
           ref={triggerRef}
@@ -500,6 +557,11 @@ export function DateField({
           <CalendarDays className="size-4" />
         </button>
       </div>
+      {refused !== null ? (
+        <p id={refusedId} role="alert" className="mt-1 text-xs text-destructive">
+          {t("notADay", { text: refused })}
+        </p>
+      ) : null}
 
       {open ? (
         <DismissableLayer

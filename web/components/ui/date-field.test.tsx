@@ -2,7 +2,7 @@ import * as React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { DateField, hasTopLayer, placeCalendar } from "./date-field";
+import { DateField, hasTopLayer, placeCalendar, readDay } from "./date-field";
 import { Dialog, DialogContent, DialogTitle } from "./dialog";
 
 /*
@@ -45,6 +45,27 @@ const renderField = (props: Partial<Parameters<typeof DateField>[0]> = {}) => {
   return { onChange };
 };
 
+/** The field as a form holds it: what it reports comes back as its value. */
+const held = (start: string, describedBy?: string) => {
+  const onChange = vi.fn<(value: string) => void>();
+  const Form = () => {
+    const [value, setValue] = React.useState(start);
+    return (
+      <DateField
+        value={value}
+        onChange={(next) => {
+          onChange(next);
+          setValue(next);
+        }}
+        aria-label="Dag"
+        {...(describedBy ? { "aria-describedby": describedBy } : {})}
+      />
+    );
+  };
+  render(<Form />);
+  return { onChange, box: screen.getByRole("textbox"), user: userEvent.setup() };
+};
+
 const openCalendar = async () => {
   const user = userEvent.setup();
   await user.click(screen.getAllByRole("button", { name: /openCalendar/ })[0]!);
@@ -57,6 +78,56 @@ const weekColumn = (): string[] =>
     .getAllByRole("rowheader")
     .map((cell) => cell.textContent ?? "");
 const dayButtons = () => within(grid()).getAllByRole("button");
+
+describe("readDay", () => {
+  it.each([
+    ["2027-06-11", "2027-06-11"],
+    ["2027-6-11", "2027-06-11"],
+    ["2027-6-1", "2027-06-01"],
+    ["2027/06/11", "2027-06-11"],
+    ["2027.6.11", "2027-06-11"],
+    ["20270611", "2027-06-11"],
+    ["11/6 2027", "2027-06-11"],
+    ["1/6 2027", "2027-06-01"],
+    ["11/6-2027", "2027-06-11"],
+    ["11/6/2027", "2027-06-11"],
+    ["11.6.2027", "2027-06-11"],
+    ["11.6. 2027", "2027-06-11"],
+    ["  2027-06-11 ", "2027-06-11"],
+    ["29/2 2028", "2028-02-29"],
+  ])("reads %s", (text, iso) => {
+    expect(readDay(text)).toBe(iso);
+  });
+
+  it.each([
+    "",
+    " ",
+    // No year: it is not guessed.
+    "11/6",
+    "11/6 27",
+    "270611",
+    // A date on its way, or one that has lost a digit.
+    "2027-06-1",
+    "2027-11-1",
+    "2027-06",
+    "2027",
+    // On no calendar.
+    "2027-06-31",
+    "31/6 2027",
+    "29/2 2027",
+    "2027-13-01",
+    "6/13/2027",
+    "20271301",
+    // Eight digits that are no date, a phone number among them.
+    "11062027",
+    "070-1234567",
+    "11 juni 2027",
+    "2027-06-111",
+    "x2027-06-11",
+  ])("does not read %j", (text) => {
+    expect(readDay(text)).toBeNull();
+  });
+});
 
 describe("DateField", () => {
   describe("the week column", () => {
@@ -172,6 +243,8 @@ describe("DateField", () => {
 
       await user.tab();
       expect(box).toHaveValue("2026-08-17");
+      // And says that the fragment was not taken.
+      expect(screen.getByRole("alert")).toHaveTextContent("notADay(2026-08-1)");
     });
 
     it("reports a cleared field, which is how a date gets removed", async () => {
@@ -217,6 +290,130 @@ describe("DateField", () => {
       await user.type(screen.getByRole("textbox"), "2027-02-30");
 
       expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["2027-06-11", "2027-06-11"],
+      ["11/6 2027", "2027-06-11"],
+      ["11.6.2027", "2027-06-11"],
+      ["20270611", "2027-06-11"],
+    ])("takes %s as soon as it is whole, and shows it as the form holds it", async (typed, iso) => {
+      const { onChange, box, user } = held("");
+      await user.type(box, typed);
+      expect(onChange.mock.calls).toEqual([[iso]]);
+      expect(box).toHaveValue(iso);
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it.each([
+      ["2027-6-1", "leaving the box", "{Tab}", "2027-06-01"],
+      ["2027-6-1", "Enter", "{Enter}", "2027-06-01"],
+      ["2027-6-11", "leaving the box", "{Tab}", "2027-06-11"],
+      ["2027/06/11", "leaving the box", "{Tab}", "2027-06-11"],
+    ])("takes %s on %s, and not while more may come", async (typed, _what, key, iso) => {
+      const { onChange, box, user } = held("");
+      await user.type(box, typed);
+      expect(onChange).not.toHaveBeenCalled();
+      expect(box).not.toHaveAttribute("aria-invalid");
+      await user.keyboard(key);
+      expect(onChange.mock.calls).toEqual([[iso]]);
+      expect(box).toHaveValue(iso);
+    });
+
+    it("lets a month be changed inside the date, which passes through another day", async () => {
+      // 2027-11-11 without one digit is 2027-1-11. Taken at once, the box was written over and the 2 landed at its end.
+      const { onChange, box, user } = held("2027-11-11");
+      await user.type(box, "{Backspace}2", { initialSelectionStart: 7, initialSelectionEnd: 7 });
+      expect(box).toHaveValue("2027-12-11");
+      expect(onChange.mock.calls).toEqual([["2027-12-11"]]);
+    });
+
+    it("says what it could not read when the box is left, until something else is typed", async () => {
+      const { onChange, box, user } = held("", "hint");
+      await user.type(box, "11/6");
+      // Not while it is typed: the year may be on its way.
+      expect(screen.queryByRole("alert")).toBeNull();
+      await user.tab();
+
+      const said = screen.getByRole("alert");
+      expect(said).toHaveTextContent("notADay(11/6)");
+      expect(box).toHaveValue("");
+      expect(box).toHaveAttribute("aria-invalid", "true");
+      // Beside the caller's own hint, not instead of it.
+      expect(box).toHaveAttribute("aria-describedby", `hint ${said.id}`);
+      expect(onChange).not.toHaveBeenCalled();
+
+      await user.type(box, "2");
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(box).toHaveAttribute("aria-describedby", "hint");
+    });
+
+    it("quotes no more than thirty characters of what was pasted", async () => {
+      const { box, user } = held("");
+      await user.type(box, "x".repeat(200));
+      await user.tab();
+      expect(screen.getByRole("alert")).toHaveTextContent(`notADay(${"x".repeat(30)})`);
+    });
+
+    it("takes the word back when a day is picked in the calendar, the form's own included", async () => {
+      const { box, user } = held("2027-02-24");
+      await user.type(box, "{Backspace}");
+      await user.tab();
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: /openCalendar/ }));
+      await user.click(screen.getByRole("button", { name: "24 februari 2027" }));
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("takes the word back when the form sets another day", async () => {
+      const { rerender } = render(<DateField value="" onChange={vi.fn()} aria-label="Dag" />);
+      const user = userEvent.setup();
+      await user.type(screen.getByRole("textbox"), "nej");
+      await user.tab();
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+      rerender(<DateField value="2027-02-24" onChange={vi.fn()} aria-label="Dag" />);
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getByRole("textbox")).toHaveValue("2027-02-24");
+    });
+
+    it("does not let Enter send the form while the box holds no day, and sends the day it can read", async () => {
+      const sent: string[] = [];
+      const Form = () => {
+        const [value, setValue] = React.useState("");
+        return (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              sent.push(value);
+            }}
+          >
+            <DateField value={value} onChange={setValue} aria-label="Dag" />
+            <button type="submit">Spara</button>
+          </form>
+        );
+      };
+      render(<Form />);
+      const user = userEvent.setup();
+      const box = screen.getByRole("textbox");
+      await user.type(box, "2027-06-31{Enter}");
+      expect(sent).toEqual([]);
+      expect(screen.getByRole("alert")).toHaveTextContent("notADay(2027-06-31)");
+      // What was typed stays to be corrected while the box has the focus.
+      expect(box).toHaveValue("2027-06-31");
+
+      await user.clear(box);
+      await user.type(box, "2027-6-1{Enter}");
+      expect(sent).toEqual(["2027-06-01"]);
+
+      // An empty field is the form's own matter.
+      await user.clear(box);
+      await user.keyboard("{Enter}");
+      expect(sent).toEqual(["2027-06-01", ""]);
+
+      // A press on the button leaves the box first, so the form has the day by the time it is sent.
+      await user.type(box, "2027-6-4");
+      await user.click(screen.getByRole("button", { name: "Spara" }));
+      expect(sent.at(-1)).toBe("2027-06-04");
     });
 
     it("hands back a picked day, closes, and returns focus", async () => {
