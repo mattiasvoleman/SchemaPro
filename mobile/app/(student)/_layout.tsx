@@ -4,7 +4,7 @@ import { useI18n } from '../../src/context/LocaleContext';
 import { useTabScreenOptions } from '../../src/screens/tabScreenOptions';
 import { TabGlyph } from '../../src/screens/TabGlyph';
 
-/** Student shell — personal schedule, notifications, settings. */
+/** Student shell — personal schedule, own attendance, notifications, settings. */
 export default function StudentLayout(): React.JSX.Element {
   const { t } = useI18n();
   const screenOptions = useTabScreenOptions();
@@ -17,6 +17,13 @@ export default function StudentLayout(): React.JSX.Element {
         options={{
           title: t('tabs.schedule'),
           tabBarIcon: ({ color, focused }) => <TabGlyph glyph="▦" color={color} focused={focused} />,
+        }}
+      />
+      <Tabs.Screen
+        name="attendance"
+        options={{
+          title: t('tabs.attendance'),
+          tabBarIcon: ({ color, focused }) => <TabGlyph glyph="✓" color={color} focused={focused} />,
         }}
       />
       {/* A pupil of age's own absence report, opened from the schedule and not a tab of its own. */}

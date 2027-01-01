@@ -446,7 +446,9 @@
       "VERSION_NAME_INVALID": "Versionen behöver ett namn som syns och som inte har några styrtecken.",
       "VERSION_SNAPSHOT_INVALID": "Versionen går inte att läsa: innehållet är skadat. Välj en annan version.",
       "WORK_RULES_TEACHERS_ONLY": "En arbetstid hör till en lärare. Elever och vårdnadshavare undervisar inte.",
-      "WORK_RULE_DAY_IS_PLANNED": "Dagstaket och den önskade lediga dagen sätts av en administratör som planerar."
+      "WORK_RULE_DAY_IS_PLANNED": "Dagstaket och den önskade lediga dagen sätts av en administratör som planerar.",
+      "STUDENT_CLASS_YEAR_NOT_OPEN": "Eleven kan bara läggas i en klass i det aktiva läsåret eller i det som följer närmast.",
+      "STUDENT_HAS_CLASS_THIS_YEAR": "Eleven går i en klass i år och flyttas till nästa års klass vid läsårsskiftet."
     },
     "problemNetwork": "Servern gick inte att nå. Kontrollera anslutningen och försök igen.",
     "problemSignedOut": "Din inloggning har gått ut. Logga in igen.",
@@ -856,7 +858,7 @@
   "intake": {
     "title": "Vad kom in",
     "subtitle": "Vad skolans grunddata innehåller, och vad som saknas för att Generera ska kunna köra",
-    "intro": "Sidan räknar det som finns i skolan under det aktiva läsåret och ändrar ingenting. Ett läsår som planeras inför nästa termin räknas inte här: dess poster och klasser prövas på Generera-sidan när du väljer det läsåret. Den säger inte att en vecka går att lägga: det kan bara Kontrollera veckan på Generera-sidan svara på, och bara ibland.",
+    "intro": "Sidan räknar det som finns i skolan under det aktiva läsåret och ändrar ingenting. Finns läsåret efter kan du välja det och se vad läsårsskiftet ger inför nästa termin: klasserna med sina elever och vad som saknas. Den säger inte att en vecka går att lägga: det kan bara Kontrollera veckan på Generera-sidan svara på, och bara ibland.",
     "year": "Aktivt läsår: {name}",
     "loadFailed": "Det som kom in kunde inte hämtas",
     "loadFailedHint": "Inga siffror visas, eftersom en tom lista inte ska läsas som en skola utan grunddata. Ladda om sidan.",
@@ -957,6 +959,10 @@
         "title": "{count, plural, one {# klass saknar} other {# klasser saknar}} årskurs",
         "hint": "En klass utan årskurs binds inte av ramtider och raster."
       },
+      "EMPTY_CLASSES": {
+        "title": "{count, plural, one {# klass får} other {# klasser får}} inga elever",
+        "hint": "Ingen elev är placerad i klassen och ingen flyttas upp i den. Placera eleverna under Personer, eller ta bort klassen."
+      },
       "CLASSES_WITHOUT_POSTS": {
         "title": "{count, plural, one {# klass nås} other {# klasser nås}} av ingen timplanspost",
         "hint": "Klassen har ingen post, ingen halva av den har en, och ingen av dess elever går i en grupp som har en. Då får den inga lektioner."
@@ -976,6 +982,10 @@
       "STUDENTS_WITHOUT_CLASS": {
         "title": "{count, plural, one {# elev tillhör} other {# elever tillhör}} ingen klass",
         "hint": "En elev utan klass får inget schema. Importen kan inte ge en klass i efterhand: sätt den under Personer."
+      },
+      "PUPILS_WITHOUT_PLACE": {
+        "title": "{count, plural, one {# elev får} other {# elever får}} ingen klass efter läsårsskiftet",
+        "hint": "Klassen de går i nu fortsätter inte i det läsåret. Förhandsvisningen av aktiveringen på Läsår säger vilka de är."
       },
       "TIMPLAN_MISSING": {
         "title": "{count, plural, one {En årskurs med klasser saknar} other {# årskurser med klasser saknar}} lokal timplan",
@@ -1034,7 +1044,14 @@
         "title": "Lärarnas egen sjukanmälan är av",
         "hint": "En lärare kan inte sjukanmäla sig själv i appen: frånvaron läggs in av en administratör. Den slås på bland inställningarna under Lärarfrånvaro."
       }
-    }
+    },
+    "introPrepared": "Sidan visar läsåret som det blir efter läsårsskiftet: nybörjarna som redan är placerade och eleverna som flyttas upp, klass för klass. Ingenting ändras. Lärare, salar och övriga uppgifter räknas som de är i dag.",
+    "yearPrepared": "Förberett läsår: {name}",
+    "yearChoice": "Läsår att visa",
+    "startingNext": "{count, plural, one {# elev är placerad} other {# elever är placerade}} i {year} och räknas inte i årets siffror.",
+    "classSizesTitle": "Klasserna efter läsårsskiftet",
+    "classSize": "{count, plural, one {# elev} other {# elever}}",
+    "newClass": "Ny klass"
   },
   "search": {
     "title": "Sök",
@@ -1373,6 +1390,7 @@
   },
   "groups": {
     "title": "Klasser",
+    "deletePlaced": "{count, plural, one {# elev som är placerad i klassen blir utan klass.} other {# elever som är placerade i klassen blir utan klass.}}",
     "subtitle": "Elevgrupper som schemaläggs tillsammans",
     "addGroup": "Lägg till klass",
     "editGroup": "Redigera klass",
@@ -1539,7 +1557,8 @@
     "detailsFailed": "Några uppgifter om personerna kunde inte hämtas",
     "detailsFailedHint": "Klass, grupper, tjänst eller arbetstid kan visas som — eller saknas, fast de finns. Inget har ändrats; ladda om sidan för att försöka igen.",
     "guardiansLoadFailed": "Elevens vårdnadshavare kunde inte hämtas",
-    "guardiansLoadFailedHint": "Ingen koppling har ändrats. Stäng och öppna igen för att försöka på nytt."
+    "guardiansLoadFailedHint": "Ingen koppling har ändrats. Stäng och öppna igen för att försöka på nytt.",
+    "nextYearClass": "Eleven börjar i {year}. Den som redan har konto, till exempel en vårdnadshavare med ett syskon på skolan, ser klassen direkt; andra när de bjuds in."
   },
   "requirements": {
     "title": "Timplansposter",
@@ -4888,7 +4907,8 @@
     "passCover": "Vikarie",
     "passHandedOver": "Vikarie tar passet",
     "passNoCover": "Utan ersättare",
-    "passesLoadFailed": "Dina rastvaktspass kunde inte hämtas. Lektionerna nedan stämmer; försök igen om en stund för passen."
+    "passesLoadFailed": "Dina rastvaktspass kunde inte hämtas. Lektionerna nedan stämmer; försök igen om en stund för passen.",
+    "upcomingClass": "Klass {className} från {date}. Schemat visas när skolan har öppnat det nya läsåret och publicerat schemat."
   },
   "teacherAttendance": {
     "title": "Närvaro",
@@ -5065,7 +5085,8 @@
       "emptyDay": "Inget på schemat.",
       "emptyWeek": "Inget på schemat den här veckan.",
       "topic": "Ämne",
-      "homework": "Läxa"
+      "homework": "Läxa",
+      "upcomingClass": "Klass {className} från {date}. Schemat visas när skolan har öppnat det nya läsåret och publicerat schemat."
     },
     "loadFailed": "Dina barn kunde inte hämtas",
     "loadFailedHint": "Inga anmälningar eller ansökningar har ändrats. Ladda om sidan om en stund.",
@@ -5634,6 +5655,7 @@
       "INVALID_RECORD": "En post i registret hade inte rätt form och lästes inte.",
       "PERSON_RECORD_INVALID": "Registret skickade personen, men posten hade inte rätt form. Personen avaktiveras inte för det; rätta posten i registret.",
       "ROSTER_HAS_INVALID_RECORDS": "Någon post i registret kunde inte läsas, så frånvaron kan bero på den. Avaktiveringen görs bara om du väljer den.",
+      "ABSENT_BUT_PLACED_NEXT_YEAR": "Eleven, eller vårdnadshavarens barn, är placerad i en klass i nästa läsår och finns inte i registret i dag. Avaktiveringen görs bara om du väljer den.",
       "SS12000_LOOKUP_REFUSED": "Registret nekade uppslag av personer; vårdnadshavare och andra som bara nämns lästes inte.",
       "PERSON_NOT_YET_ENROLLED": "Eleven börjar senare och läggs in när inskrivningen börjar gälla.",
       "PERSON_ADULT_DATE_SET_BY_HAND": "Dagen eleven blir myndig är satt för hand och skiljer sig från registret. Den står kvar tills du väljer registrets; nattens synk ändrar den inte.",
@@ -5662,6 +5684,7 @@
       "GROUP_DELETED_AT_SOURCE": "Gruppen är borttagen i registret. Den står kvar i Rastra Schema.",
       "MEMBERSHIP_MULTIPLE_CLASSES": "Eleven står i flera klasser i registret.",
       "MEMBERSHIP_CLASS_NOT_LINKED": "Klassen är inte kopplad till Rastra Schema ännu.",
+      "MEMBERSHIP_PLACED_NEXT_YEAR": "Eleven är placerad i en klass i nästa läsår och flyttas inte före aktiveringen.",
       "MEMBERSHIP_ENDED_AT_SOURCE": "Medlemskapet har upphört i registret. En synk tar aldrig bort det; ta bort det för hand om det ska bort.",
       "RESPONSIBLE_NOT_PROVISIONED": "Vårdnadshavaren finns inte i Rastra Schema.",
       "RESPONSIBLE_ENDED_AT_SOURCE": "Registret anger inte längre vårdnadshavaren för barnet. En synk tar aldrig bort kopplingen.",
@@ -5819,7 +5842,17 @@
     "withoutAddress": "{count, plural, one {# elev har ingen e-postadress i filen och skapas utan inloggning.} other {# elever har ingen e-postadress i filen och skapas utan inloggning.}} De syns i listor, närvaro och schema. En senare fil med adressen lägger den på eleven med samma förnamn, efternamn och klass.",
     "createdWithoutAddress": "{count, plural, one {# elev skapades utan e-postadress.} other {# elever skapades utan e-postadress.}} De kan inte bjudas in förrän en adress finns: ge dem en under Personer, eller läs in en fil med adresserna.",
     "rejectedByServer": "Servern tog inte emot filen, eftersom en cell har ett värde som inte går att spara. Inget importerades. Jämför filen med mallen.",
-    "postsNeedDecider": "Filen anger tjänst (tjänst %, nedsättning, avtal eller signatur), och en tjänst skriver bara rektor eller en fullständig administratör. Välj bort de kolumnerna ovan, eller be rektor läsa in filen."
+    "postsNeedDecider": "Filen anger tjänst (tjänst %, nedsättning, avtal eller signatur), och en tjänst skriver bara rektor eller en fullständig administratör. Välj bort de kolumnerna ovan, eller be rektor läsa in filen.",
+    "yearLabel": "Läsår att lägga eleverna i",
+    "nextYearTitle": "Eleverna börjar i {year}",
+    "nextYearBody": "Konton som redan finns, till exempel en vårdnadshavare med ett syskon på skolan, ser klassen direkt; andra när de bjuds in. Årets klasslistor och schema ändras inte.",
+    "sameNameTitle": "{count, plural, one {# namn finns redan i årets klasser} other {# namn finns redan i årets klasser}}. Är det samma elev ska raden tas bort: hen flyttas vid läsårsskiftet.",
+    "sameName": "Rad {row}: {name} går i {className} i år.",
+    "sameNamePlacedTitle": "{count, plural, one {# namn är redan placerat i {year}} other {# namn är redan placerade i {year}}}. Är det samma elev ska raden tas bort: hen finns redan.",
+    "sameNamePlaced": "Rad {row}: {name} är placerad i {className} ({year}).",
+    "placementTitle": "Klass och läsår per rad",
+    "placementRow": "Rad {row}: {name} → {className}, {year}",
+    "placementRowNoClass": "Rad {row}: {name} → ingen klass, {year}"
   },
   "grades": {
     "grade": "{grade, plural, =0 {Förskoleklass} other {Åk #}}"
@@ -6048,11 +6081,27 @@
     "noYearTitle": "Inget aktivt läsår",
     "noYearHint": "Frågorna ställs till ett läsårs grundschema. Skapa och aktivera läsåret först, så finns det ett schema att fråga.",
     "noYearAction": "Till läsåren",
+    "week": {
+      "label": "En dag i veckan som ska räknas",
+      "number": "Vecka {week}.",
+      "hint": "Lektioner har datum i det här läsåret. Håltimmarna räknar de lektioner vars datum gäller vecka {week}.{parity, select, yes { Udda och jämna veckor visas var för sig.} other {}} Ledig tid och Vem är ledig räknar hela läsåret om du inte kryssar i rutan: en tid de då visar som ledig är ledig varje vecka den är märkt för.",
+      "only": "Bara vecka {week}",
+      "inAnswer": "(vecka {week})",
+      "generatorNote": "Siffran gäller vecka {week}. Generatorn väger läsårets delar efter hur många veckor de är, så dess siffra kan vara en annan.",
+      "generatorNoteParity": "Siffran är ett snitt av udda och jämna veckor i den delen av läsåret där vecka {week} ligger. Generatorn väger läsårets delar efter hur många veckor de är, så dess siffra kan vara en annan.",
+      "onlyChosen": "Bara den valda veckan",
+      "parityOdd": "Vecka {week} är udda",
+      "parityEven": "Vecka {week} är jämn",
+      "noDays": "Ingen vardag i vecka {week} ligger inom läsåret, så inget räknas.",
+      "dayOutside": "{day} vecka {week} ligger utanför läsåret, så ingen räknas upp."
+    },
     "planning": {
       "title": "Planeringstid och raster",
       "hint": "Lärarnas lediga tid under en vecka av grundschemat, räknad ur lektioner, rastvaktspass och uppdragens fasta tider.",
       "show": "Visa planeringstid och raster",
       "weekLabel": "En dag i veckan som ska räknas",
+      "weekLabelShared": "Vecka för planeringstid och håltimmar",
+      "sameAsTop": "Samma val som överst på sidan.",
       "weekOdd": "Vecka {week}, udda.",
       "weekEven": "Vecka {week}, jämn.",
       "compareLabel": "Jämför med en sparad version",
@@ -6122,7 +6171,53 @@
     "peopleFailed": "Lärarnas namn kunde inte hämtas, så passen visas utan namn. Ladda om sidan för att försöka igen.",
     "noAreasTitle": "Inga rastvaktsområden ännu",
     "noAreas": "Lägg till platserna skolan vaktar, till exempel skolgården, matsalen och korridoren. Sedan kan du lägga pass på dem.",
+    "proposal": {
+      "title": "Förslag på rastvakter",
+      "description": "Ingenting skrivs förrän du skapar passen. Ta bort krysset för det du hellre lägger själv.",
+      "loading": "Räknar fram ett förslag…",
+      "loadFailed": "Förslaget kunde inte hämtas.",
+      "nothing": "Det finns inga luckor framåt att fylla.",
+      "basisUppdrag": "Bara lärare med uppdraget Rastvakt föreslås, först den med mest kvar av uppdragets tid. Ingen får mer rastvakt i veckan än uppdraget säger.",
+      "basisAll": "Ingen lärare har uppdraget Rastvakt, så alla som undervisar tillfrågas, först den med minst rastvakt för sin tjänstgöringsgrad. Den som står i vikariepoolen utan tjänst tillfrågas inte.",
+      "rules": "Ingen föreslås under en lektion, en stängd tid eller ett annat pass, eller om lunchen då går förlorad, dagen får mer än fem timmar utan rast eller det inte går att hinna dit.",
+      "rows": "Föreslagna pass",
+      "row": "{day} {start}–{end}, {area}: {teacher}",
+      "dates": "{from} – {to}",
+      "whyRam": "{left} min kvar av uppdraget före passet",
+      "whyMinutes": "{minutes} min rastvakt i veckan före passet",
+      "none": "Ingen kan föreslås till någon av luckorna.",
+      "unfilled": "Utan förslag",
+      "unfilledRow": "{day} {start}–{end}, {area}: {missing, plural, one {en vakt saknas.} other {# vakter saknas.}}",
+      "stopped": "Av de tillfrågade: {list}.",
+      "noTeachers": "Ingen lärare kunde tillfrågas.",
+      "reasons": {
+        "LESSON": "{count} har lektion",
+        "PASS": "{count} har redan ett pass",
+        "OTHER_SCHOOL": "{count} är på en annan skola då",
+        "CLOSED": "{count} har stängd tid",
+        "AWAY": "{count} är borta de flesta av dagarna",
+        "LUNCH": "{count} skulle bli utan lunch",
+        "RAST": "{count} skulle få mer än fem timmar utan rast",
+        "TRAVEL": "{count} hinner inte dit eller därifrån",
+        "RAM": "{count} har inte tid kvar i uppdraget då"
+      },
+      "limit": "De första {count} passen skapas. Öppna förslaget igen för resten.",
+      "create": "{count, plural, one {Skapa ett pass} other {Skapa # pass}}",
+      "created": "{count, plural, one {Ett rastvaktspass skapades.} other {# rastvaktspass skapades.}}",
+      "undo": "Ångra",
+      "undone": "{count, plural, =0 {Inga pass togs bort.} one {Ett pass togs bort.} other {# pass togs bort.}}",
+      "kept": "{count, plural, one {Ett pass står kvar:} other {# pass står kvar:}}",
+      "keptRow": "{day} {start}–{end}, {area}: {teacher} – {reason, select, HAS_COVER {har ett beslut på vikarietavlan} other {har ändrats sedan det skapades}}",
+      "errors": {
+        "SUPERVISION_GAP_FILLED": "Inget pass skapades. {day} {start}–{end}, {area}: luckan har ändrats eller fyllts sedan förslaget hämtades. Förslaget är hämtat på nytt.",
+        "SUPERVISION_PROPOSAL_STALE": "Inget pass skapades. {day} {start}–{end}, {area}: passet går inte längre – {reason, select, LESSON {en lektion ligger i vägen} PASS {ett annat pass ligger i vägen} OTHER_SCHOOL {läraren är på en annan skola då} CLOSED {tiden är stängd} AWAY {läraren är borta de flesta av dagarna} LUNCH {ingen lunch skulle bli kvar} RAST {det blir mer än fem timmar utan rast} TRAVEL {läraren hinner inte dit eller därifrån} RAM {lärarens tid i uppdraget räcker inte} other {något har ändrats}}. Förslaget är hämtat på nytt.",
+        "SUPERVISION_TEACHER_INACTIVE": "Inget pass skapades. En av lärarna har avaktiverats. Förslaget är hämtat på nytt.",
+        "SUPERVISION_SHIFT_CLASH": "Inget pass skapades. Någon annan hann ge läraren ett pass på samma tid. Förslaget är hämtat på nytt.",
+        "SUPERVISION_SHIFT_LIMIT": "Inget pass skapades. Läsåret har nått sitt största antal rastvaktspass."
+      }
+    },
     "gaps": {
+      "propose": "Föreslå rastvakter",
       "title": "Raster utan rastvakt",
       "description": "Raster där färre lärare vaktar än området behöver, någon minut av rasten.",
       "none": "Varje rast har så många rastvakter som området behöver.",
@@ -7350,7 +7445,7 @@
     "moveStragglers": "Flytta kvarvarande elever",
     "deleteNamed": "Ta bort {name}",
     "deleteTitle": "Ta bort {name}?",
-    "deleteBody": "Läsåret tas bort med sina klasser, grupper, timplansposter, lov och klassregler. Det går bara så länge inga elever har sina klasser i det — före aktiveringen är det så en rullning ångras. Ingen elevs klasshistorik försvinner: ett kommande läsår har ingen förrän eleverna flyttas in i dess klasser. Det kan ta en stund om läsåret har många lektioner. Tar det för lång tid tas ingenting bort, och läsåret finns kvar.",
+    "deleteBody": "Läsåret tas bort med sina klasser, grupper, timplansposter, lov och klassregler. Det går bara så länge ingen elev har sin klass i det, så placerade nybörjare sätts först till Ingen klass. Före aktiveringen är det så en rullning ångras, och ingen elevs klasshistorik försvinner med den. Det kan ta en stund om läsåret har många lektioner. Tar det för lång tid tas ingenting bort, och läsåret finns kvar.",
     "deleteTimedOut": "Borttagningen tog längre tid än servern tillåter, så ingenting togs bort och läsåret finns kvar. Försök igen om en stund.",
     "deleted": "{name} togs bort.",
     "activationTitle": "Aktivera {name}",
@@ -7610,7 +7705,7 @@
       "ROLLOVER_PREVIEW_STALE": "Läsåret ändrades efter förhandsvisningen. Inget skapades — granska den nya förhandsvisningen och försök igen.",
       "ACTIVATION_PREVIEW_STALE": "Elevernas klasser ändrades efter förhandsvisningen. Ingen flyttades — granska igen.",
       "YEAR_NAME_TAKEN": "Det finns redan ett läsår med det namnet.",
-      "YEAR_HAS_HOME_PUPILS": "{pupils, plural, one {# elev har sin klass} other {# elever har sina klasser}} i läsåret{inactive, plural, =0 {} one {, varav # inaktiv} other {, varav # inaktiva}}. Flytta dem, eller aktivera ett läsår som tar över dem, innan läsåret tas bort.",
+      "YEAR_HAS_HOME_PUPILS": "{pupils, plural, one {# elev har sin klass} other {# elever har sina klasser}} i läsåret{inactive, plural, =0 {} one {, varav # inaktiv} other {, varav # inaktiva}}. Flytta dem under Personer (markera dem och välj Redigera), eller aktivera ett läsår som tar över dem, innan läsåret tas bort.",
       "YEAR_ACTIVATION_TOO_EARLY": "{year} pågår till och med {endDate}. Eleverna flyttas när det har slutat.",
       "YEAR_IS_SUPERSEDED": "{year} har efterträtts av {successor}, där {pupils, plural, one {# elev redan har sin klass} other {# elever redan har sina klasser}}.",
       "YEAR_ACTIVATION_HAS_MOVES": "{pupils, plural, one {# elev har} other {# elever har}} ännu inte flyttats in. Aktivera läsåret här, så visas och görs flytten.",
@@ -9116,6 +9211,8 @@
     "bulkCancelBody": "Klasserna och vårdnadshavarna får veta att lektionerna är inställda. Ingen anledning skickas.",
     "bulkUndoTitle": "Ångra {count} beslut?",
     "bulkUndoBody": "Lektionerna behöver vikarie igen. En inställd lektion hålls som vanligt, och en vikarie som inte längre behövs får veta det.",
+    "bulkSubstitute": "Vikarie … ({count})",
+    "bulkSubstituteLimit": "Högst {max} lektioner åt gången för en vikarie.",
     "bulkClear": "Avmarkera",
     "bulkDone": "{count, plural, one {# lektion uppdaterad} other {# lektioner uppdaterade}}",
     "unnotified": "Ändringen är gjord, men beskedet till klassen, vårdnadshavarna och lärarna gick inte iväg för {count, plural, one {en lektion eller ett rastvaktspass} other {# lektioner eller rastvaktspass}}. Berätta för dem på något annat sätt.",
@@ -9294,7 +9391,53 @@
     "failed": "Förslaget kunde inte räknas fram",
     "failedHint": "Ingen vikarie har tillsatts. Försök igen med Räkna om."
   },
+  "coverBulkSubstitute": {
+    "title": "Vikarie till {count, plural, one {# markerad lektion} other {# markerade lektioner}}",
+    "titleFor": "{name} som vikarie",
+    "body": "Välj vem som ska ta dem. Antalet säger hur många av lektionerna var och en kan ta, med samma regler som för en lektion i taget. Ingenting skrivs förrän du har sett raderna.",
+    "bodyRows": "Bara ibockade lektioner skrivs, alla eller ingen. En rad med en varning, eller där något redan är beslutat eller frågat, bockar du i själv. Var rad räknas med dem som är ibockade före den.",
+    "listLabel": "Möjliga vikarier",
+    "pool": "Vikarie i poolen",
+    "canTake": "kan ta {count} av {total}",
+    "counter": "{week, plural, one {# vikarielektion} other {# vikarielektioner}} den här veckan, {term} den här terminen",
+    "outOfReach": "{count, plural, one {En person} other {# personer}} kan inte ta någon av lektionerna.",
+    "empty": "Ingen kan ta någon av lektionerna.",
+    "loadFailed": "Det gick inte att räkna fram vikarier",
+    "rowsLabel": "Markerade lektioner",
+    "take": "Tillsätt på {lesson} för {absent}",
+    "absent": "Frånvarande: {name}",
+    "ok": "Går.",
+    "follows": "Följer med raden för {name}: det är samma lektion.",
+    "followsRefused": "Följer med raden för {name}, som inte går.",
+    "dropped": "{count, plural, one {En rad har fått en varning och är inte längre ibockad.} other {# rader har fått en varning och är inte längre ibockade.}}",
+    "warning": "Varning:",
+    "cannot": "Går inte:",
+    "current": {
+      "covered": "Har redan en vikarie: {name}. Ångra beslutet först om den ska bytas ut.",
+      "coveredSomeone": "Har redan en vikarie.",
+      "cancelled": "Är inställd.",
+      "coTeacher": "Den andra läraren håller lektionen.",
+      "supervised": "Är självstudier under tillsyn.",
+      "stale": "Beslutet om {name} gäller inte längre.",
+      "staleDecision": "Det tidigare beslutet gäller inte längre.",
+      "asked": "Förfrågan ute till {count, plural, one {en person} other {# personer}}. Tillsätter du här tas den tillbaka."
+    },
+    "counting": "Räknar om …",
+    "chosen": "{count} av {total} lektioner är ibockade.",
+    "another": "Välj någon annan",
+    "assign": "Tillsätt på {count, plural, one {# lektion} other {# lektioner}}",
+    "applied": "{name} är tillsatt på {count, plural, one {# lektion} other {# lektioner}}.",
+    "alreadyApplied": "{count, plural, one {Det var redan gjort: # lektion hade redan vikarien.} other {Det var redan gjort: # lektioner hade redan vikarien.}}",
+    "stale": "Något har ändrats sedan raderna räknades fram. Ingenting sparades; raderna räknas om.",
+    "timedOut": "Det tog längre tid än servern tillåter, så ingenting sparades. Försök igen, eller bocka ur några rader och tillsätt färre åt gången.",
+    "passes": "{count, plural, one {Ett rastvaktspass hos de frånvarande är öppet den här veckan.} other {# rastvaktspass hos de frånvarande är öppna den här veckan.}} Vikarien tar lektionerna, inte passen.",
+    "showPasses": "Visa passen"
+  },
   "coverErrors": {
+    "LESSON_NOT_FOUND": "Lektionen finns inte längre. Ladda om sidan.",
+    "CALENDAR_LESSON_COMPLETED": "Lektionen är redan genomförd.",
+    "SUBSTITUTE_NOT_ACTIVE_TEACHER": "Personen är inte en aktiv lärare.",
+    "COVER_NEW_WARNING": "Det har tillkommit en varning sedan du såg raderna. Ingenting sparades; läs raden och tillsätt igen.",
     "COVER_STALE": "Lektionen har ändrats sedan tavlan lästes. Läs om tavlan och försök igen.",
     "COVER_LESSON_HELD": "Lektionen har redan hållits och ändras inte.",
     "COVER_LESSON_STARTED": "Lektionen har redan börjat och kan inte ställas in. Tillsätt en vikarie eller välj självstudier under tillsyn.",
@@ -10937,7 +11080,8 @@
       "status": "Status",
       "active": "Aktiv",
       "inactive": "Inaktiv",
-      "statusHint": "En inaktiv elev finns kvar med sin historik."
+      "statusHint": "En inaktiv elev finns kvar med sin historik.",
+      "classHintNextYear": "Eleverna börjar i {year}, och konton som redan finns ser klassen direkt, andra när de bjuds in. En elev som går i en klass i år flyttas först vid läsårsskiftet."
     },
     "studentConsequences": {
       "memberships": "{count, plural, one {# medlemskap} other {# medlemskap}} i undervisningsgrupper",

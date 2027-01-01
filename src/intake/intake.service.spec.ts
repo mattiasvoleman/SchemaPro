@@ -26,13 +26,17 @@ function setup(
     roomTypes?: number;
     breaks?: number;
     shifts?: number;
+    /** The läsår after the active one, when the school has one. */
+    next?: object;
   } = {},
 ) {
   const tx: TxMock = createTxMock();
   const prisma = createPrismaMock(tx);
   const year = stand.year === undefined ? { id: YEAR, name: '2026/2027', isActive: true, gradeNumbering: 'NIOARIG' } : stand.year;
-  tx['academicYear']!['findFirst']!.mockResolvedValue(year);
-  tx['academicYear']!['count']!.mockResolvedValue(1);
+  tx['academicYear']!['findMany']!.mockResolvedValue([
+    ...(year ? [{ startDate: new Date('2026-08-17'), predecessorId: null, ...year }] : []),
+    ...(stand.next ? [stand.next] : []),
+  ]);
   tx['subject']!['count']!.mockResolvedValue(8);
   tx['room']!['count']!.mockResolvedValue(7);
   tx['rast']!['count']!.mockResolvedValue(2);
@@ -66,13 +70,43 @@ function setup(
   return { tx, service };
 }
 
+const NEXT = {
+  id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', name: '2027/2028', isActive: false, gradeNumbering: 'NIOARIG', startDate: new Date('2027-08-16'), predecessorId: YEAR,
+};
+
 describe('IntakeService.read', () => {
-  it('reads the school\'s active year, and no other: it takes no year', async () => {
-    const { tx, service } = setup();
-    await service.read(admin);
-    expect(tx['academicYear']!['findFirst']!.mock.calls).toHaveLength(1);
-    expect(tx['academicYear']!['findFirst']!.mock.calls[0]![0]).toMatchObject({ where: { isActive: true } });
-    expect(service.read.length).toBe(1);
+  it('reads the school\'s active year when none is asked for', async () => {
+    const { tx, service } = setup({ next: NEXT });
+    const view = await service.read(admin);
+    expect(view.year).toEqual({ id: YEAR, name: '2026/2027', isActive: true });
+    expect(view.choices).toEqual([
+      { id: YEAR, name: '2026/2027', isActive: true },
+      { id: NEXT.id, name: '2027/2028', isActive: false },
+    ]);
+    for (const call of tx['teachingRequirement']!['count']!.mock.calls) expect(call[0].where.academicYearId).toBe(YEAR);
+    // No projection is computed for a page about the active year.
+    expect(tx['user']!['findMany']).not.toHaveBeenCalled();
+  });
+
+  it('keeps next year\'s intake out of this year\'s pupils, and says how many are coming', async () => {
+    const { tx, service } = setup({ next: NEXT });
+    tx['user']!['count']!.mockImplementation(async (args: { where: { studentGroup?: unknown; AND?: unknown } }) =>
+      args.where.studentGroup ? 4 : 10,
+    );
+    const view = await service.read(admin);
+    expect(view.startingNextYear).toEqual({ count: 4, yearName: '2027/2028' });
+    const wheres = tx['user']!['count']!.mock.calls.map((call) => call[0].where);
+    expect(wheres).toContainEqual({
+      role: 'STUDENT',
+      isActive: true,
+      AND: [{ OR: [{ studentGroupId: null }, { studentGroup: { academicYearId: { notIn: [NEXT.id] } } }] }],
+    });
+  });
+
+  it('refuses a year that is neither the active one nor the one that follows it', async () => {
+    const { tx, service } = setup({ next: NEXT });
+    await expect(service.read(admin, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc')).rejects.toMatchObject({ status: 404 });
+    expect(tx['teachingRequirement']!['count']).not.toHaveBeenCalled();
   });
 
   it('answers a school with no active year as one with no year, and reads nothing of a year', async () => {

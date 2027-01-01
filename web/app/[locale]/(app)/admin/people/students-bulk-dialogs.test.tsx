@@ -326,6 +326,20 @@ describe("one pupil's row", () => {
     expect(select).toHaveAccessibleDescription("pupil.returnHalves");
   });
 
+  it("offers next year's class too, and says when the pupil starts instead of that they are listed", async () => {
+    const user = userEvent.setup();
+    const years = [YEARS[0]!, { ...YEARS[1]!, predecessorId: "year-1" }] as AcademicYear[];
+    const update = vi.fn().mockResolvedValue(undefined);
+    render(
+      <PupilDialog mode="return" person={pupil("st-6", "Bo", null, false)} groups={GROUPS} years={years} activeYearId="year-1" update={update} onMode={vi.fn()} onClose={vi.fn()} />,
+    );
+    const select = screen.getByRole("combobox", { name: "studentFields.class" });
+    await user.selectOptions(select, "g-next-8a");
+    expect(select).toHaveAccessibleDescription("nextYearClass(2027/2028)");
+    await user.click(screen.getByRole("button", { name: "pupil.returnConfirm" }));
+    expect(update).toHaveBeenCalledWith({ id: "st-6", isActive: true, studentGroupId: "g-next-8a" });
+  });
+
   it("speaks of the class lists alone for the class the pupil left", () => {
     one("return", PEOPLE[2]);
     expect(screen.getByRole("combobox", { name: "studentFields.class" })).toHaveAccessibleDescription("pupil.returnListed(Ida Berg)");

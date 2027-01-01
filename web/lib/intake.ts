@@ -29,6 +29,12 @@ export interface IntakeArea {
 
 export interface IntakeView {
   year: { id: string; name: string; isActive: boolean } | null;
+  /** The läsår that can be shown: the active one and, when there is one, the following. */
+  choices: { id: string; name: string; isActive: boolean }[];
+  /** On the active year's page: pupils already placed in the following year's classes. */
+  startingNextYear: { count: number; yearName: string } | null;
+  /** On the following year's page: its classes as the year change would leave them. */
+  classSizes: { name: string; gradeLevel: number | null; pupils: number; isNew: boolean }[];
   areas: IntakeArea[];
   /** The gaps there are, by level. `hard` is what stops Generera. */
   hard: number;
@@ -47,6 +53,7 @@ export interface GapOwner {
 
 const OWNER = {
   setup: { href: "/admin/setup", navKey: "setup" },
+  years: { href: "/admin/years", navKey: "years" },
   subjects: { href: "/admin/subjects", navKey: "subjects" },
   rooms: { href: "/admin/rooms", navKey: "rooms" },
   frameTimes: { href: "/admin/frame-times", navKey: "frameTimes" },
@@ -82,11 +89,13 @@ const OWNER_OF_GAP: Readonly<Record<string, GapOwner>> = {
   NO_SUPERVISION: OWNER.supervision,
   NO_CLASSES: OWNER.groups,
   CLASSES_WITHOUT_GRADE: OWNER.groups,
+  EMPTY_CLASSES: OWNER.groups,
   CLASSES_WITHOUT_POSTS: OWNER.requirements,
   TEACHING_GROUPS_WITHOUT_MEMBERS: OWNER.groups,
   NO_TEACHERS: OWNER.people,
   NO_STUDENTS: OWNER.people,
   STUDENTS_WITHOUT_CLASS: OWNER.people,
+  PUPILS_WITHOUT_PLACE: OWNER.years,
   TIMPLAN_MISSING: OWNER.timplan,
   TIMPLAN_NOT_DECIDED: OWNER.timplan,
   NO_REQUIREMENTS: OWNER.requirements,

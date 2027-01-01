@@ -1,8 +1,9 @@
 "use client";
 
 import { lazy, Suspense, useMemo, useState } from "react";
-import { useTranslations } from "next-intl";
-import type { FamilySchedule } from "@/lib/family-schedule";
+import { useLocale, useTranslations } from "next-intl";
+import { dayWithYear, type FamilySchedule } from "@/lib/family-schedule";
+import { Notice } from "@/components/ui/notice";
 import { useFamilySchedule } from "@/lib/guardian-schedule-queries";
 import { pupilWeekGrid } from "@/lib/pupil-week";
 import { sheetFromGrid } from "@/lib/print-sheet";
@@ -87,6 +88,7 @@ const OwnAbsence = lazy<React.ComponentType<OwnAbsenceProps>>(() =>
 export default function StudentSchedulePage() {
   const t = useTranslations("schedule");
   const tLunch = useTranslations("lunch");
+  const locale = useLocale();
   const { profile, school } = useProfile();
   const [weekStart, setWeekStart] = useState(() => startOfIsoWeek(new Date()));
   const fromDate = toDateString(weekStart);
@@ -114,6 +116,9 @@ export default function StudentSchedulePage() {
   return (
     <Page>
       <PageHeader title={t("title")} subtitle={t("subtitleStudent")} />
+      {data?.upcomingClass ? (
+        <Notice tone="neutral">{t("upcomingClass", { className: data.upcomingClass.name, date: dayWithYear(data.upcomingClass.from, locale) })}</Notice>
+      ) : null}
       {/* A failed read is said as one, under the week's own arrows, never
           drawn as an empty week. */}
       <WeekSchedule
