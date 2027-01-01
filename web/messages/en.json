@@ -1387,6 +1387,7 @@
   },
   "groups": {
     "title": "Classes",
+    "deletePlaced": "{count, plural, one {# pupil placed in the class is left without a class.} other {# pupils placed in the class are left without a class.}}",
     "subtitle": "Student groups that are scheduled together",
     "addGroup": "Add class",
     "editGroup": "Edit class",
@@ -4900,7 +4901,7 @@
     "passHandedOver": "A substitute takes it",
     "passNoCover": "Left uncovered",
     "passesLoadFailed": "Your break duties could not be loaded. The lessons below are right; try again in a while for the break duties.",
-    "upcomingClass": "Class {className} from {date}. The timetable appears when it is published."
+    "upcomingClass": "Class {className} from {date}. The timetable appears once the school has opened the new school year and published it."
   },
   "teacherAttendance": {
     "title": "Attendance",
@@ -5075,7 +5076,7 @@
       "emptyWeek": "Nothing on the schedule this week.",
       "topic": "Topic",
       "homework": "Homework",
-      "upcomingClass": "Class {className} from {date}. The timetable appears when it is published."
+      "upcomingClass": "Class {className} from {date}. The timetable appears once the school has opened the new school year and published it."
     },
     "loadFailed": "Your children could not be loaded",
     "loadFailedHint": "No reports or requests have changed. Reload the page in a moment.",
@@ -5639,6 +5640,7 @@
       "INVALID_RECORD": "A record in the register had the wrong shape and was not read.",
       "PERSON_RECORD_INVALID": "The register sent this person, but the record had the wrong shape. They are not deactivated for it; fix the record in the register.",
       "ROSTER_HAS_INVALID_RECORDS": "A record in the register could not be read, so the absence may come from it. The deactivation happens only if you choose it.",
+      "ABSENT_BUT_PLACED_NEXT_YEAR": "The pupil, or the guardian’s child, is placed in a class of the next school year and is not in the register today. The deactivation happens only if you choose it.",
       "SS12000_LOOKUP_REFUSED": "The register refused to look people up; guardians and others only named were not read.",
       "PERSON_NOT_YET_ENROLLED": "The pupil starts later and is added when the enrolment begins.",
       "PERSON_ADULT_DATE_SET_BY_HAND": "The day the pupil comes of age was set by hand and differs from the register. It stays until you pick the register's; the night's sync does not change it.",
@@ -5831,6 +5833,8 @@
     "nextYearBody": "Existing accounts, such as a guardian with a sibling at the school, see the class at once; others when they are invited. This year’s class lists and timetable do not change.",
     "sameNameTitle": "{count, plural, one {# name is already in this year’s classes} other {# names are already in this year’s classes}}. If it is the same pupil, remove the row: they move at the year change.",
     "sameName": "Row {row}: {name} is in {className} this year.",
+    "sameNamePlacedTitle": "{count, plural, one {# name is already placed in {year}} other {# names are already placed in {year}}}. If it is the same pupil, remove the row: they are already there.",
+    "sameNamePlaced": "Row {row}: {name} is placed in {className} ({year}).",
     "placementTitle": "Class and school year per row",
     "placementRow": "Row {row}: {name} → {className}, {year}",
     "placementRowNoClass": "Row {row}: {name} → no class, {year}"
@@ -7364,7 +7368,7 @@
     "moveStragglers": "Move remaining pupils",
     "deleteNamed": "Delete {name}",
     "deleteTitle": "Delete {name}?",
-    "deleteBody": "The year is deleted with its classes, groups, teaching requirements, holidays and class rules. This is possible only while no pupils have their classes in it — before activation, that is how a rollover is undone. No pupil's class history is lost: a coming year has none until pupils are moved into its classes. It can take a while if the year has many lessons. If it takes too long, nothing is deleted and the year stays.",
+    "deleteBody": "The year is deleted with its classes, groups, teaching requirements, holidays and class rules. This is possible only while no pupil has their class in it, so placed newcomers are first set to No class. Before activation, that is how a rollover is undone, and no pupil's class history is lost with it. It can take a while if the year has many lessons. If it takes too long, nothing is deleted and the year stays.",
     "deleteTimedOut": "The deletion took longer than the server allows, so nothing was deleted and the year is still there. Try again in a while.",
     "deleted": "{name} was deleted.",
     "activationTitle": "Activate {name}",

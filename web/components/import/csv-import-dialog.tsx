@@ -626,7 +626,8 @@ export function CsvImportDialog({
                         rows={preview.rows as unknown as Parameters<typeof StudentPlacementReview>[0]["rows"]}
                         rowNumbers={preview.rowNumbers}
                         yearName={targetYear.name}
-                        intoNextOf={intoFollowing ? activeYear.id : null}
+                        intoFollowing={intoFollowing}
+                        otherYear={intoFollowing ? activeYear : followingYear}
                       />
                     </Suspense>
                   ) : null}

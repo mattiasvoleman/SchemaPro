@@ -380,6 +380,19 @@ export default function GroupsPage() {
    */
   const deleteBody = (group: StudentGroup | null): string => {
     if (!group) return tCommon("deleteConfirmBody");
+    const placed = placedAhead(group);
+    return placed > 0 ? `${t("deletePlaced", { count: placed })} ${consequencesOf(group)}` : consequencesOf(group);
+  };
+
+  // Pupils placed in a class of a later läsår (next year's intake) are left without a class by its removal.
+  const placedAhead = (group: StudentGroup): number => {
+    const active = years.find((year) => year.isActive);
+    const own = years.find((year) => year.id === group.academicYearId);
+    if (!active || !own || !(own.startDate > active.startDate)) return 0;
+    return (people ?? []).filter((person) => person.role === "STUDENT" && person.studentGroupId === group.id).length;
+  };
+
+  const consequencesOf = (group: StudentGroup): string => {
     const halvesOf = (groups ?? []).filter((other) => other.halfOfId === group.id).map((half) => half.name);
     if (halvesOf.length > 0) {
       return `${t("halves.deleteClass", { halves: halvesOf.sort((a, b) => a.localeCompare(b, "sv")).join(", ") })} ${tCommon("deleteConfirmBody")}`;

@@ -1387,6 +1387,7 @@
   },
   "groups": {
     "title": "Klasser",
+    "deletePlaced": "{count, plural, one {# elev som är placerad i klassen blir utan klass.} other {# elever som är placerade i klassen blir utan klass.}}",
     "subtitle": "Elevgrupper som schemaläggs tillsammans",
     "addGroup": "Lägg till klass",
     "editGroup": "Redigera klass",
@@ -4900,7 +4901,7 @@
     "passHandedOver": "Vikarie tar passet",
     "passNoCover": "Utan ersättare",
     "passesLoadFailed": "Dina rastvaktspass kunde inte hämtas. Lektionerna nedan stämmer; försök igen om en stund för passen.",
-    "upcomingClass": "Klass {className} från {date}. Schemat visas när det är publicerat."
+    "upcomingClass": "Klass {className} från {date}. Schemat visas när skolan har öppnat det nya läsåret och publicerat schemat."
   },
   "teacherAttendance": {
     "title": "Närvaro",
@@ -5075,7 +5076,7 @@
       "emptyWeek": "Inget på schemat den här veckan.",
       "topic": "Ämne",
       "homework": "Läxa",
-      "upcomingClass": "Klass {className} från {date}. Schemat visas när det är publicerat."
+      "upcomingClass": "Klass {className} från {date}. Schemat visas när skolan har öppnat det nya läsåret och publicerat schemat."
     },
     "loadFailed": "Dina barn kunde inte hämtas",
     "loadFailedHint": "Inga anmälningar eller ansökningar har ändrats. Ladda om sidan om en stund.",
@@ -5639,6 +5640,7 @@
       "INVALID_RECORD": "En post i registret hade inte rätt form och lästes inte.",
       "PERSON_RECORD_INVALID": "Registret skickade personen, men posten hade inte rätt form. Personen avaktiveras inte för det; rätta posten i registret.",
       "ROSTER_HAS_INVALID_RECORDS": "Någon post i registret kunde inte läsas, så frånvaron kan bero på den. Avaktiveringen görs bara om du väljer den.",
+      "ABSENT_BUT_PLACED_NEXT_YEAR": "Eleven, eller vårdnadshavarens barn, är placerad i en klass i nästa läsår och finns inte i registret i dag. Avaktiveringen görs bara om du väljer den.",
       "SS12000_LOOKUP_REFUSED": "Registret nekade uppslag av personer; vårdnadshavare och andra som bara nämns lästes inte.",
       "PERSON_NOT_YET_ENROLLED": "Eleven börjar senare och läggs in när inskrivningen börjar gälla.",
       "PERSON_ADULT_DATE_SET_BY_HAND": "Dagen eleven blir myndig är satt för hand och skiljer sig från registret. Den står kvar tills du väljer registrets; nattens synk ändrar den inte.",
@@ -5831,6 +5833,8 @@
     "nextYearBody": "Konton som redan finns, till exempel en vårdnadshavare med ett syskon på skolan, ser klassen direkt; andra när de bjuds in. Årets klasslistor och schema ändras inte.",
     "sameNameTitle": "{count, plural, one {# namn finns redan i årets klasser} other {# namn finns redan i årets klasser}}. Är det samma elev ska raden tas bort: hen flyttas vid läsårsskiftet.",
     "sameName": "Rad {row}: {name} går i {className} i år.",
+    "sameNamePlacedTitle": "{count, plural, one {# namn är redan placerat i {year}} other {# namn är redan placerade i {year}}}. Är det samma elev ska raden tas bort: hen finns redan.",
+    "sameNamePlaced": "Rad {row}: {name} är placerad i {className} ({year}).",
     "placementTitle": "Klass och läsår per rad",
     "placementRow": "Rad {row}: {name} → {className}, {year}",
     "placementRowNoClass": "Rad {row}: {name} → ingen klass, {year}"
@@ -7364,7 +7368,7 @@
     "moveStragglers": "Flytta kvarvarande elever",
     "deleteNamed": "Ta bort {name}",
     "deleteTitle": "Ta bort {name}?",
-    "deleteBody": "Läsåret tas bort med sina klasser, grupper, timplansposter, lov och klassregler. Det går bara så länge inga elever har sina klasser i det — före aktiveringen är det så en rullning ångras. Ingen elevs klasshistorik försvinner: ett kommande läsår har ingen förrän eleverna flyttas in i dess klasser. Det kan ta en stund om läsåret har många lektioner. Tar det för lång tid tas ingenting bort, och läsåret finns kvar.",
+    "deleteBody": "Läsåret tas bort med sina klasser, grupper, timplansposter, lov och klassregler. Det går bara så länge ingen elev har sin klass i det, så placerade nybörjare sätts först till Ingen klass. Före aktiveringen är det så en rullning ångras, och ingen elevs klasshistorik försvinner med den. Det kan ta en stund om läsåret har många lektioner. Tar det för lång tid tas ingenting bort, och läsåret finns kvar.",
     "deleteTimedOut": "Borttagningen tog längre tid än servern tillåter, så ingenting togs bort och läsåret finns kvar. Försök igen om en stund.",
     "deleted": "{name} togs bort.",
     "activationTitle": "Aktivera {name}",
