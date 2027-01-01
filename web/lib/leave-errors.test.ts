@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
 import { NETWORK_FAILURE } from "@/lib/network-failure";
 import type { LeaveRequest } from "@/lib/types";
-import { lastLeaveDay, leaveActionError, leaveConsentError, leaveRequestError, leaveWithdrawError, lostLeaveAnswer } from "./leave-errors";
+import { LIST_WITHIN_MS, lastLeaveDay, leaveActionError, leaveConsentError, leaveRequestError, leaveWithdrawError, lostLeaveAnswer } from "./leave-errors";
 
 /**
  * What the leave forms say when the gateway refuses. A family's request has
@@ -130,7 +130,7 @@ describe("lostLeaveAnswer", () => {
 
   it("reads no list for an answer of the gateway's own, and says nothing of it", async () => {
     const reread = vi.fn(holding(row()));
-    for (const refusal of [new ApiError(400, "x", "LEAVE_REQUEST_TOO_LATE"), new ApiError(403, "x"), new ApiError(401, "Not authenticated."), new Error("boom")]) {
+    for (const refusal of [new ApiError(400, "x", "LEAVE_REQUEST_TOO_LATE"), new ApiError(403, "x"), new ApiError(401, "Not authenticated."), new ApiError(503, "busy", "DATABASE_BUSY")]) {
       expect(await lostLeaveAnswer(refusal, sent, "g-1", reread)).toBeNull();
     }
     expect(reread).not.toHaveBeenCalled();
@@ -140,6 +140,8 @@ describe("lostLeaveAnswer", () => {
     ["nothing at all", lost],
     ["a 500", new ApiError(500, "HTTP 500")],
     ["a 502 from a server on the way", new ApiError(502, "HTTP 502")],
+    ["an answer whose body broke off", new TypeError("network error")],
+    ["an answer that cannot be read", new SyntaxError("Unexpected token <")],
   ])("says what the list shows after %s", async (_what, error) => {
     expect(await lostLeaveAnswer(error, sent, "g-1", holding(row()))).toBe("arrived");
     expect(await lostLeaveAnswer(error, sent, "g-1", holding())).toBe("notListed");
@@ -159,6 +161,17 @@ describe("lostLeaveAnswer", () => {
     ["a request already decided", { status: "REJECTED" as const }],
   ])("does not take %s for the one that was sent", async (_what, over) => {
     expect(await lostLeaveAnswer(lost, sent, "g-1", holding(row(over)))).toBe("notListed");
+  });
+
+  it("does not wait for ever for a list that never comes", async () => {
+    vi.useFakeTimers();
+    try {
+      const said = lostLeaveAnswer(lost, sent, "g-1", () => new Promise<never>(() => undefined));
+      await vi.advanceTimersByTimeAsync(LIST_WITHIN_MS);
+      await expect(said).resolves.toBe("unknown");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not know where the list cannot be read, whatever was read before", async () => {

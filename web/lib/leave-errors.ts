@@ -125,6 +125,9 @@ export function leaveConsentError(
   return failureText(error, copy.fallback);
 }
 
+/** How long the list is waited for before a lost filing is said to be unknown. */
+export const LIST_WITHIN_MS = 15_000;
+
 /**
  * What became of a filing that got no answer of the gateway's own: nothing at all, or a 5xx, which a server on the way may have
  * given. The request may have reached the school, so the list is read before anything is said, and a second click does not file it
@@ -138,8 +141,16 @@ export async function lostLeaveAnswer(
   me: string,
   reread: () => Promise<{ data?: readonly LeaveRequest[]; isError: boolean }>,
 ): Promise<"arrived" | "notListed" | "unknown" | null> {
-  if (!(error instanceof ApiError) || (error.status < 500 && error.code !== NETWORK_FAILURE)) return null;
-  const read = await reread();
+  // An answer of the gateway's own: a refusal, or DATABASE_BUSY, which says that nothing was done. Anything else, a body that broke off or
+  // could not be read included, may have reached the school, as in the app (isUnanswered).
+  if (error instanceof ApiError && ((error.status < 500 && error.code !== NETWORK_FAILURE) || error.code === "DATABASE_BUSY")) return null;
+  // The web's calls have no time limit of their own, and react-query holds a read while the browser is offline.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const gaveUp = new Promise<{ data?: undefined; isError: true }>((resolve) => {
+    timer = setTimeout(() => resolve({ isError: true }), LIST_WITHIN_MS);
+  });
+  const read = await Promise.race([reread(), gaveUp]);
+  clearTimeout(timer);
   if (read.isError || !read.data) return "unknown";
   const listed = read.data.some(
     (leave) =>
