@@ -577,7 +577,7 @@ export async function ss12000SyncChecks(owner: Client, api: PrismaService, marke
           [pupilId, c7a.id, c7b.id],
         );
       // Every row that points at the pupil, by the catalogue's own foreign keys, and the pupil's own row: what a way of changing a pupil leaves, less the plan itself, the row ids and the
-      // moments (a time is a time whichever way wrote it) and the name the pupil has.
+      // moments (a time is a time whichever way wrote it), the name the pupil has and the register's id of the pupil.
       const pointing = await all<{ t: string; c: string }>(
         `SELECT DISTINCT k.conrelid::regclass::text AS t, a.attname::text AS c
            FROM pg_constraint k CROSS JOIN LATERAL unnest(k.conkey) AS n(attnum) JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = n.attnum
@@ -590,7 +590,7 @@ export async function ss12000SyncChecks(owner: Client, api: PrismaService, marke
         for (const { t, c } of [...pointing, { t: '"Users"', c: 'id' }]) {
           if (t === '"PupilChanges"') continue;
           const found = await all<{ row: string }>(
-            `SELECT (to_jsonb(x) - ARRAY['id', 'createdAt', 'updatedAt', 'recordedAt', 'authId', 'firstName', 'lastName', 'email', 'externalId'])::text AS row FROM ${t} x WHERE x."${c}" = $1::uuid`,
+            `SELECT (to_jsonb(x) - ARRAY['id', 'createdAt', 'updatedAt', 'recordedAt', 'authId', 'firstName', 'lastName', 'email', 'externalId', 'ss12000Id'])::text AS row FROM ${t} x WHERE x."${c}" = $1::uuid`,
             [pupilId],
           );
           for (const { row } of found) rows.push(`${t}.${c} ${row.split(pupilId).join('PUPIL').replace(/"\d{4}-\d\d-\d\dT[^"]*"/g, '"TIME"')}`);
@@ -693,7 +693,7 @@ export async function ss12000SyncChecks(owner: Client, api: PrismaService, marke
       let made = 0;
       const pupil = async () => {
         const { id } = await one<{ id: string }>(
-          `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "isActive", "studentGroupId", "updatedAt") VALUES ($1, $2, 'Historik', 'Provelev', 'STUDENT', true, $3, now()) RETURNING id`,
+          `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "studentGroupId", "updatedAt") VALUES ($1, $2, 'Historik', 'Provelev', 'STUDENT', gen_random_uuid(), true, $3, now()) RETURNING id`,
           [school.id, `historik-${(made += 1)}@ekskolan.example`, a],
         );
         await arrange(`UPDATE "StudentEnrollments" SET "validFrom" = ${today} - 30 WHERE "studentId" = $1`, [id]);
@@ -777,7 +777,7 @@ export async function ss12000SyncChecks(owner: Client, api: PrismaService, marke
         'a row with a passed day was put back to waiting',
       );
       const { id: planner } = await one<{ id: string }>(
-        `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "isActive", "updatedAt") VALUES ($1, $2, 'Planerar', 'Lärare', 'TEACHER', true, now()) RETURNING id`,
+        `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt") VALUES ($1, $2, 'Planerar', 'Lärare', 'TEACHER', gen_random_uuid(), true, now()) RETURNING id`,
         [school.id, 'planerar@ekskolan.example'],
       );
       await owner.query(`UPDATE "PupilChanges" SET "createdById" = $2 WHERE id = $1`, [row, planner]);
