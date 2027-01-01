@@ -1414,7 +1414,7 @@ export default function PeoplePage() {
       {pupil ? (
         <Suspense fallback={null}>
           <PupilDialog
-            key={`${pupil.mode}-${pupil.person.id}`}
+            key={pupil.person.id}
             mode={pupil.mode}
             person={pupil.person}
             groups={groups ?? []}

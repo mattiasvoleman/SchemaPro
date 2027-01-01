@@ -126,10 +126,12 @@ describe('LeaveService', () => {
       expect(prisma.withRls).not.toHaveBeenCalled();
     });
 
-    it('refuses a request about a pupil who has left, and writes nothing', async () => {
+    it('refuses a request about a pupil who has left, whoever files it, and writes nothing', async () => {
       arrange();
       tx.user.findUnique.mockResolvedValue({ schoolId: SCHOOL_ID, isActive: false });
-      await expect(service.createLeaveRequest(leaveDto() as never, guardianUser())).rejects.toMatchObject({ status: 409, response: { code: 'FAMILY_PUPIL_INACTIVE' } });
+      for (const user of [guardianUser(), testUser({ role: Role.SCHOOL_ADMIN, schoolId: SCHOOL_ID })]) {
+        await expect(service.createLeaveRequest(leaveDto() as never, user)).rejects.toMatchObject({ status: 409, response: { code: 'FAMILY_PUPIL_INACTIVE' } });
+      }
       expect(tx.leaveRequest.create).not.toHaveBeenCalled();
     });
 

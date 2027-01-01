@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { StudentRemovalConsequences } from "@/lib/bulk-api";
@@ -246,6 +247,31 @@ describe("one pupil's row", () => {
     one("delete", PEOPLE[2]);
     expect(await screen.findByRole("button", { name: "deleteCount(1)" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "pupil.endInstead" })).not.toBeInTheDocument();
+    // The bulk dialog's note sends the reader to Redigera's status, which one row's Redigera has not.
+    expect(screen.queryByText("studentConsequences.deactivateInstead")).not.toBeInTheDocument();
+  });
+
+  it("hands focus back to what opened the delete, also after Avsluta i stället", async () => {
+    dry(counts({ attendanceMarks: 1 }));
+    const Row = () => {
+      const [mode, setMode] = useState<PupilMode | null>(null);
+      return (
+        <>
+          <button type="button" onClick={() => setMode("delete")}>
+            row
+          </button>
+          {mode ? (
+            <PupilDialog mode={mode} person={PEOPLE[0]!} groups={GROUPS} years={YEARS} activeYearId="year-1" update={vi.fn()} onMode={setMode} onClose={() => setMode(null)} />
+          ) : null}
+        </>
+      );
+    };
+    const user = userEvent.setup();
+    render(<Row />);
+    await user.click(screen.getByRole("button", { name: "row" }));
+    await user.click(await screen.findByRole("button", { name: "pupil.endInstead" }));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "row" })).toHaveFocus());
   });
 
   it("ends by writing isActive false alone, and says so", async () => {

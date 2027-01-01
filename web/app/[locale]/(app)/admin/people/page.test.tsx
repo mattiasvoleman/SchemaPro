@@ -271,9 +271,18 @@ vi.mock("./students-bulk-dialogs", () => ({
       {ids.join(",")}
     </div>
   ),
-  PupilDialog: ({ mode, person, onClose }: { mode: string; person: { id: string }; onClose: () => void }) => (
+  PupilDialog: ({ mode, person, activeYearId, update, onMode, onClose }: {
+    mode: string;
+    person: { id: string };
+    activeYearId: string | null;
+    update: (body: { id: string; isActive: boolean }) => Promise<unknown>;
+    onMode: (mode: string) => void;
+    onClose: () => void;
+  }) => (
     <div role="dialog" aria-label={`pupil-${mode}`}>
-      {person.id}
+      {person.id} {activeYearId}
+      <button type="button" onClick={() => onMode("end")}>instead-pupil</button>
+      <button type="button" onClick={() => void update({ id: person.id, isActive: false })}>write-pupil</button>
       <button type="button" onClick={onClose}>close-pupil</button>
     </div>
   ),
@@ -412,6 +421,19 @@ describe("People page", () => {
     // The pupil's delete is the counting one, not the page's plain question.
     expect(await screen.findByRole("dialog", { name: "pupil-delete" })).toHaveTextContent("st-1");
     expect(screen.queryByText(/deleteConfirmTitle/)).not.toBeInTheDocument();
+  });
+
+  it("wires the pupil's dialog: the active year, Avsluta i stället and the write", async () => {
+    updatePerson.mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(<PeoplePage />);
+    const row = screen.getAllByRole("row").find((candidate) => candidate.textContent?.includes("alma@skolan.se"))!;
+    await user.click(within(row).getByRole("button", { name: "moreActionsFor(Alma Berg)" }));
+    await user.click(await screen.findByRole("menuitem", { name: "deleteNamed(Alma Berg)" }));
+    expect(await screen.findByRole("dialog", { name: "pupil-delete" })).toHaveTextContent("year-1");
+    await user.click(screen.getByRole("button", { name: "instead-pupil" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "pupil-end" })).getByRole("button", { name: "write-pupil" }));
+    expect(updatePerson).toHaveBeenCalledWith({ id: "st-1", isActive: false });
   });
 
   it("offers Börja igen, on the row, for a pupil who has left", async () => {

@@ -122,10 +122,15 @@ export function StudentsBulkDialogs({
  * The pupils' own accounts (notices, settings, devices, calendar feeds) are
  * read by no administrator, so they are named without a number, always, and
  * the list is never said to be all there is.
+ *
+ * `one` is the row's own dialog: the note that points to Redigera is about
+ * the ticked rows (the row's Redigera has no status), and this dialog offers
+ * Avsluta i stället itself.
  */
 export function describeStudentRemoval(
   t: (key: string, values?: Record<string, number>) => string,
   consequences: StudentRemovalConsequences,
+  { one = false }: { one?: boolean } = {},
 ): DeleteLines {
   const lines = (keys: (keyof StudentRemovalConsequences)[]) =>
     keys.filter((key) => consequences[key] > 0).map((key) => t(`studentConsequences.${key}`, { count: consequences[key] }));
@@ -148,7 +153,7 @@ export function describeStudentRemoval(
     loses: lines(["otherLinks"]),
     notes: [
       ...(consequences.fromSource > 0 ? [t("fromSource", { count: consequences.fromSource })] : []),
-      t("studentConsequences.deactivateInstead"),
+      ...(one ? [] : [t("studentConsequences.deactivateInstead")]),
     ],
     exhaustive: false,
   };
@@ -269,6 +274,9 @@ export function PupilDialog({
   // The class the pupil left, where it is still one of this läsår's; otherwise the reader chooses.
   const [chosen, setChosen] = useState(() => classes.find((option) => option.id === person.studentGroupId)?.id ?? "");
   const [saving, setSaving] = useState(false);
+  // The row's button that opened this, kept across Avsluta i stället: the second dialog opens as the first one's
+  // focused button goes, so DialogContent finds no opener of its own and focus would fall to the page.
+  const [opener] = useState(() => document.activeElement as HTMLElement | null);
 
   if (mode === "delete") {
     return (
@@ -277,7 +285,7 @@ export function PupilDialog({
         ids={[person.id]}
         nameOf={() => name}
         remove={remove.mutateAsync}
-        describe={(consequences) => describeStudentRemoval(t, consequences)}
+        describe={(consequences) => describeStudentRemoval(t, consequences, { one: true })}
         instead={(consequences) =>
           person.isActive && consequences.attendanceMarks + consequences.absenceReports + consequences.leaveRequests > 0
             ? { label: t("pupil.endInstead"), anyway: t("pupil.deleteAnyway"), onSelect: () => onMode("end") }
@@ -314,6 +322,11 @@ export function PupilDialog({
       <DialogContent
         className="max-w-md"
         closeDisabled={saving}
+        onCloseAutoFocus={(event) => {
+          if (!opener?.isConnected || opener === document.body) return;
+          event.preventDefault();
+          opener.focus();
+        }}
         onEscapeKeyDown={(event) => {
           if (saving) event.preventDefault();
         }}
