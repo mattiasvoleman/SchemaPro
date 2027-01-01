@@ -18,7 +18,7 @@ import { addDays, TODAY } from "./calendar";
 import { scbFileOf } from "./scb-file";
 import { delivered, loadReport, ownLoad, suggestTeachers, type LoadResponse } from "./staffing-load";
 import { DUTIES, EMPLOYMENTS, ENGINE_RELEASES, historyOf, QUALIFICATIONS, STAFFING_POLICY } from "./staffing-rows";
-import { SUPERVISION_AREAS, SUPERVISION_LOAD, supervisionRota } from "./supervision";
+import { SUPERVISION_AREAS, SUPERVISION_LOAD, supervisionProposal, supervisionRota } from "./supervision";
 import { NEXT_YEAR, REQUIREMENTS, YEAR } from "./world";
 
 /**
@@ -128,6 +128,12 @@ export const staffingRoutes: GatewayRoute[] = [
     if (refused) return refused;
     const year = yearOf(query);
     return year instanceof Reply ? year : supervisionRota(year, year.id === YEAR.id);
+  }),
+  route("GET", "/api/v1/supervision-proposal", ({ person, query }) => {
+    const refused = refusal(person, ADMIN_ONLY);
+    if (refused) return refused;
+    const year = yearOf(query);
+    return year instanceof Reply ? year : supervisionProposal(year);
   }),
 
   route("GET", "/api/v1/staffing/unstaffed", ({ person, query }): UnstaffedRequirement[] | Reply => {
