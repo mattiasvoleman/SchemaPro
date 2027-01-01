@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Loader2, OctagonX, TriangleAlert, UserPlus } from "lucide-react";
 import { engineMessage, type MessageLookup } from "@/lib/engine-message";
 import { useCoverBoard, useSubstituteApply, useSubstitutePreview } from "@/lib/cover-queries";
-import type { BoardItem, SubstitutePreviewInput, SubstituteRow } from "@/lib/cover-types";
+import type { BoardItem, SubstitutePreview, SubstitutePreviewInput, SubstituteRow } from "@/lib/cover-types";
 import { coverErrorText, errorCode, errorParams, pairKey, weekOf } from "@/lib/cover-view";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -84,7 +84,9 @@ function OpenPasses({ date, absent, onShowPasses }: { date: string; absent: Read
  * says who can take how many of them, and once one is chosen what each row
  * would say, counted with the ones ticked before it; nothing is written until
  * "Tillsätt", and then all the ticked rows or none. A row with a warning, or
- * with a decision or an open question already, is not ticked to begin with.
+ * with a decision or an open question already, is not ticked to begin with; a
+ * ticked row that gets a warning the person did not tick on is unticked by the
+ * gateway, and the status line says so.
  */
 export function BulkSubstituteDialog({ rows, date, nameOf, describe, lookup, onOpenChange, onDone, onShowPasses }: BulkSubstituteDialogProps) {
   const t = useTranslations("coverBulkSubstitute");
@@ -95,12 +97,18 @@ export function BulkSubstituteDialog({ rows, date, nameOf, describe, lookup, onO
   const [chosen, setChosen] = useState<string | null>(null);
   /** The ticks as the person set them; null until they touch one, and the gateway's own stand. */
   const [ticks, setTicks] = useState<Record<string, boolean> | null>(null);
+  /** The warning codes each row carried when the person ticked it: what they ticked through. */
+  const [seen, setSeen] = useState<Record<string, string[]>>({});
+  /** The last answer for the chosen person, which stays on screen, ticks and all, when a later one is refused. */
+  const [kept, setKept] = useState<{ substituteId: string; answer: SubstitutePreview } | null>(null);
 
   const open = rows !== null;
   useEffect(() => {
     if (!open) {
       setChosen(null);
       setTicks(null);
+      setSeen({});
+      setKept(null);
     }
   }, [open]);
 
@@ -111,8 +119,11 @@ export function BulkSubstituteDialog({ rows, date, nameOf, describe, lookup, onO
       ? {
           substituteId: chosen,
           items: pairs.map((pair) => {
-            const tick = ticks?.[pairKey(pair)];
-            return tick === undefined ? pair : { ...pair, take: tick };
+            const key = pairKey(pair);
+            const tick = ticks?.[key];
+            if (tick === undefined) return pair;
+            const codes = tick ? seen[key] : undefined;
+            return { ...pair, take: tick, ...(codes?.length ? { approved: codes } : {}) };
           }),
         }
       : null;
@@ -120,22 +131,33 @@ export function BulkSubstituteDialog({ rows, date, nameOf, describe, lookup, onO
   const judged = useSubstitutePreview(rowsInput);
 
   const byKey = new Map((rows ?? []).map((row) => [pairKey(row), row]));
-  const shown = judged.data?.rows ?? null;
+  if (chosen !== null && judged.data && !judged.isPlaceholderData && kept?.answer !== judged.data) {
+    setKept({ substituteId: chosen, answer: judged.data });
+  }
+  const shown = (judged.data ?? (kept?.substituteId === chosen ? kept?.answer : undefined))?.rows ?? null;
   const taken = (shown ?? []).filter((row) => row.take);
   const counting = judged.isFetching;
+  // The rows on screen are the answer to what was asked last, and not an earlier one held while it is counted or after it was refused.
+  const answered = !judged.isPlaceholderData && !judged.isError;
+  const dropped = answered && !counting ? (shown ?? []).filter((row) => !row.take && row.warnings.length > 0 && ticks?.[pairKey(row)] === true).length : 0;
 
   const toggle = (key: string, on: boolean) => {
-    const base = ticks ?? Object.fromEntries((shown ?? []).map((row) => [pairKey(row), row.take]));
-    setTicks({ ...base, [key]: on });
+    // The boxes as the answer has them (a row it unticked stays so), and what was pressed since.
+    const boxes = Object.fromEntries((shown ?? []).map((row) => [pairKey(row), row.take]));
+    const row = (shown ?? []).find((candidate) => pairKey(candidate) === key);
+    if (on && row) setSeen((before) => ({ ...before, [key]: row.warnings.map((warning) => warning.code) }));
+    setTicks({ ...(answered ? boxes : { ...boxes, ...ticks }), [key]: on });
   };
 
   const choose = (userId: string) => {
     setTicks(null);
+    setSeen({});
+    setKept(null);
     setChosen(userId);
   };
 
   const submit = async () => {
-    if (!chosen || !judged.data?.rows || taken.length === 0 || counting) return;
+    if (!chosen || !judged.data?.rows || judged.isError || taken.length === 0 || counting) return;
     try {
       const result = await apply.mutateAsync({
         substituteId: chosen,
@@ -144,7 +166,7 @@ export function BulkSubstituteDialog({ rows, date, nameOf, describe, lookup, onO
           lessonId: row.lessonId,
           absenceId: row.absenceId,
           take: row.take,
-          approved: row.take ? row.warnings.map((warning) => warning.code) : [],
+          fingerprint: row.fingerprint,
         })),
       });
       toast.success(
@@ -170,8 +192,22 @@ export function BulkSubstituteDialog({ rows, date, nameOf, describe, lookup, onO
     }
   };
 
+  /** The gateway's own sentence for a refused preview, and the same question again. */
+  const refused = (error: unknown, again: () => void) => (
+    <LoadError
+      variant="inline"
+      title={t("loadFailed")}
+      hint={coverErrorText(tErrors, error, tCommon)}
+      action={
+        <Button type="button" variant="outline" size="sm" onClick={again}>
+          {tCommon("retry")}
+        </Button>
+      }
+    />
+  );
+
   const renderRanking = () => {
-    if (ranking.isError) return <LoadError variant="inline" title={t("loadFailed")} hint={t("loadFailedHint")} />;
+    if (ranking.isError) return refused(ranking.error, () => void ranking.refetch());
     if (!ranking.data) {
       return (
         <div aria-busy="true">
@@ -212,7 +248,6 @@ export function BulkSubstituteDialog({ rows, date, nameOf, describe, lookup, onO
   };
 
   const renderRows = () => {
-    if (judged.isError) return <LoadError variant="inline" title={t("loadFailed")} hint={t("loadFailedHint")} />;
     if (!shown) {
       return (
         <div aria-busy="true">
@@ -227,7 +262,8 @@ export function BulkSubstituteDialog({ rows, date, nameOf, describe, lookup, onO
           const item = byKey.get(key);
           if (!item) return null;
           const lesson = describe(item);
-          const blocked = row.verdict === "REFUSED" || row.verdict === "DECIDED";
+          const blocked = row.verdict === "REFUSED" || row.verdict === "DECIDED" || row.verdict === "FOLLOWS";
+          const leader = row.follows === null ? undefined : byKey.get(pairKey({ lessonId: row.lessonId, absenceId: row.follows }));
           const hint = `bulk-substitute-${key.replace(":", "-")}`;
           return (
             <li key={key} className="flex items-start gap-3 px-3 py-2 text-sm">
@@ -236,7 +272,8 @@ export function BulkSubstituteDialog({ rows, date, nameOf, describe, lookup, onO
                 className="mt-1"
                 aria-label={t("take", { lesson, absent: nameOf(item.absentTeacherId) })}
                 aria-describedby={hint}
-                checked={row.take}
+                // The box follows the press at once; the answer to the press decides when it comes.
+                checked={answered ? row.take : (ticks?.[key] ?? row.take)}
                 disabled={blocked || apply.isPending}
                 onChange={(event) => toggle(key, event.target.checked)}
               />
@@ -250,8 +287,9 @@ export function BulkSubstituteDialog({ rows, date, nameOf, describe, lookup, onO
                     </p>
                   ))}
                   {/* An icon and a word, never a colour alone; the words stay in the foreground (Notice's rule). */}
-                  {row.warnings.map((warning) => (
-                    <p key={warning.code} className="flex items-start gap-1.5">
+                  {leader ? <p className="text-muted-foreground">{t("follows", { name: nameOf(leader.absentTeacherId) })}</p> : null}
+                  {row.warnings.map((warning, index) => (
+                    <p key={`${warning.code}-${index}`} className="flex items-start gap-1.5">
                       <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-warning-strong" />
                       <span>
                         <span className="font-medium">{t("warning")}</span>{" "}
@@ -288,11 +326,14 @@ export function BulkSubstituteDialog({ rows, date, nameOf, describe, lookup, onO
 
         <OpenPasses date={date} absent={new Set((rows ?? []).map((row) => row.absentTeacherId))} onShowPasses={onShowPasses} />
 
-        {chosen ? renderRows() : renderRanking()}
+        {chosen && judged.isError ? refused(judged.error, () => void judged.refetch()) : null}
+        {chosen ? (judged.isError && !shown ? null : renderRows()) : renderRanking()}
 
         {chosen ? (
           <p className={cn("text-sm", counting && "text-muted-foreground")} aria-live="polite">
-            {counting ? t("counting") : t("chosen", { count: taken.length, total: shown?.length ?? pairs.length })}
+            {counting
+              ? t("counting")
+              : `${dropped > 0 ? `${t("dropped", { count: dropped })} ` : ""}${t("chosen", { count: taken.length, total: shown?.length ?? pairs.length })}`}
           </p>
         ) : null}
 
@@ -306,7 +347,7 @@ export function BulkSubstituteDialog({ rows, date, nameOf, describe, lookup, onO
             </Button>
           ) : null}
           {chosen ? (
-            <Button onClick={() => void submit()} disabled={taken.length === 0 || counting || apply.isPending} data-writes="DRIFT">
+            <Button onClick={() => void submit()} disabled={taken.length === 0 || counting || judged.isError || apply.isPending} data-writes="DRIFT">
               {apply.isPending ? <Loader2 className="animate-spin" /> : <UserPlus />}
               {t("assign", { count: taken.length })}
             </Button>

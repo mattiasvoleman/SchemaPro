@@ -52,7 +52,7 @@ import { CoverRequestsService } from '../../src/cover/cover-requests.service';
 import { UsersService } from '../../src/users/users.service';
 import { enterPublication } from '../../src/publication/publish-mode';
 import { NotificationsService } from '../../src/notifications/notifications.service';
-import { CoverSubstituteService } from '../../src/cover/cover-substitute.service';
+import { CoverSubstituteService, warningsFingerprint } from '../../src/cover/cover-substitute.service';
 
 const DAY = '2096-11-05'; // a Monday
 const TZ = 'Europe/Stockholm';
@@ -708,7 +708,7 @@ async function main(): Promise<void> {
   // ---- Vikarie till markerade ----------------------------------------------
 
   const WEEK = [DAY, '2096-11-06', '2096-11-07', '2096-11-08', '2096-11-09'];
-  const marked = { weeks: 0, worlds: 0, rows: 0, written: 0, applied: 0, multiDate: 0, warnings: 0, undone: 0, refused: new Map<string, number>() };
+  const marked = { weeks: 0, worlds: 0, rows: 0, written: 0, applied: 0, multiDate: 0, warnings: 0, undone: 0, dropped: 0, refused: new Map<string, number>() };
 
   /** The statements of the first transaction a call commits (the write's), with its answer. */
   async function counted<T>(call: () => Promise<T>): Promise<{ sent: number; answer: T }> {
@@ -741,7 +741,8 @@ async function main(): Promise<void> {
   /**
    * One random week: the world of `build`, its absences run to Friday with lessons of the absent on the other days, and one substitute for some of the board's pairs.
    * Most weeks are ticked with care (only rows that can be taken), so that they end in a write; every third is meant to be refused: a row that cannot be taken
-   * ticked all the same, or every sixth a warning nobody approved.
+   * ticked all the same, or every sixth a warning the write is told the person never saw. A tick that gives a later ticked row a new warning unticks it in the
+   * preview (`dropped`).
    */
   async function week(seed: number): Promise<void> {
     marked.weeks += 1;
@@ -766,7 +767,7 @@ async function main(): Promise<void> {
     await owner.$disconnect();
 
     const mine = await services('probe_fd_w', 'branch');
-    let items: Array<{ lessonId: string; absenceId: string; take?: boolean }>;
+    let items: Array<{ lessonId: string; absenceId: string; take?: boolean; approved?: string[] }>;
     let substituteId: string;
     let basis: string;
     let rows: Awaited<ReturnType<CoverSubstituteService['preview']>>['rows'];
@@ -779,14 +780,19 @@ async function main(): Promise<void> {
       const before = await snapshot('probe_fd_w', w.S);
       const first = await mine.substitutes!.preview({ substituteId, items }, w.admin);
       // The person's ticks: most of the rows that can be taken, and in a stubborn week one that cannot.
-      const cannot = (row: { verdict: string }) => row.verdict === 'REFUSED' || row.verdict === 'DECIDED';
+      const cannot = (row: { verdict: string }) => row.verdict === 'REFUSED' || row.verdict === 'DECIDED' || row.verdict === 'FOLLOWS';
       const forced = stubborn ? first.rows!.find(cannot) : undefined;
       items = items.map((item) => {
         const row = first.rows!.find((x) => x.lessonId === item.lessonId && x.absenceId === item.absenceId)!;
-        return { ...item, take: cannot(row) ? row === forced : r.chance(0.85) };
+        // Ticked with the warnings the row had when the person saw it.
+        return { ...item, take: cannot(row) ? row === forced : r.chance(0.85), approved: row.warnings.map((warning) => warning.code) };
       });
       const second = await mine.substitutes!.preview({ substituteId, items }, w.admin);
-      // A tick can make a later row impossible: the preview says which, and it is unticked (a refused row counts for no row after it).
+      marked.dropped += items.filter((item) => {
+        const row = second.rows!.find((x) => x.lessonId === item.lessonId && x.absenceId === item.absenceId)!;
+        return item.take && !row.take && row.verdict === 'WARNING';
+      }).length;
+      // A tick can make a later row impossible, or give it a warning it did not have: the preview says which, and it is unticked (such a row counts for no row after it).
       if (!forced) items = items.map((item) => ({ ...item, take: second.rows!.find((x) => x.lessonId === item.lessonId && x.absenceId === item.absenceId)!.take }));
       basis = second.basis;
       rows = second.rows;
@@ -799,10 +805,11 @@ async function main(): Promise<void> {
 
     const key = (item: { lessonId: string; absenceId: string }) => `${starts.get(item.lessonId)} ${item.lessonId} ${item.absenceId}`;
     const drop = unapproved;
-    const body = items.map((item) => {
-      const row = rows!.find((x) => x.lessonId === item.lessonId && x.absenceId === item.absenceId)!;
-      const codes = row.warnings.map((warning) => warning.code);
-      return { ...item, take: item.take!, approved: drop ? codes.slice(1) : codes };
+    // What the person is said to have seen on each row: its warnings, or in an unapproved week all but the first of them.
+    const body = items.map(({ lessonId, absenceId, take }) => {
+      const row = rows!.find((x) => x.lessonId === lessonId && x.absenceId === absenceId)!;
+      const saw = drop ? row.warnings.slice(1) : row.warnings;
+      return { lessonId, absenceId, take: take!, saw, fingerprint: drop ? warningsFingerprint(saw) : row.fingerprint };
     });
     const ticked = body.filter((item) => item.take).sort((a, b) => (key(a) < key(b) ? -1 : 1));
     if (ticked.length === 0) return;
@@ -817,7 +824,7 @@ async function main(): Promise<void> {
     try {
       let branchRefusal: { code: string; lessonId: string | null } | null = null;
       try {
-        const answer = await branch.substitutes!.apply({ basis, substituteId, items: body }, w.admin);
+        const answer = await branch.substitutes!.apply({ basis, substituteId, items: body.map(({ saw, ...item }) => item) }, w.admin);
         assert.equal(answer.applied, ticked.length, `applied (seed ${seed})`);
       } catch (error) {
         branchRefusal = refusalOf(error);
@@ -829,7 +836,8 @@ async function main(): Promise<void> {
         try {
           const answer = await facit.cover.decide(item.lessonId, { absenceId: item.absenceId, kind: 'SUBSTITUTE', substituteId, expected: 'OPEN' }, w.admin);
           warned.set(key(item), answer.warnings);
-          if (answer.warnings.some((warning) => !item.approved.includes(warning.code))) {
+          const said = (list: ReadonlyArray<object>) => JSON.stringify(list.map((entry) => JSON.stringify(entry)).sort());
+          if (said(answer.warnings) !== said(item.saw)) {
             facitRefusal = { code: 'COVER_NEW_WARNING', lessonId: item.lessonId };
             break;
           }
@@ -882,6 +890,66 @@ async function main(): Promise<void> {
       assert.ok(teachersOf(teachersBefore).length > 0, 'the lessons had teachers');
       assert.deepEqual(teachersOf(undone.get('CalendarLessonTeachers')!), teachersOf(teachersBefore), `the teachers after the undo (seed ${seed})`);
       marked.undone += fresh.length;
+    } finally {
+      await facit.close();
+      await branch.close();
+    }
+  }
+
+  /**
+   * S may teach an hour a day, and X is away from two lessons on the Monday. Ticked alone, the later lesson has no warning; with the earlier one ticked it
+   * has the daily cap's, is answered unticked, and a write that says the person saw it clean is refused. Ticked with the warning, both are written as the
+   * board's decision writes them one at a time.
+   */
+  async function capped(): Promise<void> {
+    await clone('probe_fd_w', TEMPLATE);
+    const full = await fullWeek('probe_fd_w', 2);
+    const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, 'probe_fd_w')) });
+    const S = full.admin.schoolId!;
+    await owner.teacherWorkRule.create({ data: { schoolId: S, userId: full.substituteId, maxTeachingMinutesPerDay: 60 } });
+    const monday = await owner.calendarLesson.findMany({ where: { schoolId: S, date: new Date(`${WEEK[0]}T00:00:00.000Z`) }, orderBy: { startsAt: 'asc' }, select: { id: true } });
+    await owner.$disconnect();
+    const [first, second] = monday.map((lesson) => full.items.find((item) => item.lessonId === lesson.id)!);
+    const { substituteId, admin } = full;
+    await clone('probe_fd_a', 'probe_fd_w');
+    const branch = await services('probe_fd_w', 'branch');
+    const facit = await services('probe_fd_a', 'facit');
+    try {
+      type Codes = [string[], string[]];
+      const ask = (take: [boolean, boolean], approved: Codes = [[], []]) =>
+        branch.substitutes!.preview({ substituteId, items: [{ ...first!, take: take[0], approved: approved[0] }, { ...second!, take: take[1], approved: approved[1] }] }, admin);
+      const rowOf = (answer: Awaited<ReturnType<typeof ask>>, lessonId: string) => answer.rows!.find((row) => row.lessonId === lessonId)!;
+      const codes = (row: ReturnType<typeof rowOf>): string[] => row.warnings.map((warning) => warning.code);
+      // Whatever each is warned about by itself is ticked through from the start.
+      const none = await ask([false, false]);
+      const own: Codes = [codes(rowOf(none, first!.lessonId)), codes(rowOf(none, second!.lessonId))];
+      assert.ok(!own.flat().includes('COVER_EXCEEDS_DAILY_CAP'), 'one lesson is within the cap');
+      const alone = rowOf(await ask([false, true], own), second!.lessonId);
+      assert.equal(alone.take, true, 'alone, the later lesson is ticked');
+      const together = await ask([true, true], own);
+      const dropped = rowOf(together, second!.lessonId);
+      assert.deepEqual([rowOf(together, first!.lessonId).take, dropped.take, codes(dropped).filter((code) => !own[1].includes(code))], [true, false, ['COVER_EXCEEDS_DAILY_CAP']]);
+      marked.dropped += 1;
+      const written = (answer: typeof together, fingerprints: string[]) => ({
+        basis: answer.basis,
+        substituteId,
+        items: [first!, second!].map((item, at_) => ({ ...item, take: true, fingerprint: fingerprints[at_]! })),
+      });
+      const firstSaw = rowOf(together, first!.lessonId).fingerprint;
+      const refused = await branch.substitutes!.apply(written(together, [firstSaw, alone.fingerprint]), admin).then(
+        () => null,
+        (error: unknown) => refusalOf(error),
+      );
+      assert.deepEqual(refused, { code: 'COVER_NEW_WARNING', lessonId: second!.lessonId });
+      const through = await ask([true, true], [own[0], codes(dropped)]);
+      assert.equal(rowOf(through, second!.lessonId).take, true);
+      assert.deepEqual(await branch.substitutes!.apply(written(through, [firstSaw, rowOf(through, second!.lessonId).fingerprint]), admin), { applied: 2 });
+      for (const item of [first!, second!]) await facit.cover.decide(item.lessonId, { absenceId: item.absenceId, kind: 'SUBSTITUTE', substituteId, expected: 'OPEN' }, admin);
+      const held = async (database: string) => {
+        const tables = await snapshot(database, S);
+        return (tables.get('CalendarLessonTeachers') ?? []).map((row) => JSON.stringify([row['calendarLessonId'], row['teacherId'], row['role']])).sort();
+      };
+      assert.deepEqual(await held('probe_fd_w'), await held('probe_fd_a'), 'the same teachers as one decision at a time');
     } finally {
       await facit.close();
       await branch.close();
@@ -1264,8 +1332,12 @@ async function main(): Promise<void> {
 
     await check(`(fd-h) Vikarie till markerade: slumpade veckor mot tavlans beslut en rad i taget`, async () => {
       for (let seed = SEED; seed < SEED + Math.max(6, Math.ceil(WORLDS / 2)); seed += 1) await week(seed);
+      // The case made to happen, whatever the random weeks did: a lesson ticked before another gives that one a warning it did not have.
+      await capped();
+      console.log(`     ${marked.dropped} rader urbockade av en tidigare rad`);
       console.log(`     ${marked.weeks} veckor (${marked.worlds} med kryss), ${marked.rows} rader, ${marked.written} skrivna i ${marked.applied} skrivningar över flera dagar ${marked.multiDate}, ${marked.warnings} varningar, ${marked.undone} ångrade, nekade ${JSON.stringify(Object.fromEntries(marked.refused))}`);
       assert.ok(marked.applied > 0 && marked.refused.size > 0 && marked.warnings > 0 && marked.multiDate > 0 && marked.undone > 0, 'applies over several days, refusals, warnings and undos among them');
+      assert.ok(marked.dropped > 0, 'a row unticked by an earlier one');
       assert.ok(marked.applied * 2 >= marked.weeks, `only ${marked.applied} of ${marked.weeks} weeks ended in a write`);
     });
 
@@ -1278,12 +1350,20 @@ async function main(): Promise<void> {
         const branch = await services('probe_fd_w', 'branch');
         try {
           // Every row ticked: what each would be warned about beside all those before it is what the write approves.
-          const all = items.map((item) => ({ ...item, take: true }));
-          const preview = await branch.substitutes!.preview({ substituteId, items: all }, admin);
-          const body = all.map((item) => {
-            const row = preview.rows!.find((x) => x.lessonId === item.lessonId)!;
+          const all = items.map((item) => ({ ...item, take: true, approved: [] as string[] }));
+          let preview = await branch.substitutes!.preview({ substituteId, items: all }, admin);
+          // A row that warns is unticked until its codes are sent; a row taken then counts for those after it, which may warn anew.
+          for (let round = 0; round < items.length && preview.rows!.some((row) => !row.take && row.verdict === 'WARNING'); round += 1) {
+            for (const item of all) {
+              const row = preview.rows!.find((x) => x.lessonId === item.lessonId)!;
+              if (!row.take) item.approved = row.warnings.map((warning) => warning.code);
+            }
+            preview = await branch.substitutes!.preview({ substituteId, items: all }, admin);
+          }
+          const body = all.map(({ lessonId, absenceId }) => {
+            const row = preview.rows!.find((x) => x.lessonId === lessonId)!;
             assert.equal(row.take, true, `refused at ${items.length} rows: ${row.refusal?.code}`);
-            return { ...item, approved: row.warnings.map((warning) => warning.code) };
+            return { lessonId, absenceId, take: true, fingerprint: row.fingerprint };
           });
           const { sent, answer } = await counted(() => branch.substitutes!.apply({ basis: preview.basis, substituteId, items: body }, admin));
           assert.deepEqual(answer.applied, items.length, `applied at ${items.length} rows`);

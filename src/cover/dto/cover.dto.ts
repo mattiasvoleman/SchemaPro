@@ -293,6 +293,14 @@ export class SubstituteRowDto {
   @IsOptional()
   @IsBoolean()
   take?: boolean;
+
+  /** With `take`: the warning codes the row had when the person ticked it. A row with another is answered unticked. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  @MaxLength(80, { each: true })
+  approved?: string[];
 }
 
 export class SubstitutePreviewDto {
@@ -323,12 +331,10 @@ export class SubstituteApplyRowDto {
   @IsBoolean()
   take!: boolean;
 
-  /** The warning codes the person ticked through for this row. */
-  @IsArray()
-  @ArrayMaxSize(20)
-  @IsString({ each: true })
-  @MaxLength(80, { each: true })
-  approved!: string[];
+  /** Required of a row that is written: the preview's `fingerprint` of the warnings the person saw on it. */
+  @ValidateIf((row: SubstituteApplyRowDto) => row.take === true || row.fingerprint !== undefined)
+  @Matches(/^[0-9a-f]{64}$/, { message: 'fingerprint: radens varningar, som de kom.' })
+  fingerprint?: string;
 }
 
 export class SubstituteApplyDto {

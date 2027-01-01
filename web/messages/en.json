@@ -9301,11 +9301,12 @@
     "outOfReach": "{count, plural, one {One person} other {# people}} cannot take any of the lessons.",
     "empty": "Nobody can take any of the lessons.",
     "loadFailed": "The substitutes could not be worked out",
-    "loadFailedHint": "No substitute has been assigned. Close and try again.",
     "rowsLabel": "Selected lessons",
     "take": "Assign on {lesson} for {absent}",
     "absent": "Absent: {name}",
     "ok": "Fine.",
+    "follows": "Goes with the row for {name}: it is the same lesson.",
+    "dropped": "{count, plural, one {One row has a warning now and is no longer ticked.} other {# rows have a warning now and are no longer ticked.}}",
     "warning": "Warning:",
     "cannot": "Not possible:",
     "current": {
@@ -9330,6 +9331,9 @@
     "showPasses": "Show the duties"
   },
   "coverErrors": {
+    "LESSON_NOT_FOUND": "The lesson is no longer there. Reload the page.",
+    "CALENDAR_LESSON_COMPLETED": "The lesson has already been held.",
+    "SUBSTITUTE_NOT_ACTIVE_TEACHER": "The person is not an active teacher.",
     "COVER_NEW_WARNING": "A warning has appeared since you saw the rows. Nothing was saved; read the row and assign again.",
     "COVER_STALE": "The lesson changed after the board was read. Reload the board and try again.",
     "COVER_LESSON_HELD": "The lesson has already been held and is not changed.",

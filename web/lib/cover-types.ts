@@ -274,8 +274,12 @@ export interface SubstituteRow {
   lessonId: string;
   absenceId: string;
   take: boolean;
-  verdict: "OK" | "WARNING" | "REFUSED" | "DECIDED";
+  verdict: "OK" | "WARNING" | "REFUSED" | "DECIDED" | "FOLLOWS";
   warnings: { code: string; params?: Record<string, string | number> | null; message?: string }[];
+  /** The warnings with their values as one string; the write sends it back for a ticked row. */
+  fingerprint: string;
+  /** FOLLOWS: the absence of the row of the same lesson this one goes with. */
+  follows: string | null;
   refusal: { code: string } | null;
   current: {
     status: CoverStatus;
@@ -295,13 +299,13 @@ export interface SubstitutePreview {
 
 export interface SubstitutePreviewInput {
   substituteId?: string;
-  items: { lessonId: string; absenceId: string; take?: boolean }[];
+  items: { lessonId: string; absenceId: string; take?: boolean; approved?: string[] }[];
 }
 
 export interface SubstituteApplyInput {
   substituteId: string;
   basis: string;
-  items: { lessonId: string; absenceId: string; take: boolean; approved: string[] }[];
+  items: { lessonId: string; absenceId: string; take: boolean; fingerprint: string }[];
 }
 
 /** cover-reports.service.ts CounterView. */

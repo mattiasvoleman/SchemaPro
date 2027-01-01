@@ -7,9 +7,10 @@ import type { RealtimeService } from '../realtime/realtime.service';
 import { notActivated } from '../year-rollover/projected-rosters';
 import { readPersonDays, type DayRead } from './cover-context';
 import type { PersonDay } from './cover-rules';
-import { COVER_NEW_WARNING, CoverSubstituteService } from './cover-substitute.service';
+import type { CoverStore } from './cover-store';
+import { COVER_NEW_WARNING, CoverSubstituteService, dryStore, warningsFingerprint } from './cover-substitute.service';
 import { CoverSuggestionsService } from './cover-suggestions.service';
-import { CoverService } from './cover.service';
+import { CoverService, emptyEffects } from './cover.service';
 import type { SubstituteApplyDto, SubstitutePreviewDto } from './dto/cover.dto';
 
 jest.mock('./cover-context', () => ({ ...jest.requireActual('./cover-context'), readPersonDays: jest.fn() }));
@@ -87,11 +88,14 @@ describe('CoverSubstituteService', () => {
     requests: { absenceId: string; calendarLessonId: string; recipients: string[] }[];
     days: Map<string, Map<string, PersonDay>>;
     poolMembers: Set<string>;
+    /** Away besides A and B: a vikarie who fell ill. */
+    alsoAway: { id: string; userId: string }[];
   };
 
   const absences = () => [
     { id: ABS_A, userId: A, startsAt: at(MON, 0), endsAt: at(NEXT_MON, 0), status: 'ACTIVE' },
     { id: ABS_B, userId: B, startsAt: at(MON, 0), endsAt: at(NEXT_MON, 0), status: 'ACTIVE' },
+    ...world.alsoAway.map((away) => ({ ...away, startsAt: at(MON, 0), endsAt: at(NEXT_MON, 0), status: 'ACTIVE' })),
   ];
 
   beforeEach(() => {
@@ -119,6 +123,7 @@ describe('CoverSubstituteService', () => {
       requests: [],
       days: new Map(),
       poolMembers: new Set([P]),
+      alsoAway: [],
     };
     tx.school.findUnique.mockResolvedValue({ timezone: 'UTC' });
     tx.calendarLesson.findMany.mockImplementation(async ({ where }: { where: { id?: { in?: string[]; notIn?: string[] }; date?: Date } }) => {
@@ -225,7 +230,7 @@ describe('CoverSubstituteService', () => {
   });
 
   it('judges a row by the ticks as the person sets them: a lesson not taken frees its time, a warned one ticked counts for the next', async () => {
-    const items = pairs.map((item) => ({ ...item, take: item.lessonId !== L1 }));
+    const items = pairs.map((item) => ({ ...item, take: item.lessonId !== L1, ...(item.lessonId === L4 ? { approved: ['COVER_TEACHER_BOOKED'] } : {}) }));
     expect(await rowOf({ items })).toEqual([
       // Not ticked: evaluated all the same, and clean.
       [L1, ABS_A, 'OK', false, ''],
@@ -265,6 +270,105 @@ describe('CoverSubstituteService', () => {
     expect(ranked.candidates!.find((candidate) => candidate.userId === S)!.rows).toBe(4);
   });
 
+  describe('a ticked row that gets a warning the person did not tick on', () => {
+    const ticks = (approved: Record<string, string[]> = {}, off: string[] = []) =>
+      pairs.map((item) => ({ ...item, take: !off.includes(item.lessonId) && !(item.lessonId === L5 && item.absenceId === ABS_B), approved: approved[item.lessonId] ?? [] }));
+    // S teaches at most two hours a day, and is booked 10–11 on the Monday (L4's hour).
+    beforeEach(() => {
+      world.days.set(MON, new Map([[S, emptyDay(S, { dailyCapMinutes: 120, bookings: [{ start: at(MON, 10).getTime(), end: at(MON, 11).getTime() }] })]]));
+    });
+
+    it('is answered unticked with the warning on it, and the rows after it are counted without it', async () => {
+      expect(await rowOf({ items: ticks() })).toEqual([
+        [L1, ABS_A, 'OK', true, ''],
+        [L2, ABS_B, 'REFUSED', false, 'SUBSTITUTE_HAS_LESSON'],
+        [L4, ABS_A, 'WARNING', false, 'COVER_TEACHER_BOOKED'],
+        // Two hours with L1: the booked one is not among them.
+        [L5, ABS_A, 'OK', true, ''],
+        [L5, ABS_B, 'REFUSED', false, 'SUBSTITUTE_ON_LESSON'],
+        [L3, ABS_A, 'OK', true, ''],
+      ]);
+      expect(written()).toEqual({ teachers: [], decisions: [] });
+    });
+
+    it('stays ticked with the codes it carried, and then the next one has a warning nobody ticked on', async () => {
+      const rows = await rowOf({ items: ticks({ [L4]: ['COVER_TEACHER_BOOKED'] }) });
+      expect(rows[2]).toEqual([L4, ABS_A, 'WARNING', true, 'COVER_TEACHER_BOOKED']);
+      expect(rows[3]).toEqual([L5, ABS_A, 'WARNING', false, 'COVER_EXCEEDS_DAILY_CAP']);
+    });
+
+    it('uses one ticked code for one warning: a second walk between sites is a new one', async () => {
+      const walk = (minutes: number) => ({ code: 'COVER_TRAVEL_TIME_SHORT' as const, params: { minutes } });
+      jest.spyOn(cover, 'decideInTransaction').mockResolvedValue({ ...emptyEffects(), warnings: [walk(5), walk(10)] });
+      const taken = async (approved: string[]) =>
+        (await preview({ substituteId: S, items: [{ lessonId: L1, absenceId: ABS_A, take: true, approved }] })).rows![0]!.take;
+      expect(await taken(['COVER_TRAVEL_TIME_SHORT'])).toBe(false);
+      expect(await taken(['COVER_TRAVEL_TIME_SHORT', 'COVER_TRAVEL_TIME_SHORT'])).toBe(true);
+    });
+  });
+
+  it('gives a row one string for its warnings with their values, whatever their order', () => {
+    const cap = (minutes: number) => ({ code: 'COVER_EXCEEDS_DAILY_CAP' as const, params: { minutes } });
+    const booked = { code: 'COVER_TEACHER_BOOKED' as const, params: {} };
+    expect(warningsFingerprint([cap(60), booked])).toBe(warningsFingerprint([booked, cap(60)]));
+    expect(warningsFingerprint([cap(60)])).not.toBe(warningsFingerprint([cap(120)]));
+    expect(warningsFingerprint([booked])).not.toBe(warningsFingerprint([booked, booked]));
+    expect(warningsFingerprint([])).not.toBe(warningsFingerprint([booked]));
+  });
+
+  it.each([
+    ['before', id(200)],
+    ['after', id(209)],
+  ])('decides an away vikarie’s own row and lets the row they stood in for go with it, whose absence sorts %s the other', async (_order, away) => {
+    world.alsoAway = [{ id: away, userId: V }];
+    world.lessons[0] = { id: L1, date: MON, from: 8, teachers: [], substitutes: [V] };
+    world.decisions = [
+      { id: id(301), absenceId: ABS_A, calendarLessonId: L1, absentTeacherId: A, removedTeachers: [{ teacherId: A, role: 'LEAD' }], decision: 'SUBSTITUTE', substituteId: V, previousNote: null, decidedAt: at(MON, 1) },
+    ];
+    const items = [
+      { lessonId: L1, absenceId: ABS_A },
+      { lessonId: L1, absenceId: away },
+    ];
+    const answer = await preview({ substituteId: S, items });
+    const row = (absenceId: string) => answer.rows!.find((entry) => entry.absenceId === absenceId)!;
+    expect(row(away)).toMatchObject({ verdict: 'OK', take: true, follows: null });
+    expect(row(ABS_A)).toMatchObject({ verdict: 'FOLLOWS', take: false, follows: away, refusal: null });
+    // Ticked anyway, it still goes with the other.
+    const both = await preview({ substituteId: S, items: items.map((item) => ({ ...item, take: true, approved: [] })) });
+    expect(both.rows!.map((entry) => entry.take).sort()).toEqual([false, true]);
+    // The ranking counts the two as taken together.
+    const ranked = await preview({ items });
+    expect(ranked.candidates!.find((candidate) => candidate.userId === S)).toMatchObject({ rows: 2, clean: 1 });
+    const body = answer.rows!.map((entry) => ({ lessonId: entry.lessonId, absenceId: entry.absenceId, take: entry.take, fingerprint: entry.fingerprint }));
+    expect(await service.apply({ basis: answer.basis, substituteId: S, items: body }, testUser())).toEqual({ applied: 1 });
+    expect(written().decisions.map((decision) => decision.substituteId)).toEqual([S]);
+  });
+
+  it.each([
+    ['a pupil or a former teacher', () => world.days.set(MON, new Map([[S, emptyDay(S, { isActiveTeacher: false })]]))],
+    ['nobody, with every row decided', () => (world.lessons[0] = { id: L1, date: MON, from: 8, teachers: [], substitutes: [V] })],
+  ])('logs no reading of a post when the id tried was %s', async (_who, arrange) => {
+    arrange();
+    world.decisions =
+      world.lessons[0]!.substitutes === undefined
+        ? []
+        : [{ id: id(301), absenceId: ABS_A, calendarLessonId: L1, absentTeacherId: A, removedTeachers: [{ teacherId: A, role: 'LEAD' }], decision: 'SUBSTITUTE', substituteId: V, previousNote: null, decidedAt: at(MON, 1) }];
+    await preview({ substituteId: S, items: [{ lessonId: L1, absenceId: ABS_A }] });
+    expect(recordedReads(tx)).toEqual([]);
+  });
+
+  it('gives a dry trial the store’s reads and none of its writes', async () => {
+    const writes = ['rememberTeachers', 'removeTeachers', 'addSubstitute', 'writeDecision', 'retargetDecision', 'updateLesson'] as const;
+    const store = {
+      ...Object.fromEntries(writes.map((name) => [name, jest.fn()])),
+      lesson: jest.fn().mockResolvedValue({ id: L1, status: 'SCHEDULED', note: null }),
+    } as unknown as CoverStore;
+    const dry = dryStore(store) as unknown as Record<(typeof writes)[number], (...args: unknown[]) => Promise<unknown>>;
+    for (const name of writes) await dry[name](L1);
+    for (const name of writes) expect((store as unknown as Record<string, jest.Mock>)[name]).not.toHaveBeenCalled();
+    expect(dryStore(store).lesson).toBe(store.lesson);
+  });
+
   it('refuses rows of more than one week', async () => {
     world.lessons.push({ id: L6, date: NEXT_MON, from: 8, teachers: [A] });
     await expect(preview({ items: [...pairs, { lessonId: L6, absenceId: ABS_A }] })).rejects.toMatchObject({ response: { code: 'COVER_RANGE' } });
@@ -272,14 +376,21 @@ describe('CoverSubstituteService', () => {
 
   describe('writing', () => {
     const body = async (approved: Record<string, string[]> = {}, take = (lessonId: string) => [L1, L3, L4, L5].includes(lessonId)): Promise<SubstituteApplyDto> => {
-      const answer = await preview({ substituteId: S });
+      const ticks = pairs.map((item) => ({
+        ...item,
+        take: item.lessonId === L5 ? item.absenceId === ABS_A && take(L5) : take(item.lessonId),
+        approved: approved[item.lessonId] ?? [],
+      }));
+      const answer = await preview({ substituteId: S, items: ticks });
       return {
         basis: answer.basis,
         substituteId: S,
-        items: pairs.map((item) => ({
-          ...item,
-          take: item.lessonId === L5 ? item.absenceId === ABS_A && take(L5) : take(item.lessonId),
-          approved: approved[item.lessonId] ?? [],
+        // What the person saw on each row, ticked as they set it.
+        items: ticks.map(({ lessonId, absenceId, take: ticked }) => ({
+          lessonId,
+          absenceId,
+          take: ticked,
+          fingerprint: answer.rows!.find((row) => row.lessonId === lessonId && row.absenceId === absenceId)!.fingerprint,
         })),
       };
     };
@@ -297,8 +408,9 @@ describe('CoverSubstituteService', () => {
       expect(dayLocks.map((statement) => statement.values?.[1])).toEqual([MON, TUE]);
     });
 
-    it('writes nothing when a ticked row has a warning nobody ticked through', async () => {
-      const dto = await body();
+    it('writes nothing when a ticked row has a warning the person did not see on it', async () => {
+      const dto = await body({ [L4]: ['COVER_TEACHER_BOOKED'] });
+      dto.items = dto.items.map((item) => (item.lessonId === L4 ? { ...item, fingerprint: warningsFingerprint([]) } : item));
       await expect(service.apply(dto, testUser())).rejects.toMatchObject({ response: { code: COVER_NEW_WARNING, params: { lessonId: L4 } } });
       expect(written()).toEqual({ teachers: [], decisions: [] });
     });
@@ -309,6 +421,43 @@ describe('CoverSubstituteService', () => {
       world.requests = [{ absenceId: ABS_A, calendarLessonId: L3, recipients: [P] }];
       await expect(service.apply(dto, testUser())).rejects.toMatchObject({ response: { code: 'COVER_PROPOSAL_STALE' } });
       expect(written()).toEqual({ teachers: [], decisions: [] });
+    });
+
+    it.each([
+      ['a lesson of the first date', L1],
+      ['a lesson of the second date', L3],
+    ])('writes nothing when %s has moved since the preview', async (_what, moved) => {
+      const dto = await body({ [L4]: ['COVER_TEACHER_BOOKED'] });
+      world.lessons = world.lessons.map((lesson) => (lesson.id === moved ? { ...lesson, from: 14 } : lesson));
+      await expect(service.apply(dto, testUser())).rejects.toMatchObject({ response: { code: 'COVER_PROPOSAL_STALE' } });
+      expect(written()).toEqual({ teachers: [], decisions: [] });
+    });
+
+    it('tells the notices within the write, and answers a second press with what was already done', async () => {
+      const dto = await body({ [L4]: ['COVER_TEACHER_BOOKED'] });
+      expect(await service.apply(dto, testUser())).toEqual({ applied: 4 });
+      expect(cover.tellWithin).toHaveBeenCalledTimes(1);
+      // The answer was lost: the rows are there now, so the basis has moved.
+      world.decisions = written().decisions.map((row) => ({ ...row, decision: 'SUBSTITUTE', decidedByUserId: testUser().userId }));
+      jest.mocked(cover.tellWithin).mockClear();
+      tx.teacherAbsenceCover.createMany.mockClear();
+      expect(await service.apply(dto, testUser())).toEqual({ applied: 0, alreadyApplied: 4 });
+      expect(cover.tellWithin).not.toHaveBeenCalled();
+      expect(tx.teacherAbsenceCover.createMany).not.toHaveBeenCalled();
+    });
+
+    it('refuses the write when an absence is withdrawn while it is being written', async () => {
+      const dto = await body({ [L4]: ['COVER_TEACHER_BOOKED'] });
+      // Gone once the rows are in: nothing after this reads it but the last look before the commit.
+      tx.teacherAbsence.findMany.mockImplementation(async () => (tx.calendarLessonTeacher.createMany.mock.calls.length > 0 ? [] : absences()));
+      await expect(service.apply(dto, testUser())).rejects.toMatchObject({ response: { code: 'COVER_NOT_AFFECTED' } });
+      expect(cover.afterCommit).not.toHaveBeenCalled();
+    });
+
+    it('answers with the lessons whose notices were not written', async () => {
+      jest.spyOn(cover, 'afterCommit').mockResolvedValue({ unnotified: [L1] });
+      const dto = await body({ [L4]: ['COVER_TEACHER_BOOKED'] });
+      expect(await service.apply(dto, testUser())).toEqual({ applied: 4, unnotified: [L1] });
     });
 
     it('writes nothing when a row is refused, and names the lesson', async () => {
@@ -329,8 +478,15 @@ describe('CoverSubstituteService', () => {
         const items = world.lessons.map((lesson) => ({ lessonId: lesson.id, absenceId: ABS_A }));
         const answer = await service.preview({ substituteId: S, items }, testUser());
         jest.clearAllMocks();
-        const result = await service.apply({ basis: answer.basis, substituteId: S, items: items.map((item) => ({ ...item, take: true, approved: [] })) }, testUser());
-        return { result, calls: calls(), personDays: personDays.mock.calls.length };
+        // A preview of ticked rows, which tries each dry before it takes it.
+        await service.preview({ substituteId: S, items: items.map((item) => ({ ...item, take: true, approved: [] })) }, testUser());
+        const previewCalls = calls();
+        jest.clearAllMocks();
+        const result = await service.apply(
+          { basis: answer.basis, substituteId: S, items: answer.rows!.map((row) => ({ lessonId: row.lessonId, absenceId: row.absenceId, take: true, fingerprint: row.fingerprint })) },
+          testUser(),
+        );
+        return { result, previewCalls, calls: calls(), personDays: personDays.mock.calls.length };
       };
       world.days = new Map(dates.map((date) => [date, new Map([[S, emptyDay(S)]])]));
       const one = await measure(1);
@@ -338,6 +494,7 @@ describe('CoverSubstituteService', () => {
       expect(one.result).toEqual({ applied: 5 });
       expect(sixty.result).toEqual({ applied: 60 });
       expect(sixty.calls).toBe(one.calls);
+      expect(sixty.previewCalls).toBe(one.previewCalls);
       expect(sixty.personDays).toBe(5);
       process.stdout.write(`calls at the cap: ${sixty.calls}\n`);
     });

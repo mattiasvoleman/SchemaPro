@@ -233,7 +233,8 @@ export class CoverController {
   /** Vikarie till markerade: who can take how many of the ticked rows, and once somebody is chosen what each row would say. Writes nothing. */
   @Post('bulk/substitute/preview')
   @HttpCode(HttpStatus.OK)
-  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  // A call for every tick, and a school's administrators behind one address.
+  @Throttle({ default: { limit: 120, ttl: 60_000 } })
   substitutePreview(@Body() dto: SubstitutePreviewDto, @CurrentUser() user: AuthenticatedUser): Promise<SubstitutePreview> {
     return this.substitutes.preview(dto, user);
   }

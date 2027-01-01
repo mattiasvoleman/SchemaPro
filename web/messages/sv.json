@@ -9301,11 +9301,12 @@
     "outOfReach": "{count, plural, one {En person} other {# personer}} kan inte ta någon av lektionerna.",
     "empty": "Ingen kan ta någon av lektionerna.",
     "loadFailed": "Det gick inte att räkna fram vikarier",
-    "loadFailedHint": "Ingen vikarie har tillsatts. Stäng och försök igen.",
     "rowsLabel": "Markerade lektioner",
     "take": "Tillsätt på {lesson} för {absent}",
     "absent": "Frånvarande: {name}",
     "ok": "Går.",
+    "follows": "Följer med raden för {name}: det är samma lektion.",
+    "dropped": "{count, plural, one {En rad har fått en varning och är inte längre ibockad.} other {# rader har fått en varning och är inte längre ibockade.}}",
     "warning": "Varning:",
     "cannot": "Går inte:",
     "current": {
@@ -9330,6 +9331,9 @@
     "showPasses": "Visa passen"
   },
   "coverErrors": {
+    "LESSON_NOT_FOUND": "Lektionen finns inte längre. Ladda om sidan.",
+    "CALENDAR_LESSON_COMPLETED": "Lektionen är redan genomförd.",
+    "SUBSTITUTE_NOT_ACTIVE_TEACHER": "Personen är inte en aktiv lärare.",
     "COVER_NEW_WARNING": "Det har tillkommit en varning sedan du såg raderna. Ingenting sparades; läs raden och tillsätt igen.",
     "COVER_STALE": "Lektionen har ändrats sedan tavlan lästes. Läs om tavlan och försök igen.",
     "COVER_LESSON_HELD": "Lektionen har redan hållits och ändras inte.",

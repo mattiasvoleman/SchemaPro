@@ -17,6 +17,7 @@ import type { CoverStore } from './cover-store';
 import {
   alreadyDecided,
   basisOf,
+  coveredTogether,
   CoverSuggestionsService,
   DayKeyRefused,
   isKeyRefusal,
@@ -54,9 +55,13 @@ export interface SubstituteRowView {
   absenceId: string;
   /** Whether the row is ticked in this answer: the ones before it count for the ones after. */
   take: boolean;
-  verdict: 'OK' | 'WARNING' | 'REFUSED' | 'DECIDED';
+  verdict: 'OK' | 'WARNING' | 'REFUSED' | 'DECIDED' | 'FOLLOWS';
   /** What putting the substitute on this row, after the ticked ones before it, would be warned about. */
   warnings: Array<StaffingWarning | CoverWarning>;
+  /** Those warnings with their values, as one string. The write sends it back for a ticked row and answers COVER_NEW_WARNING if it no longer holds. */
+  fingerprint: string;
+  /** FOLLOWS: the absence of the row of the same lesson this one goes with, the away vikarie's own (coveredTogether). */
+  follows: string | null;
   refusal: { code: string } | null;
   /** What the row has today, if anything: a decision or an open request. */
   current: SubstituteRowCurrent | null;
@@ -92,6 +97,8 @@ interface RowState<T extends RowItem> {
   refusal: { code: string } | null;
   /** Open and not held: the only rows a decision can be made on. */
   writable: boolean;
+  /** The absence of the row this one is decided with; such a row is not writable by itself. */
+  follows: string | null;
 }
 
 /**
@@ -141,8 +148,10 @@ export class CoverSubstituteService {
           return { basis, rows: null, ...ranked };
         }
         const rows = await this.evaluate(tx, user, day.store, states, substituteId);
-        // The substitute's post and week are read for the answer, as the candidates' are; merged by the log itself.
-        await recordRead(tx, 'EMPLOYMENT', [substituteId], user.channel);
+        // The substitute's post and week are read for the answer, as the candidates' are; merged by the log itself. Not for an id that was never tried on a
+        // row: a pupil, a former teacher, or no row left to try.
+        const tried = states.some((state) => state.writable) && [...reads.values()].some((read) => read.days.get(substituteId)?.isActiveTeacher);
+        if (tried) await recordRead(tx, 'EMPLOYMENT', [substituteId], user.channel);
         if (rows.some((row) => row.refusal?.code === 'SUBSTITUTE_IS_ABSENT')) await recordRead(tx, 'STAFF_ABSENCES', [substituteId], user.channel);
         return { basis, rows, candidates: null, outOfReach: 0 };
       },
@@ -204,8 +213,7 @@ export class CoverSubstituteService {
           } catch (error) {
             throw naming(error, item.lessonId);
           }
-          const fresh = effects.warnings.find((warning) => !item.approved.includes(warning.code));
-          if (fresh) {
+          if (warningsFingerprint(effects.warnings) !== item.fingerprint) {
             throw new ConflictException({
               message: 'En lektion har fått en ny varning sedan listan räknades. Inget har sparats.',
               code: COVER_NEW_WARNING,
@@ -270,13 +278,14 @@ export class CoverSubstituteService {
 
   private async statesOf<T extends RowItem>(store: CoverStore, items: readonly T[]): Promise<Array<RowState<T>>> {
     const states: Array<RowState<T>> = [];
+    const open: Array<Parameters<typeof coveredTogether>[0][number] & { state: RowState<T> }> = [];
     for (const item of items) {
       let pair: PairState;
       try {
         pair = await this.cover.pairState(store, item.absenceId, item.lessonId);
       } catch (error) {
         if (!(error instanceof HttpException)) throw error;
-        states.push({ item, current: null, refusal: refusalOf(error), writable: false });
+        states.push({ item, current: null, refusal: refusalOf(error), writable: false, follows: null });
         continue;
       }
       const questions = await store.openQuestions(item.absenceId, item.lessonId, '');
@@ -293,12 +302,27 @@ export class CoverSubstituteService {
               asked,
             };
       const refusal = derived.passed ? { code: 'COVER_LESSON_HELD' } : null;
-      states.push({ item, current, refusal, writable: !refusal && derived.status === 'OPEN' });
+      const state: RowState<T> = { item, current, refusal, writable: !refusal && derived.status === 'OPEN', follows: null };
+      states.push(state);
+      if (state.writable) {
+        const teachers = (pair.lesson.teachers ?? []).map((teacher) => ({ teacherId: teacher.teacherId, role: teacher.role ?? 'LEAD' }));
+        open.push({ state, lessonId: item.lessonId, absentTeacherId: pair.absence.userId, decision: decision?.decision ?? null, decisionStale: derived.decisionStale, teachers });
+      }
+    }
+    // As Fördela dagen: where a vikarie is away themself and both their row and the row they stood in for are here, theirs is decided and the other goes with it.
+    const kept = coveredTogether(open);
+    for (const row of open) {
+      if (kept.includes(row)) continue;
+      const leader = kept.find((other) => other.lessonId === row.lessonId && row.teachers.some((t) => t.teacherId === other.absentTeacherId && t.role === 'SUBSTITUTE'));
+      // With no row left to go with, it is decided on its own.
+      if (!leader) continue;
+      row.state.follows = leader.state.item.absenceId;
+      row.state.writable = false;
     }
     return states;
   }
 
-  private async evaluate<T extends RowItem & { take?: boolean }>(
+  private async evaluate<T extends RowItem & { take?: boolean; approved?: readonly string[] }>(
     tx: PrismaClient,
     user: AuthenticatedUser,
     store: CoverStore,
@@ -307,10 +331,10 @@ export class CoverSubstituteService {
   ): Promise<SubstituteRowView[]> {
     const dry = dryStore(store);
     const rows: SubstituteRowView[] = [];
-    for (const { item, current, refusal, writable } of states) {
-      const row = { lessonId: item.lessonId, absenceId: item.absenceId, current };
+    for (const { item, current, refusal, writable, follows } of states) {
+      const row = { lessonId: item.lessonId, absenceId: item.absenceId, current, follows };
       if (!writable) {
-        rows.push({ ...row, take: false, verdict: refusal ? 'REFUSED' : 'DECIDED', warnings: [], refusal });
+        rows.push({ ...row, take: false, verdict: follows ? 'FOLLOWS' : refusal ? 'REFUSED' : 'DECIDED', warnings: [], fingerprint: warningsFingerprint([]), refusal });
         continue;
       }
       const attempt = async (on: CoverStore): Promise<{ warnings: SubstituteRowView['warnings']; refusal: { code: string } | null }> => {
@@ -331,8 +355,12 @@ export class CoverSubstituteService {
       let take = false;
       let outcome: Awaited<ReturnType<typeof attempt>>;
       if (item.take === true) {
-        outcome = await attempt(store);
-        take = !outcome.refusal;
+        // Tried dry first: a warning the person did not tick through unticks the row, and the rows after it are counted without it.
+        outcome = await attempt(dry);
+        if (!outcome.refusal && tickedThrough(outcome.warnings, item.approved ?? [])) {
+          outcome = await attempt(store);
+          take = !outcome.refusal;
+        }
       } else {
         outcome = await attempt(dry);
         // Ticked to begin with: nothing to warn about, and nothing on the row today.
@@ -346,6 +374,7 @@ export class CoverSubstituteService {
         take,
         verdict: outcome.refusal ? 'REFUSED' : outcome.warnings.length > 0 ? 'WARNING' : 'OK',
         warnings: outcome.warnings,
+        fingerprint: warningsFingerprint(outcome.warnings),
         refusal: outcome.refusal,
       });
     }
@@ -367,6 +396,8 @@ export class CoverSubstituteService {
     states: ReadonlyArray<RowState<RowItem>>,
   ): Promise<{ candidates: SubstituteCandidate[]; outOfReach: number }> {
     const open = states.filter((state) => state.writable);
+    // The rows that go with a row: taken with it, and counted with it.
+    const followers = (row: RowItem) => states.filter((state) => state.follows === row.absenceId && state.item.lessonId === row.lessonId).length;
     if (open.length === 0) return { candidates: [], outOfReach: 0 };
     const counter: Map<string, CounterRow> = await readCounter(tx, schoolId, dates[0]!, year, this.cover.now());
     const people = [...new Set([...reads.values()].flatMap((read) => [...read.days.keys()]))].sort((a, b) => a.localeCompare(b));
@@ -377,6 +408,7 @@ export class CoverSubstituteService {
     let outOfReach = 0;
     for (const userId of people) {
       const taken: PersonLesson[] = [];
+      let following = 0;
       const tidy: PersonLesson[] = [];
       let readPost = false;
       let absent = false;
@@ -389,7 +421,10 @@ export class CoverSubstituteService {
         if (toldFromPost(findings)) readPost = true;
         if (findings.some((finding) => finding.code === 'ABSENT')) absent = true;
         // Two pairs of one lesson: a person holds it once.
-        if (!findings.some((finding) => REFUSING.has(finding.code)) && !taken.some((pick) => pick.id === target.id)) taken.push(pickOf(target));
+        if (!findings.some((finding) => REFUSING.has(finding.code)) && !taken.some((pick) => pick.id === target.id)) {
+          taken.push(pickOf(target));
+          following += followers(item);
+        }
         if (!current && hardFindings(day, target, tidy).length === 0 && !tidy.some((pick) => pick.id === target.id)) tidy.push(pickOf(target));
       }
       if (readPost) byPost.push(userId);
@@ -402,7 +437,7 @@ export class CoverSubstituteService {
       candidates.push({
         userId,
         kind: poolMembers.has(userId) ? 'POOL' : 'STAFF',
-        rows: taken.length,
+        rows: taken.length + following,
         clean: tidy.length,
         counter: { weekLessons: held?.weekLessons ?? 0, termLessons: held?.termLessons ?? 0 },
       });
@@ -428,8 +463,24 @@ const refusalOf = (error: HttpException): { code: string } => {
   return { code: typeof code === 'string' ? code : 'REQUEST_NOT_VALID' };
 };
 
+/** The warnings as one string, their values with them and their order not: what a row said when it was shown. */
+export function warningsFingerprint(warnings: ReadonlyArray<StaffingWarning | CoverWarning>): string {
+  const said = warnings.map((warning) => JSON.stringify([warning.code, Object.entries(warning.params ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))])).sort();
+  return createHash('sha256').update(JSON.stringify(said)).digest('hex');
+}
+
+/** Each warning uses one of the codes ticked through: a second walk between sites on a row ticked with one is a new warning. */
+function tickedThrough(warnings: ReadonlyArray<{ code: string }>, approved: readonly string[]): boolean {
+  const left = [...approved];
+  return warnings.every((warning) => {
+    const at = left.indexOf(warning.code);
+    if (at >= 0) left.splice(at, 1);
+    return at >= 0;
+  });
+}
+
 /** The store's reads with none of its writes: what a row would say without taking it. */
-function dryStore(store: CoverStore): CoverStore {
+export function dryStore(store: CoverStore): CoverStore {
   return {
     ...store,
     rememberTeachers: async () => undefined,

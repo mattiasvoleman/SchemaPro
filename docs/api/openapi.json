@@ -9008,7 +9008,7 @@
           ]
         },
         "x-rate-limit": {
-          "limit": 60,
+          "limit": 120,
           "ttlSeconds": 60
         }
       }
@@ -44918,20 +44918,15 @@
           "take": {
             "type": "boolean"
           },
-          "approved": {
-            "type": "array",
-            "maxItems": 20,
-            "items": {
-              "type": "string",
-              "maxLength": 80
-            }
+          "fingerprint": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
           }
         },
         "required": [
           "lessonId",
           "absenceId",
-          "take",
-          "approved"
+          "take"
         ]
       },
       "SubstitutePreviewDto": {
@@ -44966,6 +44961,14 @@
           },
           "take": {
             "type": "boolean"
+          },
+          "approved": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            }
           }
         },
         "required": [
