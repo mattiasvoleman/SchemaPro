@@ -7,9 +7,9 @@
 //   fu-d  elevens månader             app.absence_stats_pupil
 //   fu-e  klassens mönster            app.absence_stats_patterns
 //   fu-f  elevens mönster             app.absence_stats_patterns
+//   fu-g  elevens egen närvaro        app.pupil_own_attendance_between (20270505090000)
 //
-// Mönstren räknas som i tabeller som tömts och inte krympt (0 rader, sidorna kvar): i en tabell som aldrig räknats går också deras gamla form fort. De andra håller
-// inte tiden där förrän ANALYZE har körts (docs/DEPLOYMENT.md 78.2).
+// Var och en räknas i två lägen: som i tabeller som aldrig räknats, och som i tabeller som tömts och inte krympt (0 rader, sidorna kvar). Databasen väljer olika väg i dem.
 //
 // För var och en: högst så många sidor per markering utan statistik som gränsen säger (PER_MARK), och samma svar som med statistik.
 //
@@ -80,6 +80,7 @@ async function main(): Promise<void> {
 
     const [klass] = (await q<{ id: string }>(`SELECT id FROM "StudentGroups" WHERE "schoolId" = $1 ORDER BY name LIMIT 1`, [school])) as [{ id: string }];
     const pupil = await one<string>(`SELECT id FROM "Users" WHERE "studentGroupId" = $1 ORDER BY email LIMIT 1`, [klass.id]);
+    const pupilLogin = await one<string>(`SELECT "authId" FROM "Users" WHERE id = $1`, [pupil]);
     // The month with the most school days of those written: the month of the latest day holds one day early in a month, too few to tell the forms apart.
     const perMonth = new Map<string, number>();
     for (const day of days) perMonth.set(day.slice(0, 7), (perMonth.get(day.slice(0, 7)) ?? 0) + 1);
@@ -87,8 +88,8 @@ async function main(): Promise<void> {
     const yesterday = await one<string>(`SELECT ((now() AT TIME ZONE 'Europe/Stockholm')::date - 1)::text`);
 
     /** What a call reads and what it answers, each in a savepoint of its own: a count that writes starts from the same rows every time. */
-    const run = async (call: string, values: unknown[], asAdmin: boolean, left: string) => {
-      const claims = asAdmin ? [JSON.stringify({ sub: admin, role: 'authenticated' }), admin] : ['', ''];
+    const run = async (call: string, values: unknown[], caller: string, left: string) => {
+      const claims = caller ? [JSON.stringify({ sub: caller, role: 'authenticated' }), caller] : ['', ''];
       const step = async <T>(body: () => Promise<T>): Promise<T> => {
         await q('SAVEPOINT s');
         await q(`SELECT set_config('request.jwt.claims', $1, true), set_config('request.jwt.claim.sub', $2, true)`, claims);
@@ -108,43 +109,48 @@ async function main(): Promise<void> {
     const SUMS = `SELECT (to_jsonb(m) - 'id' - 'computedAt')::text AS row FROM "AbsenceStatsMonths" m WHERE "schoolId" = $1 ORDER BY 1`;
     const FOUND = `SELECT (to_jsonb(f) - 'id' - 'createdAt' - 'updatedAt')::text AS row FROM "AbsenceWatchFindings" f WHERE "schoolId" = $1 ORDER BY 1`;
     const NOTHING = `SELECT 1 WHERE $1::text IS NULL`;
+    const NOBODY = '';
+    /** As a table never analyzed has its sizes (-1 rows in 0 pages), and as one that was emptied, counted then and not shrunk (0 rows, the pages left). */
+    const NEVER = 'aldrig räknade';
+    const EMPTIED = 'tömda';
+    const STATES = [NEVER, EMPTIED];
     const DOORS = [
-      { label: 'fu-a nattens frånvarobevakning', call: 'app.absence_watch_evaluate($1::uuid, $2::date)', values: [school, yesterday], asAdmin: false, left: FOUND, limit: PER_MARK.evaluate },
-      { label: 'fu-b månadens summor', call: 'app.absence_stats_month($1::uuid, $2::date, $3::date)', values: [school, month, yesterday], asAdmin: false, left: SUMS, limit: PER_MARK.month },
-      { label: 'fu-c klassens elever', call: 'app.absence_stats_class_pupils($1::uuid, $2::date, $3::date)', values: [klass.id, first, last], asAdmin: true, left: NOTHING, limit: PER_MARK.classPupils },
-      { label: 'fu-d elevens månader', call: 'app.absence_stats_pupil($1::uuid, $2::date, $3::date)', values: [pupil, first, last], asAdmin: true, left: NOTHING, limit: PER_MARK.pupil },
-      { label: 'fu-e klassens mönster', call: 'app.absence_stats_patterns($1::uuid, NULL::uuid, $2::date, $3::date)', values: [klass.id, first, last], asAdmin: true, left: NOTHING, limit: PER_MARK.classPatterns, emptied: true },
-      { label: 'fu-f elevens mönster', call: 'app.absence_stats_patterns(NULL::uuid, $1::uuid, $2::date, $3::date)', values: [pupil, first, last], asAdmin: true, left: NOTHING, limit: PER_MARK.pupilPatterns, emptied: true },
+      { label: 'fu-a nattens frånvarobevakning', call: 'app.absence_watch_evaluate($1::uuid, $2::date)', values: [school, yesterday], caller: NOBODY, left: FOUND, limit: PER_MARK.evaluate },
+      { label: 'fu-b månadens summor', call: 'app.absence_stats_month($1::uuid, $2::date, $3::date)', values: [school, month, yesterday], caller: NOBODY, left: SUMS, limit: PER_MARK.month },
+      { label: 'fu-c klassens elever', call: 'app.absence_stats_class_pupils($1::uuid, $2::date, $3::date)', values: [klass.id, first, last], caller: admin, left: NOTHING, limit: PER_MARK.classPupils },
+      { label: 'fu-d elevens månader', call: 'app.absence_stats_pupil($1::uuid, $2::date, $3::date)', values: [pupil, first, last], caller: admin, left: NOTHING, limit: PER_MARK.pupil },
+      { label: 'fu-e klassens mönster', call: 'app.absence_stats_patterns($1::uuid, NULL::uuid, $2::date, $3::date)', values: [klass.id, first, last], caller: admin, left: NOTHING, limit: PER_MARK.classPatterns },
+      { label: 'fu-f elevens mönster', call: 'app.absence_stats_patterns(NULL::uuid, $1::uuid, $2::date, $3::date)', values: [pupil, first, last], caller: admin, left: NOTHING, limit: PER_MARK.pupilPatterns },
+      { label: 'fu-g elevens egen närvaro', call: 'app.pupil_own_attendance_between($1::date, $2::date)', values: [first, last], caller: pupilLogin, left: NOTHING, limit: PER_MARK.ownAttendance },
     ];
 
     await q(`DELETE FROM pg_statistic WHERE starelid = ANY (SELECT format('public.%I', t)::regclass FROM unnest($1::text[]) t)`, [TABLES]);
     // The sizes the planner scales from are not statistics of their own: what an earlier run, probe or autovacuum left in pg_class decides the plan (rows 0 with pages
-    // left over estimates every table at one row). Both as a table never analyzed has them. Transactional, and ANALYZE below writes into the new row versions, so
+    // left over estimates every table at one row). Each state sets both. Transactional, and ANALYZE below writes into the new row versions, so
     // the rollback also takes back what ANALYZE would otherwise leave in place.
     // First the lock that keeps autovacuum out: it waits for the row this updates while it holds the lock ANALYZE needs, a deadlock otherwise.
     await q(`LOCK TABLE ${TABLES.map((t) => `"${t}"`).join(', ')} IN SHARE UPDATE EXCLUSIVE MODE`);
-    await q(`UPDATE pg_class SET reltuples = -1, relpages = 0, relallvisible = 0 WHERE oid = ANY (SELECT format('public.%I', t)::regclass FROM unnest($1::text[]) t)`, [TABLES]);
-    const without = [];
-    // The emptied ones come last: the sizes are changed once.
-    let emptied = false;
-    for (const door of DOORS) {
-      if (door.emptied && !emptied) {
-        emptied = true;
-        await q(`UPDATE pg_class c SET reltuples = 0, relpages = greatest(pg_relation_size(c.oid) / 8192, 1) WHERE oid = ANY (SELECT format('public.%I', t)::regclass FROM unnest($1::text[]) t)`, [TABLES]);
+    const size = { [NEVER]: 'reltuples = -1, relpages = 0', [EMPTIED]: 'reltuples = 0, relpages = greatest(pg_relation_size(c.oid) / 8192, 1)' };
+    const without = new Map<string, Awaited<ReturnType<typeof run>>>();
+    for (const state of STATES) {
+      await q(`UPDATE pg_class c SET ${size[state]}, relallvisible = 0 WHERE oid = ANY (SELECT format('public.%I', t)::regclass FROM unnest($1::text[]) t)`, [TABLES]);
+      for (const door of DOORS) {
+        without.set(door.label + state, await run(door.call, door.values, door.caller, door.left));
       }
-      without.push(await run(door.call, door.values, door.asAdmin, door.left));
     }
     await q(`ANALYZE ${TABLES.map((t) => `"${t}"`).join(', ')}`);
-    for (const [i, door] of DOORS.entries()) {
-      const given = await run(door.call, door.values, door.asAdmin, door.left);
-      const before = without[i]!;
-      const per = before.pages / MARKS;
-      const ok = per <= door.limit && before.answer === given.answer && given.answer.length > 60;
-      if (!ok) failures += 1;
-      console.log(
-        `${ok ? 'ok  ' : 'FAIL'} ${door.label}: ${before.pages} sidor utan statistik (${per.toFixed(3)} per markering, högst ${door.limit}), ${given.pages} med; ` +
-          (before.answer === given.answer ? 'samma svar' : `olika svar\n     utan ${before.answer.slice(0, 400)}\n     med  ${given.answer.slice(0, 400)}`),
-      );
+    for (const door of DOORS) {
+      const given = await run(door.call, door.values, door.caller, door.left);
+      for (const state of STATES) {
+        const before = without.get(door.label + state)!;
+        const per = before.pages / MARKS;
+        const ok = per <= door.limit && before.answer === given.answer && given.answer.length > 60;
+        if (!ok) failures += 1;
+        console.log(
+          `${ok ? 'ok  ' : 'FAIL'} ${door.label}, ${state} tabeller: ${before.pages} sidor utan statistik (${per.toFixed(3)} per markering, högst ${door.limit}), ${given.pages} med; ` +
+            (before.answer === given.answer ? 'samma svar' : `olika svar\n     utan ${before.answer.slice(0, 400)}\n     med  ${given.answer.slice(0, 400)}`),
+        );
+      }
     }
   } finally {
     await q('ROLLBACK');
@@ -158,10 +164,12 @@ async function main(): Promise<void> {
 }
 
 /**
- * Pages for each mark of the school. Measured with the change: 1.13, 1.14, 0.15 and 0.003; the month between 0.6 and 2.0 in a database where other probes have run (how the
- * tables lie decides the plan). The same school without it: 122, 5.6, 8.2 and 0.32. The patterns 0.99 and 0.003, and without their change 3.1 and 0.11.
+ * Pages for each mark of the school. Measured, in the order of the limits: 1.13, 1.12, 0.08, 0.003, 0.08, 0.003 and 0.003 in tables never analyzed; 1.09, 1.76, between 0.10 and
+ * 0.35, 0.003, 0.08, 0.003 and 0.005 in emptied ones. How the tables lie decides the plan, and other probes have run before this one. In the form before 20270429100000 the
+ * first four took 122, 5.6, 8.2 and 0.32 in tables never analyzed. In the form before 20270504090000 the month and the class did not finish in 45 seconds in emptied ones, and the
+ * patterns took 3.1 and 0.11.
  */
-const PER_MARK = { evaluate: 4, month: 3.5, classPupils: 0.8, pupil: 0.03, classPatterns: 2, pupilPatterns: 0.02 };
+const PER_MARK = { evaluate: 4, month: 3.5, classPupils: 0.8, pupil: 0.03, classPatterns: 0.8, pupilPatterns: 0.02, ownAttendance: 0.02 };
 
 main().catch((error: unknown) => {
   console.error(error);

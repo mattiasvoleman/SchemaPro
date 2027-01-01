@@ -10329,15 +10329,17 @@ Where a row is already found by its own key, the school is a test of the row (`I
 
 The migration touches no row and locks no table, and may run before or after the merge. To go back, read the four functions with `pg_get_functiondef` on a database at the migration before this one, and run what it answers: no migration file holds all of them in the form they had. `scripts/prod-checks/jobbdorrar-aterstallning.sql` restores an older text of `app.absence_stats_month` and of the watch, and takes this change away from them.
 
-After a restore, run `ANALYZE`: other queries have not been measured without statistics. Tables that were emptied and not shrunk (`reltuples` 0 with pages left in `pg_class`) still send the month and the class past their limit until `ANALYZE` has run.
+After a restore, run `ANALYZE`: other queries have not been measured without statistics. In tables that were emptied and not shrunk (`reltuples` 0 with pages left in `pg_class`) the month and the class need 78.4 as well.
 
 ### 78.3 Tests
 
 `scripts/test/probe-franvaro-utan-statistik.ts`, in CI: a school of 1 000 pupils in a transaction that is rolled back, the pages each function reads without statistics (pages, not seconds: a slow machine does not change them), and the same answers as with them. That the sums are right is the adapter probe's (`probe-franvarostatistik.ts`, `probe-franvarobevakning.ts`) and sections 392o and 513o of `rls-owner-checks.sql`.
 
-### 78.4 The patterns
+### 78.4 Emptied tables, and the patterns
 
-Migration `20270504090000_franvarons_monster_haller_tiden_utan_statistik` gives `app.absence_stats_patterns` (the weekdays, times and subjects of a class or a pupil) the same form, in three named places. In a school of 1 000 pupils with tables that were emptied and not shrunk, a class took 7 seconds and now takes about one, and a pupil 0.3 seconds and now 0.01. In tables that were never counted a class goes from 0.2 to 0.05. The answers are the same. 78.2 holds for it too. The probe of 78.3 counts both, in emptied tables: in never counted ones the old form keeps the limit as well.
+Migration `20270504090000_franvarons_monster_haller_tiden_utan_statistik` takes the last step for `app.absence_stats_month` and `app.absence_stats_class_pupils`, and gives `app.absence_stats_patterns` (the weekdays, times and subjects of a class or a pupil) the same form: each mark is looked up from its pupil or its lesson, and each lesson from its mark, by that key alone. In a school of 1 000 pupils with tables that were emptied and not shrunk, the month and the class did not answer within 45 seconds and now take a second or less. The answers are the same. With statistics the month goes from 0.19 to 0.23 seconds and a class's patterns from 0.04 to 0.02.
+
+The three are changed in one statement, in named places: if one of them is not the text the migration expects, none is changed. 78.2 holds for it too. The probe of 78.3 counts every function in both states, and `app.pupil_own_attendance_between` (83) with them.
 
 ## 80. The school's telephone and e-mail
 
