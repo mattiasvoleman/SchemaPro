@@ -8,11 +8,14 @@
  *   ea2  several days are a row per school day: the lov is skipped, and so is a
  *        prao for the årskurs the pupil's own enrollment says, and a day
  *        already reported is named;
- *   ea3  they read every report about them, a guardian's too, and take back
- *        their own alone;
+ *   ea3  they read every report about them and take back their own, a
+ *        guardian's and one whose reporter is removed, never the school's own
+ *        or a granted leave;
  *   ea4  a day that has passed is refused;
  *   ea5  a classmate's reports are neither written, read nor taken back;
- *   ea6  a pupil who is not of age writes nothing.
+ *   ea6  a pupil who is not of age writes nothing;
+ *   ea7  the guardian of the pupil of age reads none of their reports, reports
+ *        nothing and takes nothing back, and reports for a child not of age.
  *
  * Imported by prisma-adapter-probe.ts, which hands in its `check`.
  */
@@ -72,7 +75,7 @@ export async function ownAbsenceChecks(owner: Client, api: PrismaService, marker
     [s, year, friday],
   );
   const home = await id(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "gradeLevel", "updatedAt") VALUES ($1, $2, '9C', 9, now()) RETURNING id`, [s, year]);
-  const person = async (role: 'STUDENT' | 'GUARDIAN', label: string) => {
+  const person = async <R extends 'STUDENT' | 'GUARDIAN' | 'TEACHER'>(role: R, label: string) => {
     const authId = randomUUID();
     const userId = await id(
       `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "studentGroupId", "updatedAt")
@@ -85,22 +88,30 @@ export async function ownAbsenceChecks(owner: Client, api: PrismaService, marker
   const classmate = await person('STUDENT', 'Klasskamrat');
   const young = await person('STUDENT', 'Omyndig');
   const guardian = await person('GUARDIAN', 'Förälder');
+  const gone = await person('GUARDIAN', 'Borttagen');
+  const teacher = await person('TEACHER', 'Lärare');
   await owner.query(`INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") VALUES ($1, $2, $3), ($4, $2, $3)`, [
     grown.id,
     s,
     await plus(today, -1),
     classmate.id,
   ]);
-  await owner.query(`INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES ($1, $2, $3)`, [s, guardian.id, grown.id]);
+  await owner.query(`INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES ($1, $2, $3), ($1, $2, $4)`, [s, guardian.id, grown.id, young.id]);
   /** A report already there, written by the owner: nothing here asks which of these a role may still write. */
-  const stored = (studentId: string, reportedById: string, date: string): Promise<string> =>
-    id(`INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date, type) VALUES ($1, $2, $3, $4, 'OTHER') RETURNING id`, [
+  const stored = (studentId: string, reportedById: string, date: string, grantedLeave = false): Promise<string> =>
+    id(`INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date, type, "grantedLeave") VALUES ($1, $2, $3, $4, 'OTHER', $5) RETURNING id`, [
       s,
       studentId,
       reportedById,
       date,
+      grantedLeave,
     ]);
+  const [schoolsDay, leaveDay, goneDay, keptDay] = [await plus(monday, 8), await plus(monday, 9), await plus(monday, 10), await plus(monday, 11)];
   const byGuardian = await stored(grown.id, guardian.id, nextMonday);
+  const bySchool = await stored(grown.id, teacher.id, schoolsDay);
+  const granted = await stored(grown.id, guardian.id, leaveDay, true);
+  const orphaned = await stored(grown.id, gone.id, goneDay);
+  await owner.query(`DELETE FROM "Users" WHERE id = $1`, [gone.id]);
   const ofClassmate = await stored(classmate.id, classmate.id, nextMonday);
 
   const service = new FamilyService(api);
@@ -113,9 +124,9 @@ export async function ownAbsenceChecks(owner: Client, api: PrismaService, marker
     role: who.role === 'STUDENT' ? Role.STUDENT : Role.GUARDIAN,
   });
   /** A pupil's rows as they lie, by day and time. */
-  const rowsOf = async (studentId: string): Promise<Array<{ date: string; start: string | null; end: string | null; own: boolean; type: string }>> =>
+  const rowsOf = async (studentId: string): Promise<Array<{ date: string; start: string | null; end: string | null; own: boolean | null; type: string }>> =>
     (
-      await owner.query<{ date: string; start: string | null; end: string | null; own: boolean; type: string }>(
+      await owner.query<{ date: string; start: string | null; end: string | null; own: boolean | null; type: string }>(
         `SELECT date::text AS date, left("startTime"::text, 5) AS start, left("endTime"::text, 5) AS "end", "reportedById" = "studentId" AS own, type::text AS type
          FROM "AbsenceReports" WHERE "studentId" = $1 ORDER BY date, "startTime" NULLS FIRST`,
         [studentId],
@@ -130,6 +141,9 @@ export async function ownAbsenceChecks(owner: Client, api: PrismaService, marker
         { date: monday, start: null, end: null, own: true, type: 'SICK' },
         { date: tuesday, start: '08:00', end: '10:00', own: true, type: 'APPOINTMENT' },
         { date: nextMonday, start: null, end: null, own: false, type: 'OTHER' },
+        { date: schoolsDay, start: null, end: null, own: false, type: 'OTHER' },
+        { date: leaveDay, start: null, end: null, own: false, type: 'OTHER' },
+        { date: goneDay, start: null, end: null, own: null, type: 'OTHER' },
       ]);
     });
 
@@ -140,12 +154,12 @@ export async function ownAbsenceChecks(owner: Client, api: PrismaService, marker
       };
       assert.deepEqual([answer.dates, answer.alreadyReported], [[tuesday], [monday]]);
       assert.deepEqual(
-        (await rowsOf(grown.id)).filter((row) => row.start === null && row.own).map((row) => row.date),
+        (await rowsOf(grown.id)).filter((row) => row.start === null && row.own === true).map((row) => row.date),
         [monday, tuesday],
       );
     });
 
-    await check('(ea3) they read every report about them, a guardian’s too, and take back their own alone', async () => {
+    await check('(ea3) they read every report about them and take back their own, a guardian’s and one with no reporter, not the school’s or a granted leave', async () => {
       const listed = await reads.absenceReports({} as never, as(grown));
       assert.deepEqual(
         listed.map((row) => [row.date, row.startTime === null ? null : row.startTime.slice(0, 5), row.studentId === grown.id, row.removable]).sort(),
@@ -153,15 +167,20 @@ export async function ownAbsenceChecks(owner: Client, api: PrismaService, marker
           [monday, null, true, true],
           [tuesday, null, true, true],
           [tuesday, '08:00', true, true],
-          [nextMonday, null, true, false],
+          [nextMonday, null, true, true],
+          [schoolsDay, null, true, false],
+          [leaveDay, null, true, false],
+          [goneDay, null, true, true],
         ].sort(),
       );
-      await assert.rejects(service.removeAbsenceReport(byGuardian, as(grown)), (error: unknown) => codeOf(error) === 'ABSENCE_ONLY_REPORTER');
+      for (const kept of [bySchool, granted]) {
+        await assert.rejects(service.removeAbsenceReport(kept, as(grown)), (error: unknown) => codeOf(error) === 'ABSENCE_ONLY_REPORTER');
+      }
       const mine = listed.find((row) => row.date === monday)!;
-      await service.removeAbsenceReport(mine.id, as(grown));
+      for (const taken of [mine.id, byGuardian, orphaned]) await service.removeAbsenceReport(taken, as(grown));
       assert.deepEqual(
         (await rowsOf(grown.id)).map((row) => row.date),
-        [tuesday, tuesday, nextMonday],
+        [tuesday, tuesday, schoolsDay, leaveDay],
       );
     });
 
@@ -190,6 +209,20 @@ export async function ownAbsenceChecks(owner: Client, api: PrismaService, marker
         await assert.rejects(service.createAbsenceReport(dto as never, as(young)), (error: unknown) => codeOf(error) === 'FAMILY_PUPIL_NOT_OF_AGE');
       }
       assert.deepEqual(await rowsOf(young.id), []);
+    });
+
+    await check('(ea7) the guardian of a pupil of age reads none of their reports, reports nothing and takes nothing back', async () => {
+      const theirs = await stored(grown.id, guardian.id, keptDay);
+      assert.deepEqual(await reads.absenceReports({ studentId: grown.id } as never, as(guardian)), []);
+      await assert.rejects(
+        service.createAbsenceReport({ studentId: grown.id, date: keptDay, type: 'SICK' } as never, as(guardian)),
+        (error: unknown) => codeOf(error) === 'ABSENCE_PUPIL_IS_OF_AGE',
+      );
+      await assert.rejects(service.removeAbsenceReport(theirs, as(guardian)), (error: unknown) => codeOf(error) === 'ABSENCE_REPORT_NOT_FOUND');
+      assert.ok((await rowsOf(grown.id)).some((row) => row.date === keptDay));
+      // The child who is not of age is theirs as before.
+      await service.createAbsenceReport({ studentId: young.id, date: monday, type: 'SICK' } as never, as(guardian));
+      assert.deepEqual((await reads.absenceReports({ studentId: young.id } as never, as(guardian))).map((row) => [row.date, row.removable]), [[monday, true]]);
     });
   } finally {
     await sweepOwnAbsenceSchool(owner, marker);

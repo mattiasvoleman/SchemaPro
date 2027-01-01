@@ -19,6 +19,7 @@ import { AbsenceReportForm, useAbsenceFormStyles } from '../family/AbsenceReport
 import { AbsenceReportList } from '../family/AbsenceReportList';
 import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../context/LocaleContext';
+import { SchoolContactCard } from '../../components/SchoolContactCard';
 import { schoolDate } from '../../i18n/format';
 import { useWindowDimensions } from 'react-native';
 import { Column } from '../../layout/Column';
@@ -51,7 +52,8 @@ export function GuardianHomeScreen(): React.JSX.Element {
       ]);
       setChildren(kids);
       setReports(existing);
-      setSelectedChild((current) => current ?? kids[0]?.id ?? null);
+      // The first child the guardian may report for, where there is one.
+      setSelectedChild((current) => current ?? (kids.find((kid) => !kid.ofAge) ?? kids[0])?.id ?? null);
       setError(null);
       return true;
     } catch {
@@ -90,13 +92,19 @@ export function GuardianHomeScreen(): React.JSX.Element {
   // Also a child of age: the screen says why it shows nothing. Not a pupil who has left, about whom the gateway answers nothing.
   const attendanceOf = children.find((child) => child.id === selectedChild && child.isActive);
   const toLeave = useCallback(() => router.push('/(guardian)/leave'), [router]);
+  // A child of age reports their own absence: chosen here, there is a line and no form.
+  const ofAge = children.find((child) => child.id === selectedChild && child.ofAge);
 
   if (isLoading) {
     return (
       <SafeAreaView style={styles.container} edges={TAB_SCREEN_EDGES}>
-        <View style={styles.center}>
-          <ActivityIndicator size="large" color={colors.primary} />
-        </View>
+        <Column max={READABLE_MAX}>
+          <View style={styles.center}>
+            <ActivityIndicator size="large" color={colors.primary} />
+          </View>
+          {/* Also while the screen loads: offline, the sign-in's refresh can hold it for half a minute. */}
+          <SchoolContactCard />
+        </Column>
       </SafeAreaView>
     );
   }
@@ -138,6 +146,8 @@ export function GuardianHomeScreen(): React.JSX.Element {
               studentId={selectedChild}
               today={todayFor(selectedChild)}
               applyLeave={mayApplyForLeave ? toLeave : undefined}
+              closed={ofAge ? t('guardian.childOfAge', { name: nameAmong(ofAge, children) }) : undefined}
+              onCameOfAge={load}
               onPastDay={load}
               onReported={load}
               header={
@@ -171,6 +181,7 @@ export function GuardianHomeScreen(): React.JSX.Element {
               }
             />
           )}
+          <SchoolContactCard />
           </View>
 
           <View style={wide ? styles.half : null}>

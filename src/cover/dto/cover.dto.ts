@@ -271,6 +271,89 @@ export class BulkDto {
   action!: 'CANCELLED' | 'SUPERVISED_STUDY' | 'UNDO';
 }
 
+/**
+ * Vikarie till markerade: at most so many rows at a time. The write reads and writes as sets (cover-substitute.service.ts), so what its transaction sends to the
+ * database grows with the DATES of the rows, not with the rows: at this cap, sixty rows over five days are fifty calls, as many as five rows, the notices
+ * aside (cover-substitute.service.spec.ts). Over thirty lessons the notices are written after the commit (NOTICES_IN_THE_DECISION_MAX).
+ * scripts/test/probe-fordela-dagen.ts (fd-i) counts the statements against a database, 126 at thirty-five rows and at sixty (2.5 s of the transaction's 60 at
+ * 20 ms a statement), and holds them under 200.
+ */
+export const SUBSTITUTE_ROWS_MAX = 60;
+
+export class SubstituteRowDto {
+  @Transform(lower)
+  @IsUUID('4')
+  lessonId!: string;
+
+  @Transform(lower)
+  @IsUUID('4')
+  absenceId!: string;
+
+  /** Whether the row is ticked; left out, the server ticks it if there is nothing to warn about and nothing on it. */
+  @IsOptional()
+  @IsBoolean()
+  take?: boolean;
+
+  /** With `take`: the warning codes the row had when the person ticked it. A row with another is answered unticked. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  @MaxLength(80, { each: true })
+  approved?: string[];
+}
+
+export class SubstitutePreviewDto {
+  /** Left out: who can take how many of the rows. */
+  @IsOptional()
+  @Transform(lower)
+  @IsUUID('4')
+  substituteId?: string;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(SUBSTITUTE_ROWS_MAX, { message: `items: högst ${SUBSTITUTE_ROWS_MAX} lektioner åt gången.` })
+  @ValidateNested({ each: true })
+  @Type(() => SubstituteRowDto)
+  items!: SubstituteRowDto[];
+}
+
+export class SubstituteApplyRowDto {
+  @Transform(lower)
+  @IsUUID('4')
+  lessonId!: string;
+
+  @Transform(lower)
+  @IsUUID('4')
+  absenceId!: string;
+
+  /** Written or not; a row not written is part of what the preview was built on all the same. */
+  @IsBoolean()
+  take!: boolean;
+
+  /** Required of a row that is written: the preview's `fingerprint` of the warnings the person saw on it. */
+  @ValidateIf((row: SubstituteApplyRowDto) => row.take === true || row.fingerprint !== undefined)
+  @Matches(/^[0-9a-f]{64}$/, { message: 'fingerprint: radens varningar, som de kom.' })
+  fingerprint?: string;
+}
+
+export class SubstituteApplyDto {
+  @Matches(/^[0-9a-f]{64}$/, { message: 'basis: förslagets underlag, som det kom.' })
+  basis!: string;
+
+  @Transform(lower)
+  @IsUUID('4')
+  substituteId!: string;
+
+  /** Every row the preview was asked about, ticked or not. */
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(SUBSTITUTE_ROWS_MAX, { message: `items: högst ${SUBSTITUTE_ROWS_MAX} lektioner åt gången.` })
+  @ValidateNested({ each: true })
+  @Type(() => SubstituteApplyRowDto)
+  items!: SubstituteApplyRowDto[];
+}
+
 export class CandidatesQueryDto {
   @Transform(lower)
   @IsUUID('4', { message: 'absenceId: frånvaron anges med sitt id.' })

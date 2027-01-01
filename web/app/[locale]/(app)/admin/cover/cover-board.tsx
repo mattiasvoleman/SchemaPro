@@ -26,7 +26,7 @@ import { useCoverRequestActions } from "@/lib/cover-request-queries";
 import { requestErrorText } from "@/lib/cover-request-errors";
 import { MAX_REQUEST_LESSONS, canAskColleagues } from "@/lib/cover-request-view";
 import type { BoardRequest } from "@/lib/cover-request-types";
-import type { BoardItem, BulkInput, CounterRow, CoverDecisionKind } from "@/lib/cover-types";
+import { SUBSTITUTE_ROWS_MAX, type BoardItem, type BulkInput, type CounterRow, type CoverDecisionKind } from "@/lib/cover-types";
 import { shiftDate } from "@/lib/cover-absence-form";
 import {
   absentIds,
@@ -90,6 +90,9 @@ const CandidatesDialog = lazy(() =>
 );
 const ProposalDialog = lazy(() =>
   import("./proposal-dialog").then((module) => ({ default: module.ProposalDialog })),
+);
+const BulkSubstituteDialog = lazy(() =>
+  import("./bulk-substitute-dialog").then((module) => ({ default: module.BulkSubstituteDialog })),
 );
 /*
  * "Fråga kollegor" (Vikariefrågan) is lazy too, and mounted on the first
@@ -290,6 +293,8 @@ export function CoverBoard({ initialDate, initialView }: { initialDate: string |
   const [proposalMounted, setProposalMounted] = useState(false);
   const [cancelling, setCancelling] = useState<BoardItem | null>(null);
   const [confirmingBulk, setConfirmingBulk] = useState<"CANCELLED" | "UNDO" | null>(null);
+  const [substituteFor, setSubstituteFor] = useState<BoardItem[] | null>(null);
+  const [substituteMounted, setSubstituteMounted] = useState(false);
   // When a write met a DRAFT publish in progress (0 = no banner). The banner
   // goes with the next read of the board after it — a realtime refetch on
   // master_timetable_updated, the poll, another day — or the next write.
@@ -442,6 +447,15 @@ export function CoverBoard({ initialDate, initialView }: { initialDate: string |
   const busy = decide.isPending || undo.isPending || bulk.isPending;
   // Fråga kollegor: the chosen pairs a question can be asked about, by the same rules as the dialog's button.
   const askable = selectedItems.filter((item) => canAskColleagues(item, now, requests));
+  // Vikarie till markerade: the open pairs of the ticked ones are what can be given; the decided ones go along to be said as such.
+  const assignable = selectedItems.filter((item) => bulkEligible("SUPERVISED_STUDY", item, now)).length;
+  /** The week's rastvaktspass are below the lessons, and only a week shows all of them. */
+  const showWeekPasses = () => {
+    setSubstituteFor(null);
+    setView("week");
+    // The panel is drawn after the week is read.
+    setTimeout(() => document.getElementById("cover-passes")?.scrollIntoView({ block: "start" }), 300);
+  };
   const summary = board?.summary;
 
   const dash = <span className="text-muted-foreground">—</span>;
@@ -712,6 +726,22 @@ export function CoverBoard({ initialDate, initialView }: { initialDate: string |
           <Button
             size="sm"
             variant="outline"
+            disabled={busy || assignable === 0 || selectedItems.length > SUBSTITUTE_ROWS_MAX}
+            onClick={() => {
+              setSubstituteMounted(true);
+              setSubstituteFor(selectedItems);
+            }}
+            data-writes="DRIFT"
+          >
+            <UserPlus />
+            {t("bulkSubstitute", { count: assignable })}
+          </Button>
+          {selectedItems.length > SUBSTITUTE_ROWS_MAX ? (
+            <span className="text-xs text-muted-foreground">{t("bulkSubstituteLimit", { max: SUBSTITUTE_ROWS_MAX })}</span>
+          ) : null}
+          <Button
+            size="sm"
+            variant="outline"
             disabled={busy || eligible("CANCELLED") === 0}
             onClick={() => setConfirmingBulk("CANCELLED")}
             data-writes="DRIFT"
@@ -894,6 +924,21 @@ export function CoverBoard({ initialDate, initialView }: { initialDate: string |
               setCandidatesFor(null);
               openAsk([item]);
             }}
+          />
+        </Suspense>
+      ) : null}
+
+      {substituteMounted ? (
+        <Suspense fallback={null}>
+          <BulkSubstituteDialog
+            rows={substituteFor}
+            date={date}
+            nameOf={nameOf}
+            describe={(item) => `${dayText(item.date)} ${lessonText(item.lessonId)}`}
+            lookup={tWarnings}
+            onOpenChange={(open) => !open && setSubstituteFor(null)}
+            onDone={() => setSelected(new Set())}
+            onShowPasses={showWeekPasses}
           />
         </Suspense>
       ) : null}

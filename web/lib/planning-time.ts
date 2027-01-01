@@ -2,6 +2,7 @@ import { creditLunch, DEFAULT_MINIMUM_GAP_MINUTES, type LunchWindow } from "@/li
 import type { SupervisionShift } from "@/lib/supervision";
 import type { AvailabilityConstraint, MasterLesson, TeacherDuty } from "@/lib/types";
 import { isoWeek, timeToMinutes } from "@/lib/utils";
+import { dateOfWeekday, inYear, parsedDay, runsOn } from "@/lib/week-choice";
 
 /*
  * PLANERINGSTID OCH RASTER per lärare (G3): what one week of the grundschema leaves in a teacher's day. A report: nothing here judges or stops.
@@ -128,15 +129,8 @@ function longestStretchOf(work: readonly Span[]): number {
   return longest;
 }
 
-/** The date of the week's weekday, YYYY-MM-DD. */
-function dateOf(monday: string, day: number): string {
-  const [year, month, date] = monday.split("-").map(Number);
-  return new Date(Date.UTC(year!, month! - 1, date! + day - 1)).toISOString().slice(0, 10);
-}
-
 export function planningWeek(inputs: PlanningInputs): TeacherWeek[] {
-  const [year, month, date] = inputs.monday.split("-").map(Number);
-  const odd = isoWeek(new Date(year!, month! - 1, date!)) % 2 === 1;
+  const odd = isoWeek(parsedDay(inputs.monday)) % 2 === 1;
   const wanted = new Set(inputs.teacherIds);
   const work = new Map<string, Span[]>();
   const closed = new Map<string, Span[]>();
@@ -148,24 +142,23 @@ export function planningWeek(inputs: PlanningInputs): TeacherWeek[] {
     else into.set(key, [entry]);
   };
 
-  const outside = (on: string) => inputs.within !== undefined && (on < inputs.within.from || on > inputs.within.to);
+  const outside = (on: string) => inputs.within !== undefined && !inYear(on, { startDate: inputs.within.from, endDate: inputs.within.to });
   for (const lesson of inputs.lessons) {
-    const on = dateOf(inputs.monday, lesson.dayOfWeek);
+    const on = dateOfWeekday(inputs.monday, lesson.dayOfWeek);
     const weeks = lesson.recurrence ?? "ALL_WEEKS";
     if (outside(on) || lesson.isParked || (weeks !== "ALL_WEEKS" && (weeks === "ODD_WEEKS") !== odd)) continue;
-    // A saved version may hold a full timestamp where the grid holds a date.
-    if ((lesson.startDate && lesson.startDate.slice(0, 10) > on) || (lesson.endDate && lesson.endDate.slice(0, 10) < on)) continue;
+    if (!runsOn(lesson, on)) continue;
     add(work, lesson.teacherId, lesson.dayOfWeek, span(lesson));
     add(work, lesson.coTeacherId, lesson.dayOfWeek, span(lesson));
   }
   for (const shift of inputs.shifts) {
-    const on = dateOf(inputs.monday, shift.dayOfWeek);
+    const on = dateOfWeekday(inputs.monday, shift.dayOfWeek);
     if (outside(on) || (shift.validFrom && shift.validFrom > on) || (shift.validTo && shift.validTo < on) || (shift.inactiveFrom && shift.inactiveFrom <= on)) continue;
     add(work, shift.userId, shift.dayOfWeek, span(shift));
   }
   for (const duty of inputs.duties) {
     for (const slot of duty.slots) {
-      const on = dateOf(inputs.monday, slot.dayOfWeek);
+      const on = dateOfWeekday(inputs.monday, slot.dayOfWeek);
       if (outside(on) || (duty.validFrom && duty.validFrom > on) || (duty.validTo && duty.validTo < on)) continue;
       add(work, duty.userId, slot.dayOfWeek, span(slot));
     }
