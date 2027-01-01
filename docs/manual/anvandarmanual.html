@@ -10319,6 +10319,11 @@
     och det står vid fältet. Byter du läsår börjar fältet om på det årets vecka.
   </p>
   <p>
+    En parkerad lektion ligger inte på schemat, och sidan räknar den inte:
+    varken i håltimmarna, i generatorns siffra, under <em>Ledig tid</em>, under
+    <em>Vem är ledig då?</em> eller i planeringstiden.
+  </p>
+  <p>
     <em>Ledig tid</em> och <em>Vem är ledig då?</em> räknar hela läsåret: en tid
     som de visar som ledig är ledig varje vecka den är märkt för, och det är vad
     man vill veta när något ska ligga på samma tid hela året. Kryssa i
@@ -11189,20 +11194,30 @@
     Håltimmarna räknas som på sidan
     <span class="path">Schemaläggning › Luckor och håltimmar</span>: en lucka
     på minst 15 minuter, med lunchen avräknad. En lektion varannan vecka
-    räknas till hälften, och en parkerad lektion räknas inte. Här finns inget
-    veckoval: lektioner ur alla delar av läsåret räknas på en gång.
+    räknas till hälften, och en parkerad lektion räknas inte. Har lektioner
+    datum i läsåret, till exempel för att det är delat i perioder, står ett
+    datumfält ovanför tabellen, <span class="ui">En dag i veckan som
+    håltimmarna räknas för</span>, och bara de lektioner vars datum gäller den
+    veckan räknas, och en veckodag utanför läsåret räknas inte. Har veckan
+    lektioner på udda eller jämna veckor är minuterna ett snitt av udda och
+    jämna veckor i den delen av läsåret, medan antalet och värst räknar båda
+    veckorna. Resten av tabellen gäller hela schemat. Fältet börjar på i dag, eller på
+    läsårets första hela vecka när i dag ligger utanför läsåret eller i en
+    vecka utan någon skoldag i det. Ligger dagen du skriver utanför läsåret
+    räknas inga håltimmar.
   </p>
   <p>
     Under <span class="ui">Granska ett förslag</span> väljer du ett förslag i
     taget. <span class="ui">Blir sämre för</span> namnger de lärare vars
-    håltimmar ökar mest. <span class="ui">Flyttade lektioner</span> visar
+    håltimmar ökar mest, i datumfältets vecka när fältet finns. <span class="ui">Flyttade lektioner</span> visar
     klass, ämne, från och till, och sal. En lektion som bara byter sal står
     som <em>Samma tid, ny sal</em>. Under <span class="ui">Veckan i</span>
     och förslagets namn ser du en vecka av förslaget som den skulle se ut,
     för en klass, en undervisningsgrupp, en lärare eller en sal. Veckan för en
     klass har också lektionerna i de undervisningsgrupper som klassens elever
     går i, som när du filtrerar schemat på klassen. Det är den här veckan som
-    visas, och före läsåret dess första vecka. Dagar före läsårets första dag
+    visas, och före läsåret dess första vecka. Finns datumfältet visas i
+    stället veckan för den dag som står där. Dagar före läsårets första dag
     är tomma, och börjar läsåret mitt i veckan kan du också välja veckan
     efter. Har förslaget lektioner varannan vecka väljer du udda eller jämn
     vecka.

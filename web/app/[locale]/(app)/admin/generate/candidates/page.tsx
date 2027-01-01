@@ -29,7 +29,9 @@ import { movedLessons } from "@/lib/candidates/moved";
 import type { CandidateBatch, CandidateView } from "@/lib/candidates/types";
 import { alternates, otherParityMonday, referenceMonday, type WeekNames, type WeekTargetKind } from "@/lib/candidates/week";
 import { buildRosterIndex } from "@/lib/lesson-audience";
+import type { MasterLesson } from "@/lib/types";
 import { isoWeekOf, plusDays } from "@/lib/print-sheet";
+import { inYear, lessonsOfWeek, localDay, mondayOf, startWeek } from "@/lib/week-choice";
 import { usePlanningYear } from "@/lib/planning-year";
 import { isProjectable, withProjectedHomes } from "@/lib/projected-rosters";
 import {
@@ -51,6 +53,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
+import { FilterBar, FilterField } from "@/components/ui/filter-bar";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { LoadError } from "@/components/ui/load-error";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -116,6 +120,7 @@ export default function CandidatesPage() {
   const planning = usePlanningYear();
   const { year } = planning;
   const yearId = year?.id ?? null;
+  const weekId = useId();
   const yearsQuery = useAcademicYears();
   const resolvingYear = planning.active !== null && year === null;
   const yearQuery = year && !year.isActive ? `?year=${encodeURIComponent(year.id)}` : "";
@@ -216,8 +221,38 @@ export default function CandidatesPage() {
     };
   }, [origin, applicable, lessons.byId, yearId]);
 
-  const [idleResult, setIdleResult] = useState<IdleComparison | null>(null);
-  const onIdle = useCallback((result: IdleComparison) => setIdleResult(result), []);
+  /*
+   * ONE WEEK (lib/week-choice.ts), as /admin/gaps counts them: a läsår cut into periods has lessons that never share a week, and laid on top of each other
+   * they fill each other's håltimmar. The week view and the moved lessons read the whole weeks above; only the håltimmar are counted on one.
+   */
+  const dated = useMemo(
+    () => weeks !== null && [weeks.current, ...weeks.candidates.map((entry) => entry.week)].some((week) => week.some((lesson) => lesson.startDate || lesson.endDate)),
+    [weeks],
+  );
+  const [pickedDay, setPickedDay] = useState<string | null>(null);
+  // A day picked in one läsår is not a day of the next.
+  const [pickedFor, setPickedFor] = useState(year?.id);
+  if (pickedFor !== year?.id) {
+    setPickedFor(year?.id);
+    setPickedDay(null);
+  }
+  const countedDay = pickedDay ?? (dated && year ? startWeek(year, localDay(new Date())) : null);
+  const countedMonday = countedDay ? mondayOf(countedDay) : null;
+  // A day that is not of the year has no week to count, and an empty count must not read as no håltimmar.
+  const countedOutside = Boolean(dated && year && countedDay && !inYear(countedDay, year));
+  const counted = useMemo(() => {
+    if (!weeks || !dated || !year || !countedMonday) return weeks;
+    return {
+      current: lessonsOfWeek(weeks.current, countedMonday, year),
+      candidates: weeks.candidates.map(({ id, week }) => ({ id, week: lessonsOfWeek(week, countedMonday, year) })),
+    };
+  }, [weeks, dated, year, countedMonday]);
+  const countedWeek = countedMonday ? Number(isoWeekOf(countedMonday).split("W")[1]) : 0;
+  // A week with lessons of odd or even weeks is counted as their average (a lesson every other week counts half), and the page says so.
+  const oddOrEven = Boolean(counted && [counted.current, ...counted.candidates.map((entry) => entry.week)].some((week) => week.some((lesson) => lesson.recurrence && lesson.recurrence !== "ALL_WEEKS")));
+
+  const [idleResult, setIdleResult] = useState<(IdleComparison & { of: readonly MasterLesson[] }) | null>(null);
+  const onIdle = useCallback((result: IdleComparison, of: readonly MasterLesson[]) => setIdleResult({ ...result, of }), []);
   const idleFailed =
     planning.rostersFailed ||
     [constraintsQuery, groupsQuery, peopleQuery, membershipsQuery, frameTimesQuery, lunchQuery, requirementsQuery, originQuery].some(
@@ -225,9 +260,11 @@ export default function CandidatesPage() {
     );
   const idle: IdleState = idleFailed
     ? { status: "failed" }
-    : idleResult && idleInputs && weeks
-      ? { status: "ready", ...idleResult }
-      : { status: "loading" };
+    : countedOutside
+      ? { status: "outside" }
+      : idleResult && idleInputs && counted && idleResult.of === counted.current
+        ? { status: "ready", ...idleResult }
+        : { status: "loading" };
 
   // -------------------------------------------------------------------
   // Names
@@ -334,11 +371,11 @@ export default function CandidatesPage() {
     [peopleQuery.data, people, memberships, groups],
   );
   /*
-   * This week, held inside the läsår, and the next: two weeks are both
-   * parities, which is all an alternating lesson needs to be seen in.
+   * The week of the day the håltimmar are counted for, or this week where no lesson has dates, held inside the läsår; and the week beside it: two weeks
+   * are both parities, which is all an alternating lesson needs to be seen in.
    */
   const [today] = useState(() => new Date().toISOString().slice(0, 10));
-  const thisMonday = year ? referenceMonday(year, today) : null;
+  const thisMonday = year ? referenceMonday(year, countedDay ?? today) : null;
   // Offered only while the week under review alternates, or while this week
   // is the läsår's first and a mid-week start cuts it short (its days before
   // the start are drawn empty, so the next is the first whole week). A
@@ -699,6 +736,37 @@ export default function CandidatesPage() {
                   : t("batch.made", { date: dateOf(batch.run.finishedAt ?? batch.run.createdAt) })
               }
             >
+              {dated && year && countedDay ? (
+                <div className="mb-3 space-y-2">
+                  <FilterBar>
+                    <FilterField id={weekId} label={t("idleWeek.label")} className="w-full max-w-64">
+                      <Input
+                        id={weekId}
+                        type="date"
+                        className="h-11 border-muted-foreground tabular-nums"
+                        min={year.startDate.slice(0, 10)}
+                        max={year.endDate.slice(0, 10)}
+                        value={countedDay}
+                        aria-describedby={`${weekId}-week`}
+                        onChange={(event) => {
+                          const day = event.target.value;
+                          if (!day) return;
+                          // The week view starts over at the field's week.
+                          if (mondayOf(day) !== countedMonday) setNextWeek(false);
+                          setPickedDay(day);
+                        }}
+                      />
+                    </FilterField>
+                  </FilterBar>
+                  <p className="text-sm text-foreground">
+                    {/* The week's number, or that the day is outside the läsår: heard when it changes, and what describes the field. */}
+                    <span id={`${weekId}-week`} role="status" aria-live="polite" aria-atomic="true">
+                      {countedOutside ? t("idleWeek.outside") : t("idleWeek.number", { week: countedWeek })}
+                    </span>
+                    {countedOutside ? null : ` ${t("idleWeek.hint", { week: countedWeek, parity: oddOrEven ? "yes" : "no" })}`}
+                  </p>
+                </div>
+              ) : null}
               <ComparisonTable
                 candidates={candidates}
                 mode={check?.mode ?? null}
@@ -764,9 +832,13 @@ export default function CandidatesPage() {
                     <h3 id="review-worse" className="text-sm font-semibold">
                       {t("worse.title")}
                     </h3>
-                    <p className="text-sm text-muted-foreground">{t("worse.hint")}</p>
+                    <p className="text-sm text-muted-foreground">
+                      {dated && countedDay && !countedOutside ? t("worse.hintWeek", { week: countedWeek }) : t("worse.hint")}
+                    </p>
                     {idle.status === "failed" || lessons.failed.has(selected.id) ? (
                       <p className="text-sm text-foreground">{t("worse.failed")}</p>
+                    ) : idle.status === "outside" ? (
+                      <p className="text-sm text-foreground">{t("idleWeek.outside")}</p>
                     ) : worse === null ? (
                       <div aria-busy="true">
                         <Skeleton className="h-10 w-full" />
@@ -974,9 +1046,9 @@ export default function CandidatesPage() {
         loading={discard.isPending}
         onConfirm={confirmDiscard}
       />
-      {idleInputs && weeks ? (
+      {idleInputs && counted && !countedOutside ? (
         <Suspense fallback={null}>
-          <IdleCalculator inputs={idleInputs} current={weeks.current} candidates={weeks.candidates} onResult={onIdle} />
+          <IdleCalculator inputs={idleInputs} current={counted.current} candidates={counted.candidates} onResult={onIdle} />
         </Suspense>
       ) : null}
     </Page>

@@ -10723,6 +10723,7 @@
       "movedOf": "{moved} of {of}",
       "notApplicable": "Not applicable",
       "notMeasured": "Not measured",
+      "outside": "Not counted",
       "computing": "Computing…",
       "failed": "Could not be computed"
     },
@@ -10759,9 +10760,16 @@
     "deviations": {
       "daysHidden": "A teacher's limit on how many days a week they teach gave way in this timetable. The days are shown to the principal, a full administrator and anyone with HR read access."
     },
+    "idleWeek": {
+      "label": "A day in the week the gaps are counted for",
+      "number": "Week {week}.",
+      "hint": "Some lessons this school year have dates. The gaps count the lessons whose dates cover week {week}.{parity, select, yes { The minutes are an average of odd and even weeks in the part of the school year where week {week} falls; the count and the worst cover both weeks.} other {}} The rest of the table is about the whole timetable.",
+      "outside": "The day is outside the school year, so no gaps are counted."
+    },
     "worse": {
       "title": "Worse for",
       "hint": "The teachers whose gaps grow most against the current timetable, in minutes in an ordinary week.",
+      "hintWeek": "The teachers whose gaps grow most against the current timetable, in minutes for week {week}.",
       "row": "{name}: {before} → {after} min",
       "none": "No teacher gets more gaps.",
       "failed": "The gaps could not be computed, because something they are computed from could not be loaded."
