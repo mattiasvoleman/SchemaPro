@@ -10,7 +10,8 @@
 -- guardian's answer (20270424090000) and in the school's sums, and are left out.
 --
 -- The school is a test of the row a key has found (IS NOT DISTINCT FROM, which no index answers), and the lesson is looked up from the
--- mark, so that the answer keeps its time in a database without statistics (20270429100000).
+-- mark by its key alone: the period and the status are asked of the row it gives. So the answer keeps its time in a database without
+-- statistics (20270429100000), where a period beside the key can be taken for the way in, and every school's lessons of it read for each mark.
 --
 -- Apply it before the code that calls it. No row is changed and no table is locked; the running API does not call it, and the function
 -- without arguments stays for it.
@@ -31,12 +32,12 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
     FROM me
     JOIN "AttendanceRecords" a ON a."studentId" = me."id" AND a."schoolId" IS NOT DISTINCT FROM me.school AND a."status" <> 'UNKNOWN'
    CROSS JOIN LATERAL (
-         SELECT c."date", c."startsAt", c."endsAt", c."subjectId"
+         SELECT c."date", c."startsAt", c."endsAt", c."subjectId", c."status"
            FROM "CalendarLessons" c
           WHERE c."id" = a."calendarLessonId" AND c."schoolId" IS NOT DISTINCT FROM me.school
-            AND c."date" BETWEEN p_from AND p_to AND c."status" IN ('SCHEDULED', 'COMPLETED')
          OFFSET 0) l
     JOIN "Subjects" su ON su."id" = l."subjectId"
+   WHERE l."date" BETWEEN p_from AND p_to AND l."status" IN ('SCHEDULED', 'COMPLETED')
    ORDER BY l."startsAt", l."endsAt", a."id"
 $$;
 
