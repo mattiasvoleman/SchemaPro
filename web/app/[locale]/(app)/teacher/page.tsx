@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
 import { useProfile } from "@/components/profile-context";
 import { useRouter } from "@/i18n/navigation";
@@ -20,6 +20,14 @@ import { Page } from "@/components/layout/page";
 import { Notice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/layout/page-header";
 import { WeekSchedule } from "@/components/schedule/week-schedule";
+
+/* The menu of the week shown (Matsedel). Lazy, and nothing where its chunk does not arrive: the week never depends on it. */
+const WeekMenu = lazy<React.ComponentType<{ from: string }>>(() =>
+  import("@/components/school-menu/week-menu").then(
+    (module) => ({ default: module.WeekMenu }),
+    () => ({ default: () => null }),
+  ),
+);
 
 export default function TeacherSchedulePage() {
   const t = useTranslations("schedule");
@@ -141,6 +149,9 @@ export default function TeacherSchedulePage() {
                 })
         }
       />
+      <Suspense fallback={null}>
+        <WeekMenu from={fromDate} />
+      </Suspense>
     </Page>
   );
 }

@@ -27,6 +27,7 @@ vi.mock("@/components/profile-context", () => ({
 vi.mock("@/components/lesson-log/student-lesson-log", () => ({ StudentLessonLog: () => null }));
 vi.mock("@/components/coming/family-coming-card", () => ({ FamilyComingCard: () => null }));
 vi.mock("@/components/teaching-time-card", () => ({ TeachingTimeCard: () => null }));
+vi.mock("@/components/school-menu/week-menu", () => ({ WeekMenu: () => null }));
 vi.mock("next-intl", () => ({
   useLocale: () => "sv",
   useTranslations: (namespace: string) => (key: string) => `${namespace}.${key}`,

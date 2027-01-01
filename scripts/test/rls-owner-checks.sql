@@ -11451,3 +11451,143 @@ BEGIN
   RAISE NOTICE 'ut 750o: % checks', current_setting('ut.checks');
 END $$;
 ROLLBACK;
+
+-- 780o ----------------------------------------------------------------------
+-- ---------------------------------------------------------------------------
+-- Section 780: matsedeln (20270510090000). The owner plants, the roles ask.
+--   * everybody signed in at the school reads it, the läsare too, and nobody of another school (its teacher included), nobody who
+--     has left and nobody without a login;
+--   * an administrator with Drift writes, changes and removes a day; every other administrator and every other role nothing;
+--   * the row says who changed the text and when, whatever it was sent with, and keeps it when that person is removed;
+--   * the database holds the gateway's rule for a text, and one row to a day;
+--   * PostgREST's roles reach nothing, and the service role reads alone.
+-- ---------------------------------------------------------------------------
+BEGIN;
+DO $$
+DECLARE
+  a uuid; b uuid; c uuid;
+  subs jsonb := '{}'::jsonb;
+  ids jsonb := '{}'::jsonb;
+  who text;
+  bad text;
+  day date := DATE '2027-01-11';
+  readers constant text[] := ARRAY['full', 'rektor', 'planner', 'office', 'reader', 'teacher', 'pupil', 'guardian'];
+  strangers constant text[] := ARRAY['left', 'admin_b', 'teacher_b', 'pupil_b'];
+BEGIN
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ('RLS 780 A', 'rls-780-a', now()) RETURNING id INTO a;
+  INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ('RLS 780 B', 'rls-780-b', now()) RETURNING id INTO b;
+  FOR who IN SELECT unnest(readers || strangers) LOOP
+    subs := subs || jsonb_build_object(who, gen_random_uuid());
+    INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt")
+    VALUES (CASE WHEN who LIKE '%\_b' THEN b ELSE a END, 'rls-780-' || who || '@example.invalid', 'M', who,
+            (CASE who WHEN 'teacher' THEN 'TEACHER' WHEN 'teacher_b' THEN 'TEACHER' WHEN 'pupil' THEN 'STUDENT' WHEN 'pupil_b' THEN 'STUDENT'
+                      WHEN 'left' THEN 'STUDENT' WHEN 'guardian' THEN 'GUARDIAN' ELSE 'SCHOOL_ADMIN' END)::"UserRole",
+            (CASE who WHEN 'full' THEN 'FULL' WHEN 'admin_b' THEN 'FULL' WHEN 'rektor' THEN 'REKTOR' WHEN 'planner' THEN 'SCHEMALAGGARE'
+                      WHEN 'office' THEN 'EXPEDITION' WHEN 'reader' THEN 'LASARE' END)::"AdminProfile",
+            (subs ->> who)::uuid, true, now());
+    ids := ids || jsonb_build_object(who, (SELECT id FROM "Users" WHERE "authId" = (subs ->> who)::uuid));
+  END LOOP;
+  UPDATE "Users" SET "isActive" = false WHERE id = (ids ->> 'left')::uuid;
+
+  SET LOCAL ROLE app_authenticated;
+  PERFORM pg_temp.ut_expect('780o expected to act as app_authenticated', current_user::text, 'app_authenticated');
+
+  -- 1. Who writes a day.
+  FOREACH who IN ARRAY ARRAY['reader', 'teacher', 'pupil', 'guardian'] || strangers LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    PERFORM pg_temp.ut_expect('780o ' || who || ' writes no day for the school',
+      pg_temp.ut_try(format('INSERT INTO "SchoolMenuDays" ("schoolId", date, text) VALUES (%L, %L, ''Soppa'')', a, day)), '42501');
+  END LOOP;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'office')::text, true);
+  INSERT INTO "SchoolMenuDays" ("schoolId", date, text, "updatedById", "createdAt", "updatedAt")
+  VALUES (a, day, 'Fisk och potatis', (ids ->> 'full')::uuid, now() - interval '1 year', now() - interval '1 year');
+  PERFORM pg_temp.ut_expect('780o the office writes it, and the row names who did and when, whatever it was sent with',
+    (SELECT concat_ws('/', ("updatedById" = (ids ->> 'office')::uuid)::text, ("updatedAt" = now())::text, ("createdAt" = now())::text) FROM "SchoolMenuDays" WHERE "schoolId" = a), 'true/true/true');
+  PERFORM pg_temp.ut_expect('780o a day has one text',
+    pg_temp.ut_try(format('INSERT INTO "SchoolMenuDays" ("schoolId", date, text) VALUES (%L, %L, ''Soppa'')', a, day)), '23505 SchoolMenuDays_pkey');
+  FOREACH who IN ARRAY ARRAY['full', 'rektor', 'planner', 'office'] LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    PERFORM pg_temp.ut_expect('780o ' || who || ' writes another day and removes it',
+      concat_ws('/', pg_temp.ut_try(format('INSERT INTO "SchoolMenuDays" ("schoolId", date, text) VALUES (%L, %L, ''Soppa'')', a, day + 1)),
+                     pg_temp.ut_try(format('DO $x$ BEGIN DELETE FROM "SchoolMenuDays" WHERE "schoolId" = %L AND date = %L; IF NOT FOUND THEN RAISE EXCEPTION ''kept''; END IF; END $x$', a, day + 1))),
+      'ok/ok');
+  END LOOP;
+
+  -- 2. Who reads it: everybody at the school.
+  FOREACH who IN ARRAY readers LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    PERFORM pg_temp.ut_expect('780o ' || who || ' reads the menu',
+      (SELECT string_agg(text, ' | ') FROM "SchoolMenuDays"), 'Fisk och potatis');
+  END LOOP;
+  FOREACH who IN ARRAY strangers LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    PERFORM pg_temp.ut_expect('780o ' || who || ' reads nothing of it', (SELECT count(*)::text FROM "SchoolMenuDays" WHERE "schoolId" = a), '0');
+  END LOOP;
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM pg_temp.ut_expect('780o no login reads nothing', (SELECT count(*)::text FROM "SchoolMenuDays"), '0');
+
+  -- 3. Who changes it: the profiles with Drift. A change that is none leaves who and when.
+  FOREACH who IN ARRAY ARRAY['full', 'rektor', 'planner', 'office'] LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    UPDATE "SchoolMenuDays" SET text = 'Soppa ' || who WHERE "schoolId" = a AND date = day;
+    PERFORM pg_temp.ut_expect('780o ' || who || ' changes it, in their name',
+      (SELECT concat_ws('/', text, ("updatedById" = (ids ->> who)::uuid)::text) FROM "SchoolMenuDays" WHERE "schoolId" = a AND date = day), 'Soppa ' || who || '/true');
+  END LOOP;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'full')::text, true);
+  UPDATE "SchoolMenuDays" SET text = text, "updatedById" = (ids ->> 'full')::uuid, "updatedAt" = now() + interval '1 year', "createdAt" = '1999-01-01' WHERE "schoolId" = a AND date = day;
+  PERFORM pg_temp.ut_expect('780o a save that changes no text rewrites neither who nor when',
+    (SELECT concat_ws('/', ("updatedById" = (ids ->> 'office')::uuid)::text, ("updatedAt" = now())::text, ("createdAt" = now())::text) FROM "SchoolMenuDays" WHERE "schoolId" = a AND date = day), 'true/true/true');
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'reader')::text, true);
+  PERFORM pg_temp.ut_expect('780o the reader changes nothing',
+    pg_temp.ut_try(format('UPDATE "SchoolMenuDays" SET text = ''Gröt'' WHERE "schoolId" = %L', a)), '42501');
+  PERFORM pg_temp.ut_expect('780o the reader''s removal meets no row',
+    pg_temp.ut_try(format('DO $x$ BEGIN DELETE FROM "SchoolMenuDays" WHERE "schoolId" = %L; IF FOUND THEN RAISE EXCEPTION ''removed''; END IF; END $x$', a)), 'ok');
+  FOREACH who IN ARRAY ARRAY['teacher', 'pupil', 'guardian'] || strangers LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    PERFORM pg_temp.ut_expect('780o ' || who || ' changes and removes nothing',
+      pg_temp.ut_try(format('DO $x$ DECLARE n bigint; m bigint; BEGIN UPDATE "SchoolMenuDays" SET text = ''Gröt'' WHERE "schoolId" = %L; GET DIAGNOSTICS n = ROW_COUNT; DELETE FROM "SchoolMenuDays" WHERE "schoolId" = %L; GET DIAGNOSTICS m = ROW_COUNT; IF n + m > 0 THEN RAISE EXCEPTION ''written''; END IF; END $x$', a, a)), 'ok');
+  END LOOP;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'full')::text, true);
+  PERFORM pg_temp.ut_expect('780o nor does anybody move a day to another school',
+    pg_temp.ut_try(format('UPDATE "SchoolMenuDays" SET "schoolId" = %L WHERE "schoolId" = %L', b, a)), '42501');
+
+  -- 4. What a text is.
+  FOREACH bad IN ARRAY ARRAY['', ' ', chr(10), repeat('a', 1001), repeat('a' || chr(10), 12) || 'a', 'a' || chr(9) || 'b', 'a' || chr(13) || chr(10) || 'b'] LOOP
+    PERFORM pg_temp.ut_expect(format('780o no menu: %L', left(bad, 20)),
+      pg_temp.ut_try(format('UPDATE "SchoolMenuDays" SET text = %L WHERE "schoolId" = %L AND date = %L', bad, a, day)), '23514 SchoolMenuDays_text_is_a_menu');
+  END LOOP;
+  PERFORM pg_temp.ut_expect('780o the longest, the most lines and an ordinary day',
+    concat_ws('/', pg_temp.ut_try(format('UPDATE "SchoolMenuDays" SET text = %L WHERE "schoolId" = %L', repeat('å', 1000), a)),
+                   pg_temp.ut_try(format('UPDATE "SchoolMenuDays" SET text = %L WHERE "schoolId" = %L', repeat('a' || chr(10), 11) || 'a', a)),
+                   pg_temp.ut_try(format('UPDATE "SchoolMenuDays" SET text = %L WHERE "schoolId" = %L', 'Köttbullar' || chr(10) || 'Vegetariskt: linser', a))), 'ok/ok/ok');
+
+  -- 5. PostgREST's roles reach nothing; the service role reads alone.
+  FOREACH who IN ARRAY ARRAY['authenticated', 'anon', 'service_role'] LOOP
+    RESET ROLE;
+    EXECUTE format('SET LOCAL ROLE %I', who);
+    PERFORM pg_temp.ut_expect('780o ' || who || ' on the table',
+      concat_ws('/', pg_temp.ut_try('SELECT 1 FROM "SchoolMenuDays"'), pg_temp.ut_try('UPDATE "SchoolMenuDays" SET text = ''x'''),
+                     pg_temp.ut_try(format('INSERT INTO "SchoolMenuDays" ("schoolId", date, text) VALUES (%L, %L, ''x'')', b, day)), pg_temp.ut_try('DELETE FROM "SchoolMenuDays"')),
+      CASE who WHEN 'service_role' THEN 'ok/42501/42501/42501' ELSE '42501/42501/42501/42501' END);
+  END LOOP;
+
+  -- 6. Whoever changed it is removed: the text stands, with nobody's name and its day.
+  RESET ROLE;
+  SET LOCAL ROLE app_authenticated;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'office')::text, true);
+  UPDATE "SchoolMenuDays" SET text = 'Pannkakor' WHERE "schoolId" = a AND date = day;
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claims', '', true);
+  DELETE FROM "Users" WHERE id = (ids ->> 'office')::uuid;
+  PERFORM pg_temp.ut_expect('780o the menu outlives who wrote it',
+    (SELECT concat_ws('/', text, ("updatedById" IS NULL)::text, ("updatedAt" = now())::text) FROM "SchoolMenuDays" WHERE "schoolId" = a), 'Pannkakor/true/true');
+  INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ('RLS 780 C', 'rls-780-c', now()) RETURNING id INTO c;
+  INSERT INTO "SchoolMenuDays" ("schoolId", date, text) VALUES (c, day, 'Soppa');
+  DELETE FROM "Schools" WHERE id = c;
+  PERFORM pg_temp.ut_expect('780o and goes with its school', (SELECT count(*)::text FROM "SchoolMenuDays" WHERE "schoolId" = c), '0');
+
+  RAISE NOTICE 'ut 780o: % checks', current_setting('ut.checks');
+END $$;
+ROLLBACK;

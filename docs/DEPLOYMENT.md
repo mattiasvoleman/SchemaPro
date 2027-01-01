@@ -10575,3 +10575,31 @@ The class history's trigger still reads a waiting plan's day, so a later change 
 ### 87.6 Tests
 
 `src/pupil-changes/*.spec.ts` and `web/components/people/pupil-changes.test.tsx`. On a real database: section 760 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-ss12000-sync.ts` (ss-l), run by the adapter probe.
+
+## 88. The school's menu
+
+Migration `20270510090000_skolans_matsedel`.
+
+### 88.1 The rule
+
+`SchoolMenuDays` holds at most one row per school and day: what is served, one dish per line, at most 12 lines and 1000 characters. The text is about the food and names nobody, and the form says so. Everyone signed in at the school reads it (`GET /api/v1/menu?from&to`, at most 42 days); an administrator with Drift writes it (`PUT`, on *Måltidskollen*), and the database asks the same and stamps who and when. No read of it is in the read log, no notice is sent, and it is not in the public viewer, a calendar feed or the SS12000 output.
+
+A save names days, at most 60 of them: a text writes the day, `null` removes it, a day not named is left alone, and the same save sent twice is one save. Where a day's text has changed since the page read it, the save is made all the same and the answer names the day. A save also removes the school's days older than 400 days; no job does.
+
+A pasted menu is split into days by the web and shown before it is saved. The server reads no pasted text.
+
+The web shows the week's menu to a pupil and a teacher under the week on their start page, and to a guardian in the child's week, at the day's lunch or above the day. A week without a menu draws nothing; a failed read is said and the schedule is still shown.
+
+### 88.2 Order and rollback
+
+Apply the migration before merging: the API of the merge reads the table. The running API reads none of it. The migration waits at most 30 s for `Schools` and `Users` without queueing for them; if it gives up, run `prisma migrate resolve --rolled-back 20270510090000_skolans_matsedel` and deploy again. Rollback: revert the merge and leave the table.
+
+### 88.3 What is not done
+
+- The app does not show the menu yet.
+- No fields for allergies, diets, counts or names, and no way to tie a dish to a person.
+- A table with the weekdays as its column headings is not split: the day stands in the first column.
+
+### 88.4 Tests
+
+`src/school-menu/school-menu.spec.ts`, `test/school-menu.e2e-spec.ts`, `web/lib/school-menu-paste.test.ts`, `web/lib/school-menu.contract.test.ts`, the card's test beside it (`menu-card.test.tsx`) and `web/components/guardian/child-schedule.test.tsx`. On a real database: section 780 of `scripts/test/rls-owner-checks.sql` (who reads and who writes, the stamp, the rule for a text, PostgREST's roles), with the profile matrix in section 116 of `rls-policies.sql`.
