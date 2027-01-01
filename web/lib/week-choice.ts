@@ -28,9 +28,12 @@ export function dateOfWeekday(monday: string, day: number): string {
 export const inYear = (day: string, year: { startDate: string; endDate: string }): boolean =>
   /^\d{4}-/.test(day) && day >= year.startDate.slice(0, 10) && day <= year.endDate.slice(0, 10);
 
-/** Today where the year holds it; else the first whole week of the year, since a year may start on a Saturday. */
+/**
+ * Today where the year holds it and holds a school day of its week; else the first whole week of the year. A year may start on a Saturday, and the weekdays of
+ * that week are no days of it.
+ */
 export function startWeek(year: { startDate: string; endDate: string }, today: string): string {
-  if (inYear(today, year)) return today;
+  if (inYear(today, year) && [1, 2, 3, 4, 5].some((day) => inYear(dateOfWeekday(mondayOf(today), day), year))) return today;
   const first = parsedDay(year.startDate.slice(0, 10));
   const monday = startOfIsoWeek(first);
   if (monday < first) monday.setDate(monday.getDate() + 7);
@@ -41,7 +44,17 @@ export function startWeek(year: { startDate: string; endDate: string }, today: s
 export const runsOn = (lesson: { startDate?: string | null; endDate?: string | null }, on: string): boolean =>
   !(lesson.startDate && lesson.startDate.slice(0, 10) > on) && !(lesson.endDate && lesson.endDate.slice(0, 10) < on);
 
-/** The lessons that run in the week of `monday`, each judged on the date of its own weekday. Odd and even weeks are left to whoever reads them. */
-export function lessonsOfWeek<T extends { dayOfWeek: number; startDate?: string | null; endDate?: string | null }>(lessons: readonly T[], monday: string): T[] {
-  return lessons.filter((lesson) => runsOn(lesson, dateOfWeekday(monday, lesson.dayOfWeek)));
+/**
+ * The lessons that run in the week of `monday`, each judged on the date of its own weekday: a weekday outside the läsår is no day of the schedule, whatever the
+ * lesson's dates say. Odd and even weeks are left to whoever reads them.
+ */
+export function lessonsOfWeek<T extends { dayOfWeek: number; startDate?: string | null; endDate?: string | null }>(
+  lessons: readonly T[],
+  monday: string,
+  year: { startDate: string; endDate: string },
+): T[] {
+  return lessons.filter((lesson) => {
+    const on = dateOfWeekday(monday, lesson.dayOfWeek);
+    return inYear(on, year) && runsOn(lesson, on);
+  });
 }

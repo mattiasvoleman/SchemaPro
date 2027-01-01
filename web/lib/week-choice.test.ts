@@ -13,7 +13,10 @@ describe("week-choice", () => {
   });
 
   it("starts at today where the year holds it, else at the year's first whole week", () => {
-    expect(startWeek(YEAR, "2026-08-15")).toBe("2026-08-15");
+    // The year starts on a Saturday: that week holds no school day of it, on the Saturday or the Sunday.
+    expect(["2026-08-15", "2026-08-16"].map((today) => startWeek(YEAR, today))).toEqual(["2026-08-17", "2026-08-17"]);
+    // A Saturday of a week with school days stays today.
+    expect(startWeek(YEAR, "2026-08-22")).toBe("2026-08-22");
     expect(startWeek(YEAR, "2027-06-11")).toBe("2027-06-11");
     // The year starts on a Saturday: its first whole week is the next one.
     expect(startWeek(YEAR, "2026-08-14")).toBe("2026-08-17");
@@ -42,6 +45,13 @@ describe("week-choice", () => {
       { id: "starts-wednesday-on-tuesday", dayOfWeek: 2, startDate: "2027-01-06", endDate: null },
       { id: "undated", dayOfWeek: 1 },
     ];
-    expect(lessonsOfWeek(lessons, "2027-01-04").map((lesson) => lesson.id)).toEqual(["ends-tuesday", "starts-wednesday", "undated"]);
+    expect(lessonsOfWeek(lessons, "2027-01-04", YEAR).map((lesson) => lesson.id)).toEqual(["ends-tuesday", "starts-wednesday", "undated"]);
+  });
+
+  it("holds no weekday outside the year, whatever the lesson's dates say", () => {
+    const lessons = [1, 3, 5].map((dayOfWeek) => ({ id: String(dayOfWeek), dayOfWeek }));
+    // The year from a Wednesday, and to a Wednesday.
+    expect(lessonsOfWeek(lessons, "2027-01-04", { startDate: "2027-01-06", endDate: "2027-06-11" }).map((lesson) => lesson.id)).toEqual(["3", "5"]);
+    expect(lessonsOfWeek(lessons, "2027-01-04", { startDate: "2026-08-17T00:00:00.000Z", endDate: "2027-01-06T00:00:00.000Z" }).map((lesson) => lesson.id)).toEqual(["1", "3"]);
   });
 });

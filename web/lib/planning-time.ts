@@ -2,7 +2,7 @@ import { creditLunch, DEFAULT_MINIMUM_GAP_MINUTES, type LunchWindow } from "@/li
 import type { SupervisionShift } from "@/lib/supervision";
 import type { AvailabilityConstraint, MasterLesson, TeacherDuty } from "@/lib/types";
 import { isoWeek, timeToMinutes } from "@/lib/utils";
-import { dateOfWeekday, parsedDay, runsOn } from "@/lib/week-choice";
+import { dateOfWeekday, inYear, parsedDay, runsOn } from "@/lib/week-choice";
 
 /*
  * PLANERINGSTID OCH RASTER per lärare (G3): what one week of the grundschema leaves in a teacher's day. A report: nothing here judges or stops.
@@ -142,7 +142,7 @@ export function planningWeek(inputs: PlanningInputs): TeacherWeek[] {
     else into.set(key, [entry]);
   };
 
-  const outside = (on: string) => inputs.within !== undefined && (on < inputs.within.from || on > inputs.within.to);
+  const outside = (on: string) => inputs.within !== undefined && !inYear(on, { startDate: inputs.within.from, endDate: inputs.within.to });
   for (const lesson of inputs.lessons) {
     const on = dateOfWeekday(inputs.monday, lesson.dayOfWeek);
     const weeks = lesson.recurrence ?? "ALL_WEEKS";
