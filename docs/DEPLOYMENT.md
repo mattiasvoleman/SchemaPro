@@ -10335,11 +10335,15 @@ After a restore, run `ANALYZE`: other queries have not been measured without sta
 
 `scripts/test/probe-franvaro-utan-statistik.ts`, in CI: a school of 1 000 pupils in a transaction that is rolled back, the pages each function reads without statistics (pages, not seconds: a slow machine does not change them), and the same answers as with them. That the sums are right is the adapter probe's (`probe-franvarostatistik.ts`, `probe-franvarobevakning.ts`) and sections 392o and 513o of `rls-owner-checks.sql`.
 
-### 78.4 Emptied tables, and the patterns
+### 78.4 Emptied tables, the patterns and the pupil's card
 
-Migration `20270504090000_franvarons_monster_haller_tiden_utan_statistik` takes the last step for `app.absence_stats_month` and `app.absence_stats_class_pupils`, and gives `app.absence_stats_patterns` (the weekdays, times and subjects of a class or a pupil) the same form: each mark is looked up from its pupil or its lesson, and each lesson from its mark, by that key alone. In a school of 1 000 pupils with tables that were emptied and not shrunk, the month and the class did not answer within 45 seconds and now take a second or less. The answers are the same. With statistics the month goes from 0.19 to 0.23 seconds and a class's patterns from 0.04 to 0.02.
+Migration `20270504090000_franvarons_monster_haller_tiden_utan_statistik` takes the last step for `app.absence_stats_month` and `app.absence_stats_class_pupils`, and gives `app.absence_stats_patterns` (the weekdays, times and subjects of a class or a pupil) and `app.absence_stats_pupil_head` (the pupil's card, with the first and the last day of a mark) the same form: each mark is looked up from its pupil or its lesson, and each lesson from its mark, by that key alone. The period and the lesson's status are tested on the row the key gave: beside the key, the date can be taken for the way in, and every mark then reads the lessons of every school in the period. The enrolments of the class are counted once (`MATERIALIZED`).
 
-The three are changed in one statement, in named places: if one of them is not the text the migration expects, none is changed. 78.2 holds for it too. The probe of 78.3 counts every function in both states, and `app.pupil_own_attendance_between` (83) with them.
+In a school of 1 000 pupils with tables that were emptied and not shrunk, the month and the class did not answer within 45 seconds and now take a second or less. With three läsår of marks the pupil's card did not answer within 30 and now takes some milliseconds. The answers are the same. With statistics the month goes from 0.19 to 0.23 seconds and a class's patterns from 0.04 to 0.02.
+
+The four are changed in one statement, in named places: if one of them is not the text the migration expects, none is changed. To go back, read these four with `pg_get_functiondef` on a database at the migration before this one, and run what it answers. Should the migration stop after that statement and before its last line (a lost connection), the functions are changed and a new run says "not as 20270504090000 expects": mark it with `prisma migrate resolve --applied`.
+
+The probe of 78.3 counts the pages in both states of the four of 78.1, of the patterns and the pupil's card, and of `app.pupil_own_attendance_between` (83). The other functions that read attendance marks are not counted.
 
 ## 80. The school's telephone and e-mail
 

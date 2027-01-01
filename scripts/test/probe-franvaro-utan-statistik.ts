@@ -8,6 +8,7 @@
 //   fu-e  klassens mönster            app.absence_stats_patterns
 //   fu-f  elevens mönster             app.absence_stats_patterns
 //   fu-g  elevens egen närvaro        app.pupil_own_attendance_between (20270505090000)
+//   fu-h  elevkortet                  app.absence_stats_pupil_head
 //
 // Var och en räknas i två lägen: som i tabeller som aldrig räknats, och som i tabeller som tömts och inte krympt (0 rader, sidorna kvar). Databasen väljer olika väg i dem.
 //
@@ -122,6 +123,7 @@ async function main(): Promise<void> {
       { label: 'fu-e klassens mönster', call: 'app.absence_stats_patterns($1::uuid, NULL::uuid, $2::date, $3::date)', values: [klass.id, first, last], caller: admin, left: NOTHING, limit: PER_MARK.classPatterns },
       { label: 'fu-f elevens mönster', call: 'app.absence_stats_patterns(NULL::uuid, $1::uuid, $2::date, $3::date)', values: [pupil, first, last], caller: admin, left: NOTHING, limit: PER_MARK.pupilPatterns },
       { label: 'fu-g elevens egen närvaro', call: 'app.pupil_own_attendance_between($1::date, $2::date)', values: [first, last], caller: pupilLogin, left: NOTHING, limit: PER_MARK.ownAttendance },
+      { label: 'fu-h elevkortet', call: 'app.absence_stats_pupil_head($1::uuid)', values: [pupil], caller: admin, left: NOTHING, limit: PER_MARK.pupilHead },
     ];
 
     await q(`DELETE FROM pg_statistic WHERE starelid = ANY (SELECT format('public.%I', t)::regclass FROM unnest($1::text[]) t)`, [TABLES]);
@@ -164,12 +166,12 @@ async function main(): Promise<void> {
 }
 
 /**
- * Pages for each mark of the school. Measured, in the order of the limits: 1.13, 1.14, 0.08, 0.003, 0.08, 0.003 and 0.003 in tables never analyzed; 1.13, between 1.76 and 2.19,
- * between 0.09 and 0.35, 0.003, 0.08, 0.003 and 0.006 in emptied ones. How the tables lie decides the plan, and other probes have run before this one. In the form before 20270429100000 the
- * first four took 122, 5.6, 8.2 and 0.32 in tables never analyzed. In the form before 20270504090000 the month and the class did not finish in 45 seconds in emptied ones, and the
- * patterns took 3.1 and 0.11.
+ * Pages for each mark of the school. Measured, in the order of the limits: 1.13, 1.18, 0.08, 0.003, 0.08, 0.003, 0.003 and 0.006 in tables never analyzed; 1.13, between 1.3 and 2.7,
+ * 0.08, 0.003, 0.08, 0.003, 0.005 and 0.01 in emptied ones, whether or not other probes have run before this one (after them, the watch and the month read less). In the form before
+ * 20270429100000 the first four took 122, 5.6, 8.2 and 0.32 in tables never analyzed. In the form before 20270504090000 the month and the class did not finish in 45 seconds in emptied
+ * ones, and the patterns took 3.1 and 0.11. With the class's enrolments read anew for every mark (not MATERIALIZED) the class took between 4 and 16 in a database nothing else had used.
  */
-const PER_MARK = { evaluate: 4, month: 3.5, classPupils: 0.8, pupil: 0.03, classPatterns: 0.8, pupilPatterns: 0.02, ownAttendance: 0.02 };
+const PER_MARK = { evaluate: 4, month: 4.5, classPupils: 0.8, pupil: 0.03, classPatterns: 0.8, pupilPatterns: 0.02, ownAttendance: 0.02, pupilHead: 0.02 };
 
 main().catch((error: unknown) => {
   console.error(error);
