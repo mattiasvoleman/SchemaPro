@@ -5823,7 +5823,15 @@
     "withoutAddress": "{count, plural, one {# elev har ingen e-postadress i filen och skapas utan inloggning.} other {# elever har ingen e-postadress i filen och skapas utan inloggning.}} De syns i listor, närvaro och schema. En senare fil med adressen lägger den på eleven med samma förnamn, efternamn och klass.",
     "createdWithoutAddress": "{count, plural, one {# elev skapades utan e-postadress.} other {# elever skapades utan e-postadress.}} De kan inte bjudas in förrän en adress finns: ge dem en under Personer, eller läs in en fil med adresserna.",
     "rejectedByServer": "Servern tog inte emot filen, eftersom en cell har ett värde som inte går att spara. Inget importerades. Jämför filen med mallen.",
-    "postsNeedDecider": "Filen anger tjänst (tjänst %, nedsättning, avtal eller signatur), och en tjänst skriver bara rektor eller en fullständig administratör. Välj bort de kolumnerna ovan, eller be rektor läsa in filen."
+    "postsNeedDecider": "Filen anger tjänst (tjänst %, nedsättning, avtal eller signatur), och en tjänst skriver bara rektor eller en fullständig administratör. Välj bort de kolumnerna ovan, eller be rektor läsa in filen.",
+    "yearLabel": "Läsår att lägga eleverna i",
+    "nextYearTitle": "Eleverna börjar i {year}",
+    "nextYearBody": "Konton som redan finns, till exempel en vårdnadshavare med ett syskon på skolan, ser klassen direkt; andra när de bjuds in. Årets klasslistor och schema ändras inte.",
+    "sameNameTitle": "{count, plural, one {# namn finns redan i årets klasser} other {# namn finns redan i årets klasser}}. Är det samma elev ska raden tas bort: hen flyttas vid läsårsskiftet.",
+    "sameName": "Rad {row}: {name} går i {className} i år.",
+    "placementTitle": "Klass och läsår per rad",
+    "placementRow": "Rad {row}: {name} → {className}, {year}",
+    "placementRowNoClass": "Rad {row}: {name} → ingen klass, {year}"
   },
   "grades": {
     "grade": "{grade, plural, =0 {Förskoleklass} other {Åk #}}"

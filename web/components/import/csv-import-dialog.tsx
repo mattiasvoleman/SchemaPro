@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Notice } from "@/components/ui/notice";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
@@ -40,6 +40,7 @@ import type { MappingTemplate } from "@/lib/column-mapping";
 import { ColumnMappingPanel } from "@/components/import/column-mapping-panel";
 import { useTableReading } from "@/components/import/use-table-reading";
 import { PasteTable } from "@/components/import/paste-table";
+import { nextYearOf } from "@/lib/year-scope";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -66,6 +67,9 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { apiErrorText } from "@/lib/api-error-text";
+
+// Its own chunk: only a pupil file in a school with a following läsår reads the register.
+const StudentPlacementReview = lazy(() => import("@/components/import/student-placement-review"));
 
 /** Parsed CSV -> typed rows + row-numbered errors, per import kind. */
 const MAPPERS: Record<
@@ -201,13 +205,20 @@ export function CsvImportDialog({
   const tCommon = useTranslations("common");
   const tEngine = useTranslations("engineMessages") as unknown as MessageLookup;
   const { data: years } = useAcademicYears();
-  const targetYear =
-    (academicYearId !== undefined && academicYearId !== null
-      ? years?.find((year) => year.id === academicYearId)
-      : years?.find((year) => year.isActive)) ?? null;
+  const activeYear = years?.find((year) => year.isActive) ?? null;
+  const followingYear = nextYearOf(years, activeYear?.id ?? null);
+  // A pupil file may go into the following year, for next year's intake, from a page that has no year picker of its own.
+  const [intoFollowing, setIntoFollowing] = useState(false);
   const importCsv = useImportCsv();
 
   const [kind, setKind] = useState<ImportKind>(kinds[0]);
+  const offersFollowing = kind === "students" && (academicYearId === undefined || academicYearId === null) && followingYear !== undefined;
+  const targetYear =
+    academicYearId !== undefined && academicYearId !== null
+      ? (years?.find((year) => year.id === academicYearId) ?? null)
+      : offersFollowing && intoFollowing
+        ? followingYear
+        : activeYear;
   const { reading, mapping, setMapping, load: readInto, clear } = useTableReading((problem) => tMap(problem));
   const [pasted, setPasted] = useState("");
   const [report, setReport] = useState<ImportReport | null>(null);
@@ -219,6 +230,7 @@ export function CsvImportDialog({
     clear();
     setReport(null);
     setPasted("");
+    setIntoFollowing(false);
     setFileInputKey((key) => key + 1);
   };
 
@@ -481,6 +493,21 @@ export function CsvImportDialog({
                 </div>
               ) : null}
 
+              {offersFollowing && activeYear !== null ? (
+                <div className="space-y-2">
+                  <Label>{t("yearLabel")}</Label>
+                  <Select value={intoFollowing ? followingYear.id : activeYear.id} onValueChange={(value) => setIntoFollowing(value === followingYear.id)}>
+                    <SelectTrigger aria-label={t("yearLabel")}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={activeYear.id}>{activeYear.name}</SelectItem>
+                      <SelectItem value={followingYear.id}>{followingYear.name}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              ) : null}
+
               <div className="space-y-2">
                 <Label htmlFor="csv-import-file">{t("chooseFile")}</Label>
                 <Input
@@ -592,6 +619,16 @@ export function CsvImportDialog({
                         </TableBody>
                       </Table>
                     </div>
+                  ) : null}
+                  {offersFollowing && targetYear !== null && activeYear !== null && preview.rows.length > 0 && preview.errors.length === 0 ? (
+                    <Suspense fallback={null}>
+                      <StudentPlacementReview
+                        rows={preview.rows as Parameters<typeof StudentPlacementReview>[0]["rows"]}
+                        rowNumbers={preview.rowNumbers}
+                        yearName={targetYear.name}
+                        intoNextOf={intoFollowing ? activeYear.id : null}
+                      />
+                    </Suspense>
                   ) : null}
                   <p className="text-sm text-muted-foreground">
                     {t("rowsReady", { count: preview.rows.length })}
