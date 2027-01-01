@@ -74,9 +74,9 @@ function view(school: School, gaps: Record<string, IntakeGap>): IntakeView {
       area: "CLASSES",
       waitsForYear: waits,
       found: { classes: school.classes },
-      gaps: [presence("NO_CLASSES", "SOFT", school.year !== null && school.classes === 0), g("CLASSES_WITHOUT_GRADE", "SOFT"), g("EMPTY_CLASSES", "INFO"), g("CLASSES_WITHOUT_POSTS", "SOFT")],
+      gaps: [presence("NO_CLASSES", "SOFT", school.year !== null && school.classes === 0), g("CLASSES_WITHOUT_GRADE", "SOFT"), g("EMPTY_CLASSES", "INFO"), g("CLASSES_WITHOUT_POSTS", "SOFT"), g("PUPILS_WITHOUT_HALF", "SOFT")],
     },
-    { area: "TEACHING_GROUPS", found: { teachingGroups: school.teachingGroups }, waitsForYear: waits, gaps: [g("TEACHING_GROUPS_WITHOUT_MEMBERS", "SOFT")] },
+    { area: "TEACHING_GROUPS", found: { teachingGroups: school.teachingGroups }, waitsForYear: waits, gaps: [g("TEACHING_GROUPS_WITHOUT_MEMBERS", "SOFT"), g("PUPILS_OUTSIDE_PARALLEL_GROUPS", "INFO")] },
     {
       area: "PEOPLE",
       waitsForYear: false,
@@ -385,6 +385,13 @@ const DEMO_SCHOOL: IntakeView = {
           count: 0,
           items: [],
           more: 0
+        },
+        {
+          code: "PUPILS_WITHOUT_HALF",
+          level: "SOFT",
+          count: 0,
+          items: [],
+          more: 0
         }
       ]
     },
@@ -398,6 +405,13 @@ const DEMO_SCHOOL: IntakeView = {
         {
           code: "TEACHING_GROUPS_WITHOUT_MEMBERS",
           level: "SOFT",
+          count: 0,
+          items: [],
+          more: 0
+        },
+        {
+          code: "PUPILS_OUTSIDE_PARALLEL_GROUPS",
+          level: "INFO",
           count: 0,
           items: [],
           more: 0

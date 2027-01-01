@@ -15,9 +15,20 @@ const state = vi.hoisted(() => ({
   query: { data: undefined as unknown, isLoading: false, isError: false, refetch: vi.fn() },
   /** The following year's read, by its id. */
   other: undefined as undefined | { data: unknown; isLoading: boolean; isError: boolean; error?: unknown; refetch: () => void },
+  /** What the list of a gap's pupils answers once it is asked for. */
+  pupils: { data: undefined as unknown, isError: false },
 }));
+/** Every ask for a gap's pupils that was wanted: [gap, academicYearId, count]. */
+const asked = vi.hoisted(() => [] as unknown[][]);
 
-vi.mock("@/lib/intake-queries", () => ({ useIntake: (id?: string) => (id && state.other ? state.other : state.query) }));
+vi.mock("@/lib/intake-queries", () => ({
+  useIntake: (id?: string) => (id && state.other ? state.other : state.query),
+  useGapPupils: (gap: string, year: string | undefined, count: number, wanted: boolean) => {
+    if (!wanted) return { data: undefined, isError: false };
+    asked.push([gap, year, count]);
+    return state.pupils;
+  },
+}));
 vi.mock("@/i18n/navigation", () => ({
   Link: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a>,
 }));
@@ -53,6 +64,8 @@ const card = (name: string) => screen.getByRole("region", { name: `intake.areas.
 beforeEach(() => {
   state.query = { data: undefined, isLoading: false, isError: false, refetch: vi.fn() };
   state.other = undefined;
+  state.pupils = { data: undefined, isError: false };
+  asked.length = 0;
 });
 
 describe("the following school year", () => {
@@ -291,5 +304,74 @@ describe("an area a newer gateway has", () => {
     render(<IntakePage />);
     expect(screen.getByRole("region", { name: "AN_AREA_WITH_A_GAP_FROM_NEXT_YEAR" })).toBeTruthy();
     expect(screen.queryByText(/intake\.areas\./)).toBeNull();
+  });
+});
+
+describe("a gap about pupils", () => {
+  const pupils = (level: IntakeGap["level"]): IntakeGap => gap("PUPILS_WITHOUT_HALF", level, 10);
+  const named = {
+    data: { pupils: [{ id: "p1", name: "Elsa Ek", className: "7A" }, { id: "p2", name: "Nils Berg", className: "7B" }] },
+    isError: false,
+  };
+  const show = "intake.showPupilsNamed(intake.gaps.PUPILS_WITHOUT_HALF.title(10))";
+  const links = () =>
+    within(screen.getByRole("list", { name: "intake.pupilLinks" }))
+      .getAllByRole("link")
+      .map((link) => [link.textContent, link.getAttribute("href")]);
+
+  it("is a number until the names are asked for, and then each pupil with the class and a link to the pupil's page", async () => {
+    state.query = { ...state.query, data: view([area("CLASSES", { classes: 2 }, [pupils("SOFT")])]) };
+    state.pupils = named;
+    const user = userEvent.setup();
+    render(<IntakePage />);
+    const classes = within(card("CLASSES"));
+    expect(classes.queryByRole("list", { name: "intake.pupilLinks" })).toBeNull();
+    expect(classes.queryByText(/^intake\.appliesTo/)).toBeNull();
+    expect(asked).toEqual([]);
+
+    const button = classes.getByRole("button", { name: show });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    await user.click(button);
+    expect(asked[0]).toEqual(["PUPILS_WITHOUT_HALF", undefined, 10]);
+    expect(links()).toEqual([
+      ["Elsa Ek", "/admin/people/pupil?id=p1"],
+      ["Nils Berg", "/admin/people/pupil?id=p2"],
+    ]);
+    expect(classes.getByText("7B")).toBeInTheDocument();
+    expect(classes.getByRole("link", { name: "intake.open(nav.groups)" })).toHaveAttribute("href", "/admin/groups");
+
+    const hide = classes.getByRole("button", { name: /^intake\.hidePupilsNamed/ });
+    expect(hide).toHaveAttribute("aria-expanded", "true");
+    await user.click(hide);
+    expect(classes.queryByRole("list", { name: "intake.pupilLinks" })).toBeNull();
+  });
+
+  it("says when the names could not be read", async () => {
+    state.query = { ...state.query, data: view([area("CLASSES", { classes: 2 }, [pupils("SOFT")])]) };
+    state.pupils = { data: undefined, isError: true };
+    render(<IntakePage />);
+    await userEvent.click(screen.getByRole("button", { name: show }));
+    expect(screen.getByText("intake.pupilsFailed")).toBeInTheDocument();
+  });
+
+  it("of the following year links to the pupil's page of that year, and a list opened for one year is closed in the other", async () => {
+    const choices = [
+      { id: "y", name: "2026/27", isActive: true },
+      { id: "n", name: "2027/28", isActive: false },
+    ];
+    const areas = [area("CLASSES", { classes: 2 }, [pupils("SOFT")])];
+    state.query = { ...state.query, data: { ...view(areas), choices } };
+    state.other = { data: { ...view(areas, choices[1]!), choices }, isLoading: false, isError: false, refetch: vi.fn() };
+    state.pupils = named;
+    const user = userEvent.setup();
+    render(<IntakePage />);
+    await user.click(screen.getByRole("button", { name: show }));
+    await user.click(screen.getByRole("button", { name: "2027/28" }));
+    expect(screen.queryByRole("list", { name: "intake.pupilLinks" })).toBeNull();
+    asked.length = 0;
+
+    await user.click(screen.getByRole("button", { name: show }));
+    expect(asked[0]).toEqual(["PUPILS_WITHOUT_HALF", "n", 10]);
+    expect(links()[0]).toEqual(["Elsa Ek", "/admin/people/pupil?id=p1&lasar=n"]);
   });
 });

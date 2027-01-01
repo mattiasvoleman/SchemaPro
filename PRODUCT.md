@@ -209,7 +209,7 @@ Added since 2026-10-11:
 *Data in and out*
 - `src/import`: CSV import of teachers, pupils, guardians, groups, subjects, rooms, behörighet, uppdrag, timplan and timplansposter. Administrator. [A 3.6, 3.8]
 - `src/import-templates`: Kolumnmappning: a school's saved column mappings for its import files, so differently named columns are read the same way each time. Administrator. [A 3.6]
-- `src/intake`: Vad kom in: a read-only count of what the school's grunddata holds and what is missing before Generera. Administrator. [A 3.7]
+- `src/intake`: Vad kom in: a read-only count of what the school's grunddata holds and what is missing before Generera; the pupils of the two gaps about single pupils are named on request, and that read is recorded. Administrator. [A 3.7]
 - `src/schedule-exchange`: Schema som fil: exports the grundschema as a table, Untis or aSc file, and imports one after a preview, even as a saved version. Administrator. [A 7.7, 3.8]
 - `src/integration`: SS12000 both ways: pulls the roster through a reviewed diff, serves data to systems with an API key, and records rektor's attendance-sharing decision. Administrator. [A 7.2, 7.3]
 

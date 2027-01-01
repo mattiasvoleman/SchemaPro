@@ -60,8 +60,8 @@ import { Prisma, type PrismaClient } from '@prisma/client';
  *
  * WHO TAKES WHAT, as the code stands.
  *   Steps 1 to 3: student-groups.service (update, remove, bulkUpdate,
- *   bulkRemove, split, placeHalves, setMembers), users.service (update when
- *   the class changes, bulkUpdateStudents, bulkRemoveStudents) and
+ *   bulkRemove, split, placeHalves, setMembers, setMember), users.service
+ *   (update when the class changes, bulkUpdateStudents, bulkRemoveStudents) and
  *   ImportService.importMemberships, whose pupils placed in a half are held
  *   in id order before the members are inserted, as the member trigger would
  *   otherwise hold them in the order of the file.
