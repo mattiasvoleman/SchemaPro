@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { AppState } from 'react-native';
 import { Slot, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as Notifications from 'expo-notifications';
@@ -14,6 +15,7 @@ import {
   foregroundPresentation,
   forgetTap,
   startSignedIn,
+  followPhonePermission,
   takeLastTap,
 } from '../src/services/pushRegistration';
 
@@ -55,8 +57,9 @@ function AuthGate(): React.JSX.Element {
 // At a signed-in start (startSignedIn): release a token a failed logout or a
 // sign-out the app did not start left registered, then refresh the signed-in
 // person's OWN registration if they turned push on (never asking the phone
-// again), in the language stored on the device. The Android channel follows
-// the language. A tap on a notification opens the role's Notiser tab — every
+// again), in the language stored on the device. When the app comes back to the
+// front the registration follows the phone's permission
+// (followPhonePermission). The Android channel follows the language. A tap on a notification opens the role's Notiser tab — every
 // role has one — except a cover question (COVER_REQUESTED, and its end,
 // COVER_REQUEST_CLOSED), which opens a teacher's Vikarie tab where it is
 // answered, an alarm (CRISIS_ALARM, CRISIS_ENDED), which opens the Larm tab of
@@ -66,8 +69,9 @@ function AuthGate(): React.JSX.Element {
 // Meddelanden tab where it is confirmed, and a request for consent to a leave
 // request (LEAVE_CONSENT_REQUESTED, its reminder LEAVE_CONSENT_REMINDER, and
 // LEAVE_CONSENT_REFUSED, the end of one), which opens a guardian's Ledighet
-// tab where it is answered or read (tapTarget); the tap is then forgotten, so
-// no later sign-in replays it.
+// tab where it is answered or read, and the notice of Kommande's daily summary
+// (COMING_DIGEST), which opens Kommande in a pupil's or a guardian's Schema
+// (tapTarget); the tap is then forgotten, so no later sign-in replays it.
 //
 // An alarm push is also remembered for WHEN it was sent, whether it is tapped
 // or only shown (services/crisisOffline.ts): a phone with no coverage when the
@@ -94,6 +98,15 @@ function PushBridge(): null {
     // The language is read from the device's store inside; Settings
     // re-registers on a change.
     void startSignedIn(userId);
+  }, [userId]);
+
+  // The phone's permission is changed in its settings while the app waits behind: seen when the app comes back.
+  useEffect(() => {
+    if (!userId) return;
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next === 'active') void followPhonePermission(userId);
+    });
+    return () => subscription.remove();
   }, [userId]);
 
   useEffect(() => {

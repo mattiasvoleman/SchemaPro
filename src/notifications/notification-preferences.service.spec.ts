@@ -45,6 +45,7 @@ describe('NotificationPreferencesService', () => {
       { type: 'LEAVE_CONSENT_REQUESTED', enabled: true, required: false },
       { type: 'LEAVE_CONSENT_REMINDER', enabled: true, required: false },
       { type: 'LEAVE_CONSENT_REFUSED', enabled: true, required: false },
+      { type: 'COMING_DIGEST', enabled: true, required: false },
     ]);
     // Read by the caller's own id, under their RLS, in one statement.
     expect(prisma.queryWithRls).toHaveBeenCalledTimes(1);

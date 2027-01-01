@@ -155,6 +155,9 @@ export const comingRoutes: GatewayRoute[] = [
   route("POST", "/api/v1/coming/tasks", answer),
   route("PUT", "/api/v1/coming/tasks/:id", answer),
   route("DELETE", "/api/v1/coming/tasks/:id", (context) => refuse(context) ?? new Reply(204)),
-  route("GET", "/api/v1/coming/settings", (context) => refuse(context) ?? { weeklyLimit: 3 }),
-  route("PUT", "/api/v1/coming/settings", (context) => refuse(context) ?? { weeklyLimit: (context.body as { weeklyLimit: number | null }).weeklyLimit }),
+  route("GET", "/api/v1/coming/settings", (context) => refuse(context) ?? { weeklyLimit: 3, dailyDigest: false }),
+  route("PUT", "/api/v1/coming/settings", (context) => {
+    const body = context.body as { weeklyLimit: number | null; dailyDigest?: boolean };
+    return refuse(context) ?? { weeklyLimit: body.weeklyLimit, dailyDigest: body.dailyDigest ?? false };
+  }),
 ];

@@ -33,7 +33,7 @@ export function WeeklyLimitCard({ limit }: { limit: number | null }) {
     event.preventDefault();
     if (!decides || invalid || value === saved || save.isPending) return;
     try {
-      await save.mutateAsync(value === "" ? null : number);
+      await save.mutateAsync({ weeklyLimit: value === "" ? null : number });
       setTyped(null);
       toast.success(t("limitSaved"));
     } catch (error) {

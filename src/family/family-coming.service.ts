@@ -24,7 +24,7 @@ import { childFacts, childLessonsAmong, isRealDay, studentNotFound, type ChildFa
  */
 
 /** How far ahead a list reaches when the request names no end. */
-const DEFAULT_DAYS = 56;
+export const DEFAULT_DAYS = 56;
 
 export type FamilyComingType = 'EXAM' | 'HAND_IN' | 'HOMEWORK' | 'PLANNED_EXAM';
 
