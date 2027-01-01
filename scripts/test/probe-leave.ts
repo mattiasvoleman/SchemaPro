@@ -464,7 +464,7 @@ export async function leaveChecks(owner: Client, api: PrismaService, marker: str
   await check('(lw) the list’s question of whom a decision reaches: a waiting request has somebody, for rektor and for a mentor, and an id that is no request has nobody', async () => {
     const none = randomUUID();
     for (const who of [admin, annaUser]) {
-      assert.deepEqual(await api.withRls(who, (tx) => requestsNobodyIsToldOf(tx, [shortId, none])), [none]);
+      assert.deepEqual([...(await api.withRls(who, (tx) => requestsNobodyIsToldOf(tx, [shortId, none])))], [[none, false]]);
       const [row] = (await inbox(who, 'PENDING')).filter((candidate) => candidate.id === shortId);
       assert.equal(row?.decisionNoticeReachesNobody, false);
     }

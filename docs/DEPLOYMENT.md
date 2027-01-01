@@ -10501,17 +10501,18 @@ Migration `20270506090000_ledighetsbeskedet_gar_bara_till_den_som_an_ar_vardnads
 
 Notice, e-mail and push of a decision go to whoever applied, while they are the pupil's guardian (a row in `GuardianStudents`).
 
-- For a pupil of age, the decision on a guardian's request goes to the pupil.
+- For a pupil of age they go to the pupil instead, unless an administrator registered the request.
 - A pupil is told the decision on their own request, and an administrator on one they registered.
 - Nobody whose account is deactivated is told.
-- Anybody else is told nothing, and then nobody is: `app.leave_decision_recipient` answers NULL and the school's list says so before the decision (`decisionNoticeReachesNobody`).
+- Anybody else is told nothing, and then nobody is: `app.leave_decision_recipient` answers NULL. The school's list says so before the decision, and the answer to the decision says so (`decisionNoticeReachesNobody`). `decisionNoticePupilOfAge` (`app.leave_untold_pupil_of_age`, which answers only where nobody is told) says whether the school tells the pupil or the home.
+- A mail or push of the decision that still waits in the queue for a guardian whose link to the pupil is gone is not sent (`app.outbound_hidden_leave_notices`).
 
-The notice that a guardian declined consent follows the same rule (`app.leave_consent_answer`).
+The notice that a guardian declined consent follows the same rules (`app.leave_consent_answer`, and the queue's).
 
 ### 84.2 Order and rollback
 
-The migration creates one function and replaces two. It takes no table lock and writes no row: apply it before merging. The rule for the decision's own notice takes effect with the release of the merge. Rollback: revert the merge and leave the migration.
+The migration creates two functions and replaces three. It takes no table lock and writes no row: apply it before merging, and merge directly after. The rule takes effect when the migration is run. Rollback: revert the merge and leave the migration.
 
 ### 84.3 Tests
 
-Section 740 of `scripts/test/rls-policies.sql`, and `src/family/leave.service.spec.ts`.
+Section 740 of `scripts/test/rls-policies.sql`, `src/family/leave.service.spec.ts`, and the page tests of `/admin/leave` and `/teacher/ledighet`.
