@@ -25,7 +25,8 @@ def _brought_by(requirement: Requirement) -> list[Requirement]:
 
 
 def test_every_line_is_one_exact_version():
-    loose = [str(one) for one in _named() if [clause.operator for clause in one.specifier] != ["=="] or "*" in str(one.specifier)]
+    # No condition either: pip skips a line whose marker does not hold, and the image then takes the newest.
+    loose = [str(one) for one in _named() if [clause.operator for clause in one.specifier] != ["=="] or "*" in str(one.specifier) or one.marker is not None]
     assert loose == []
 
 
