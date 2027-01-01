@@ -286,7 +286,7 @@
       "PUPIL_CHANGE_NEEDS_A_CLASS_NOW": "Ett klassbyte planeras för en elev som går i en klass i år.",
       "PUPIL_CHANGE_NOT_FOUND": "Den väntande ändringen finns inte längre.",
       "PUPIL_CHANGE_NO_ACTIVE_YEAR": "Det finns inget aktivt läsår att planera i.",
-      "PUPIL_CHANGE_START_IN_TEACHING_GROUPS": "Eleven går redan i {count, plural, one {# undervisningsgrupp} other {# undervisningsgrupper}} i år. Ta ur eleven ur {count, plural, one {gruppen} other {grupperna}} innan en startdag planeras.",
+      "PUPIL_CHANGE_START_IN_TEACHING_GROUPS": "Eleven går redan i {count, plural, one {# undervisningsgrupp} other {# undervisningsgrupper}} i år. Ta bort eleven ur {count, plural, one {gruppen} other {grupperna}} innan en startdag planeras.",
       "QUALIFICATION_ENDS_BEFORE_START": "Rad {row}: behörigheten slutar ({to}) innan den börjar ({from}).",
       "QUALIFICATION_GRADES_REVERSED": "Rad {row}: högsta årskurs ({max}) kan inte vara lägre än lägsta ({min}). Ett spann skrivs som 7–9, inte 9–7.",
       "QUALIFICATION_SUBJECT_TWICE": "Rad {row}: ämnet står redan på rad {first}. En lärare har ett årskursspann per ämne – skriv 1–9 i stället för två rader.",
