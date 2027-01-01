@@ -13,12 +13,13 @@ import { lockStaffRow } from '../staffing/staff-lock';
 import { teacherWhere } from '../staffing/teaching-staff';
 import type { CreateSupervisionBatchDto, UndoSupervisionBatchDto } from './dto/supervision.dto';
 import {
-  proposeShifts,
+  proposalSteps,
   refusalOf,
   sitePair,
   type AwaySpan,
   type CoverBooking,
   type Engagement,
+  type Proposal,
   type ProposalGap,
   type ProposalInput,
   type ProposalTeacher,
@@ -369,6 +370,17 @@ async function readBasis(tx: PrismaClient, schoolId: string, academicYearId: str
   };
 }
 
+/** The proposal, with the event loop let go after each gap: one school's question holds nobody else's back. */
+async function propose(basis: ProposalInput<ServiceGap>): Promise<Proposal<ServiceGap>> {
+  const steps = proposalSteps(basis);
+  let step = steps.next();
+  while (!step.done) {
+    await new Promise((resolve) => setImmediate(resolve));
+    step = steps.next();
+  }
+  return step.value;
+}
+
 function stale(code: string, message: string, gap: { areaName: string; dayOfWeek: number; start: number; end: number }, row: number, reason?: Refusal) {
   return new ConflictException({
     message,
@@ -385,7 +397,7 @@ export class SupervisionProposalService {
     const schoolId = requireSchoolId(user);
     return this.prisma.withRls(user, async (tx) => {
       const basis = await readBasis(tx, schoolId, academicYearId, now);
-      const result = proposeShifts(basis);
+      const result = await propose(basis);
       // Tjänstgöringsgrad and ram decide who is named; an absence ahead decides who is not.
       await recordRead(tx, 'EMPLOYMENT', basis.teachers.map((teacher) => teacher.userId), user.channel);
       await recordRead(tx, 'STAFF_ABSENCES', basis.absent, user.channel);

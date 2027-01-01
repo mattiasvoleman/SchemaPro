@@ -202,6 +202,8 @@ function canWalk(day: readonly Stop[], gap: ProposalGap, travel: ReadonlyMap<str
 
 /** Whether the entry is there on some date the pass would run: both are on the gap's weekday. */
 function meetsAPassDate(gap: ProposalGap, entry: Engagement): boolean {
+  // `gap.from` is itself a pass date, and most entries are there on it: no date is worked out for them.
+  if (entry.from <= gap.from && entry.to >= gap.from) return true;
   const first = onOrAfter(entry.from > gap.from ? entry.from : gap.from, gap.dayOfWeek);
   return first <= gap.to && first <= entry.to;
 }
@@ -210,12 +212,30 @@ function meetsAPassDate(gap: ProposalGap, entry: Engagement): boolean {
 function changes(gap: ProposalGap, engagements: readonly Engagement[]): string[] {
   const days = new Set([onOrAfter(gap.from, gap.dayOfWeek)]);
   for (const entry of engagements) {
+    if (entry.from <= gap.from && entry.to >= gap.to) continue;
     for (const edge of [entry.from, addDays(entry.to, 1)]) {
       const day = onOrAfter(edge, gap.dayOfWeek);
       if (day > gap.from && day <= gap.to) days.add(day);
     }
   }
   return [...days];
+}
+
+const indexes = new WeakMap<readonly { teacherId: string }[], Map<string, unknown[]>>();
+
+/** One teacher's rows of a list, sorted out once for the list: an absence of a term is a row a day. */
+function rowsOf<T extends { teacherId: string }>(rows: readonly T[], teacherId: string): readonly T[] {
+  let index = indexes.get(rows) as Map<string, T[]> | undefined;
+  if (!index) {
+    index = new Map();
+    for (const row of rows) {
+      const own = index.get(row.teacherId);
+      if (own) own.push(row);
+      else index.set(row.teacherId, [row]);
+    }
+    indexes.set(rows, index);
+  }
+  return index.get(teacherId) ?? [];
 }
 
 /** Why the teacher cannot take the gap, or null when they can. `held` is what they have that weekday. */
@@ -235,19 +255,22 @@ export function refusalOf(
   ] as const) {
     if (overlapping.some((entry) => entry.kind === kind)) return refusal;
   }
-  const booked = input.covers.some(
-    (cover) => cover.teacherId === teacherId && gap.days.includes(cover.date) && meets(cover.start, cover.end, gap.start, gap.end),
+  const booked = rowsOf(input.covers, teacherId).some(
+    (cover) => gap.days.includes(cover.date) && meets(cover.start, cover.end, gap.start, gap.end),
   );
   if (booked) return 'PASS';
-  const awayDays = gap.days.filter((date) =>
-    input.away.some((away) => away.teacherId === teacherId && away.date === date && meets(away.start, away.end, gap.start, gap.end)),
-  ).length;
-  if (awayDays * 2 > gap.days.length) return 'AWAY';
+  const absences = rowsOf(input.away, teacherId);
+  if (absences.length > 0) {
+    const gone = new Set(absences.filter((away) => meets(away.start, away.end, gap.start, gap.end)).map((away) => away.date));
+    if (gap.days.filter((date) => gone.has(date)).length * 2 > gap.days.length) return 'AWAY';
+  }
 
   const inLunch = input.lunch !== null && input.lunch.minutes > 0 && meets(gap.start, gap.end, input.lunch.start, input.lunch.end);
   const pass: Stop = { start: gap.start, end: gap.end, work: true, blocks: true, siteId: gap.siteId };
+  // With nothing of odd or even weeks alone, the two parities are one day.
+  const parities = running.some((entry) => entry.weeks !== 'ALL_WEEKS') ? (['ODD_WEEKS', 'EVEN_WEEKS'] as const) : (['ODD_WEEKS'] as const);
   for (const date of changes(gap, running)) {
-    for (const parity of ['ODD_WEEKS', 'EVEN_WEEKS'] as const) {
+    for (const parity of parities) {
       const day: Stop[] = running
         .filter((entry) => entry.from <= date && entry.to >= date && (entry.weeks === 'ALL_WEEKS' || entry.weeks === parity))
         .map((entry) => ({ start: entry.start, end: entry.end, work: entry.kind !== 'CLOSED', blocks: true, siteId: entry.siteId }));
@@ -261,7 +284,11 @@ export function refusalOf(
 
 const byName = (a: ProposalTeacher, b: ProposalTeacher) => a.name.localeCompare(b.name, 'sv') || (a.userId < b.userId ? -1 : 1);
 
-export function proposeShifts<G extends ProposalGap>(input: ProposalInput<G>): Proposal<G> {
+/**
+ * The proposal one gap at a time: it yields after each, so that the service can let other requests in between
+ * (a large school asks some tens of thousands of teacher-and-gap questions).
+ */
+export function* proposalSteps<G extends ProposalGap>(input: ProposalInput<G>): Generator<void, Proposal<G>> {
   const basis = input.teachers.some((teacher) => teacher.ramMinutes !== null) ? 'UPPDRAG' : 'ALL_TEACHERS';
   const asked = input.teachers.filter((teacher) => basis === 'ALL_TEACHERS' || teacher.ramMinutes !== null);
   const held = new Map<string, Engagement[]>();
@@ -272,16 +299,26 @@ export function proposeShifts<G extends ProposalGap>(input: ProposalInput<G>): P
     else held.set(key, [entry]);
   };
   for (const entry of input.engagements) keep(entry);
-  const heldBy = (teacherId: string, day: number) => held.get(`${teacherId}|${day}`) ?? [];
   const minutes = new Map(asked.map((teacher) => [teacher.userId, teacher.minutes]));
 
+  // One answer per gap and teacher, until that teacher's weekday changes.
+  const known = new Map<G, Map<string, Refusal | null>>(input.gaps.map((gap) => [gap, new Map()]));
+  const ask = (gap: G, teacherId: string): Refusal | null => {
+    const answers = known.get(gap)!;
+    let answer = answers.get(teacherId);
+    if (answer === undefined) {
+      answer = refusalOf(gap, teacherId, held.get(`${teacherId}|${gap.dayOfWeek}`) ?? [], input);
+      answers.set(teacherId, answer);
+    }
+    return answer;
+  };
+
   // The hardest first: the gap the fewest can take, then as the schedule reads.
-  const able = new Map(
-    input.gaps.map((gap) => [
-      gap,
-      asked.filter((teacher) => refusalOf(gap, teacher.userId, heldBy(teacher.userId, gap.dayOfWeek), input) === null).length,
-    ]),
-  );
+  const able = new Map<G, number>();
+  for (const gap of input.gaps) {
+    able.set(gap, asked.filter((teacher) => ask(gap, teacher.userId) === null).length);
+    yield;
+  }
   const gaps = [...input.gaps].sort(
     (a, b) =>
       able.get(a)! - able.get(b)! ||
@@ -301,7 +338,7 @@ export function proposeShifts<G extends ProposalGap>(input: ProposalInput<G>): P
       const reasons: Partial<Record<Refusal, number>> = {};
       const free: ProposalTeacher[] = [];
       for (const teacher of asked) {
-        const refusal = refusalOf(gap, teacher.userId, heldBy(teacher.userId, gap.dayOfWeek), input);
+        const refusal = ask(gap, teacher.userId);
         if (refusal === null) free.push(teacher);
         else reasons[refusal] = (reasons[refusal] ?? 0) + 1;
       }
@@ -324,7 +361,16 @@ export function proposeShifts<G extends ProposalGap>(input: ProposalInput<G>): P
         weeks: 'ALL_WEEKS',
         siteId: gap.siteId,
       });
+      for (const other of input.gaps) if (other.dayOfWeek === gap.dayOfWeek) known.get(other)!.delete(chosen.userId);
     }
+    yield;
   }
   return { basis, passes, unfilled };
+}
+
+export function proposeShifts<G extends ProposalGap>(input: ProposalInput<G>): Proposal<G> {
+  const steps = proposalSteps(input);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 }
