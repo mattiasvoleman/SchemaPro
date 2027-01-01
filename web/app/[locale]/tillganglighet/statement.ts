@@ -1,8 +1,6 @@
 /**
  * Rastra Schema's tillgänglighetsredogörelse, after Digg's model for lagen
- * (2018:1937) om tillgänglighet till digital offentlig service. Digg and PTS
- * became Digitaliseringsmyndigheten on 2027-01-01 (förordning 2026:1769),
- * which is who the statement names for supervision and reports.
+ * (2018:1937) om tillgänglighet till digital offentlig service. Since 2027-01-01 Digg and PTS are Digitaliseringsmyndigheten (förordning 2026:1769).
  *
  * The law binds the school's huvudman — a kommun, or the board of a
  * fristående skola — and not Rastra Schema: the huvudman publishes the statement
