@@ -7,16 +7,10 @@ import { makeStyles, useAppTheme } from '../../theme/ThemeContext';
 import { Column } from '../../layout/Column';
 import { READABLE_MAX } from '../../layout/responsive';
 import { useI18n } from '../../context/LocaleContext';
-import { formatDate, formatDayHeading, formatMonth } from '../../i18n/format';
+import { formatDate } from '../../i18n/format';
 import { fetchChildren, scheduleChildren } from '../../services/children';
-import {
-  fetchChildAttendance,
-  hasAbsence,
-  type AttendanceLesson,
-  type AttendanceMonth,
-  type AttendanceSums,
-  type ChildAttendance,
-} from '../../services/childAttendance';
+import { fetchChildAttendance, hasAbsence, type AttendanceMonth, type ChildAttendance } from '../../services/childAttendance';
+import { AttendanceMonthCard } from '../family/AttendanceMonthCard';
 import type { ChildRow } from '../../types';
 import { nameAmong, wholeNameAmong } from '../../utils/childName';
 
@@ -40,8 +34,6 @@ type Loaded =
   | { readonly kind: 'FAILED' }
   | { readonly kind: 'NO_CHILD' }
   | { readonly kind: 'READY'; readonly childId: string; readonly view: ChildAttendance };
-
-const capitalised = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** The child asked for, else the first, as the web page: a link may be gone since it was chosen. */
 const childOf = (rows: readonly ChildRow[], studentId: string | undefined): ChildRow | undefined =>
@@ -219,19 +211,16 @@ function Answer({ view, name }: { readonly view: ChildAttendance; readonly name:
       {view.months.length === 0 ? (
         <Notice title={t('childAttendance.empty.title')} body={t('childAttendance.empty.body', { name })} />
       ) : (
-        view.months.map((month, index) => <Month key={month.month} month={month} open={index === 0} />)
+        view.months.map((month, index) => <AttendanceMonthCard key={month.month} month={month} open={index === 0} basis={<Basis month={month} />} />)
       )}
     </>
   );
 }
 
-function Month({ month, open }: { readonly month: AttendanceMonth; readonly open: boolean }): React.JSX.Element {
+/** What the month's figures rest on: how many of its lessons nobody has reported. */
+function Basis({ month }: { readonly month: AttendanceMonth }): React.JSX.Element {
   const styles = useStyles();
-  const { t, locale } = useI18n();
-  const [expanded, setExpanded] = useState(open);
-  const [year, number] = month.month.split('-').map(Number) as [number, number];
-  const name = formatMonth(year, number, locale);
-
+  const { t } = useI18n();
   const share =
     month.unreported === 0
       ? t('childAttendance.basis.allReported', { count: month.lessons })
@@ -244,73 +233,7 @@ function Month({ month, open }: { readonly month: AttendanceMonth; readonly open
       : [hasAbsence(month) ? null : t('childAttendance.basis.noAbsence'), share, month.sums === null ? t('childAttendance.basis.noSum') : null]
           .filter((sentence) => sentence !== null)
           .join(' ');
-
-  return (
-    <View style={styles.card}>
-      <Text accessibilityRole="header" style={styles.cardTitle}>
-        {capitalised(name)}
-      </Text>
-      {month.sums ? <Sums sums={month.sums} /> : null}
-      <Text style={styles.muted}>{basis}</Text>
-      {month.days.length > 0 ? (
-        <>
-          <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded }} style={styles.link} onPress={() => setExpanded(!expanded)}>
-            <Text style={styles.linkText}>{t(expanded ? 'childAttendance.hideLessons' : 'childAttendance.showLessons', { month: name })}</Text>
-          </TouchableOpacity>
-          {expanded
-            ? month.days.map((day) => (
-                <View key={day.date} style={styles.day}>
-                  <Text accessibilityRole="header" style={styles.strong}>
-                    {capitalised(formatDayHeading(day.date, locale))}
-                  </Text>
-                  {day.sums && (day.sums.excusedMinutes > 0 || day.sums.unexcusedMinutes > 0) ? (
-                    <Text style={styles.muted}>
-                      {t('childAttendance.daySums', { excused: day.sums.excusedMinutes, unexcused: day.sums.unexcusedMinutes })}
-                    </Text>
-                  ) : null}
-                  {day.lessons.map((lesson, index) => (
-                    <Lesson key={`${lesson.start}-${lesson.subject}-${index}`} lesson={lesson} />
-                  ))}
-                </View>
-              ))
-            : null}
-        </>
-      ) : null}
-    </View>
-  );
-}
-
-function Sums({ sums }: { readonly sums: AttendanceSums }): React.JSX.Element {
-  const styles = useStyles();
-  const { t } = useI18n();
-  const figures: ReadonlyArray<readonly [string, string]> = [
-    [t('childAttendance.sums.excused'), t('childAttendance.sums.minutes', { minutes: sums.excusedMinutes })],
-    [t('childAttendance.sums.unexcused'), t('childAttendance.sums.minutes', { minutes: sums.unexcusedMinutes })],
-    [t('childAttendance.sums.late'), String(sums.lateCount)],
-  ];
-  return (
-    <View style={styles.sums}>
-      {figures.map(([label, value]) => (
-        <View key={label} accessible style={styles.figure}>
-          <Text style={styles.muted}>{label}</Text>
-          <Text style={styles.strong}>{value}</Text>
-        </View>
-      ))}
-    </View>
-  );
-}
-
-function Lesson({ lesson }: { readonly lesson: AttendanceLesson }): React.JSX.Element {
-  const styles = useStyles();
-  const { t } = useI18n();
-  return (
-    <View accessible style={styles.lesson}>
-      <Text style={styles.muted}>{`${lesson.start}–${lesson.end}`}</Text>
-      <Text style={styles.subject}>{lesson.subject}</Text>
-      <Text style={styles.strong}>{t(`childAttendance.mark.${lesson.mark}`)}</Text>
-      {lesson.cover ? <Text style={styles.muted}>{t(`childAttendance.cover.${lesson.cover}`)}</Text> : null}
-    </View>
-  );
+  return <Text style={styles.muted}>{basis}</Text>;
 }
 
 const useStyles = makeStyles((c) => ({
@@ -337,22 +260,6 @@ const useStyles = makeStyles((c) => ({
   cardTitle: { color: c.text, fontSize: 16, fontWeight: '700' },
   strong: { color: c.text, fontSize: 14, fontWeight: '600' },
   muted: { color: c.textMuted, fontSize: 13 },
-  subject: { color: c.text, fontSize: 14 },
-  sums: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 20, rowGap: 4 },
-  figure: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 6 },
-  day: { gap: 6, marginTop: 6 },
-  lesson: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'baseline',
-    columnGap: 10,
-    rowGap: 2,
-    borderColor: c.borderSubtle,
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-  },
   link: { minHeight: 44, minWidth: 44, justifyContent: 'center', alignSelf: 'flex-start' },
   linkText: { color: c.text, fontWeight: '600', textDecorationLine: 'underline' },
   button: {
