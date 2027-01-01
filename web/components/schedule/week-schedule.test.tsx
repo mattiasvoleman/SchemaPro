@@ -28,6 +28,27 @@ function makeLesson(overrides: Partial<TimetableLesson> = {}): TimetableLesson {
 const WEEK_START = new Date(2026, 7, 3);
 
 describe("WeekSchedule", () => {
+  it("lists the moved lessons in the order of the week, and keeps the list off the paper", () => {
+    const moved = (id: string, dayOfWeek: number, startMinutes: number) =>
+      makeLesson({ id, title: id, dayOfWeek, startMinutes, endMinutes: startMinutes + 60, mark: "Flyttad", markLabel: "Flyttad från tis 10:15" });
+    render(<WeekSchedule weekStart={WEEK_START} onWeekChange={vi.fn()} lessons={[moved("c", 3, 540), moved("b", 1, 720), moved("a", 1, 480)]} isLoading={false} />);
+    const list = screen.getByRole("region", { name: "changedThisWeek" });
+    expect([...list.querySelectorAll("li")].map((item) => item.textContent!.split(",")[0])).toEqual(["a", "b", "c"]);
+    expect(list).toHaveClass("print:hidden");
+  });
+
+  it("lists what a card says on its line only, after the move where there is one", () => {
+    const lessons = [
+      makeLesson({ id: "a", title: "Bild", dayOfWeek: 1, startMinutes: 480, endMinutes: 510, lineMarks: ["Självstudier"] }),
+      makeLesson({ id: "b", title: "Slöjd", dayOfWeek: 2, startMinutes: 480, endMinutes: 510, mark: "Flyttad", markLabel: "Flyttad från tis 10:15", lineMarks: ["Bytt lektion"] }),
+      makeLesson({ id: "c", title: "Idrott", dayOfWeek: 3 }),
+    ];
+    render(<WeekSchedule weekStart={WEEK_START} onWeekChange={vi.fn()} lessons={lessons} isLoading={false} />);
+    const items = [...screen.getByRole("region", { name: "changedThisWeek" }).querySelectorAll("li")].map((item) => item.textContent);
+    expect(items).toEqual(["Bild, mån 08:00–08:30. Självstudier", "Slöjd, tis 08:00–08:30. Flyttad från tis 10:15. Bytt lektion"]);
+  });
+
+
   it("shows only a skeleton while loading, even with no lessons", () => {
     const { container } = render(
       <WeekSchedule
