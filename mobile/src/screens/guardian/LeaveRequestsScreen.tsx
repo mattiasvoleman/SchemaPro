@@ -80,10 +80,11 @@ export function LeaveRequestsScreen(): React.JSX.Element {
   const load = useCallback(async (): Promise<readonly LeaveRequestRow[] | undefined> => {
     if (!authState.teacherId) return undefined;
     const mine = ++newest.current;
-    const [kids, rows, read] = await Promise.all([fetchChildren(), fetchLeaveRequests(), readLeavePolicy()]);
+    // A list that fails, or runs out of time, takes neither the children nor the policy with it: the form still works.
+    const [kids, rows, read] = await Promise.all([fetchChildren(), fetchLeaveRequests().catch(() => undefined), readLeavePolicy()]);
     if (!alive.current || mine !== newest.current) return rows;
     setChildren(kids);
-    setLeaves(rows);
+    if (rows) setLeaves(rows);
     if (read) setPolicy(read);
     // A child of age applies for their own leave (K6b): the form never stands on one.
     setSelectedChild((current) => (kids.some((kid) => kid.id === current && !kid.ofAge) ? current : (kids.find((kid) => !kid.ofAge)?.id ?? null)));

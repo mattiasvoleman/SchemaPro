@@ -698,6 +698,17 @@ describe('a filing that got no answer', () => {
   });
 });
 
+describe('a list that cannot be read', () => {
+  it('still gives the form its children, so that a request can be sent', async () => {
+    jest.mocked(fetchLeaveRequests).mockRejectedValue(new Error('No answer in time.'));
+    tree = await render();
+    expect(hasText(tree, 'Ella')).toBe(true);
+    await type(tree, REASON, 'Familjeresa');
+    await press(pressable(tree, SUBMIT));
+    expect(requestLeave).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('a request in the list', () => {
   it('is the row it was when the gateway sends none of Ledighetspolicy’s fields', async () => {
     read([leave('l1', { status: 'APPROVED', decidedAs: 'MENTOR', decisionNote: 'Trevlig resa' })]);
