@@ -1489,6 +1489,7 @@
     "willRemoveStart": "The planned start in {group} on {date} will be removed.",
     "willRemoveGone": "The planned class change on {date} will be removed.",
     "willRemoveEnd": "The planned last day at school, {date}, will be removed.",
+    "willRemoveUnknown": "Could not read whether anything planned will be removed.",
     "title": "Upcoming changes",
     "none": "No planned changes.",
     "loadFailed": "The upcoming changes could not be loaded.",

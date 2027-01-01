@@ -20837,7 +20837,10 @@ BEGIN
             IF ins_cols IS NULL THEN
               outcome := 'denied';
             ELSE
-              EXECUTE format('INSERT INTO %I (%s) SELECT %s FROM %I WHERE ctid = %s', g.tbl, ins_cols, ins_cols, g.tbl, pick);
+              -- A plan is written in the writer's own name (20270508090000), which its trigger asks before row security answers.
+              EXECUTE format('INSERT INTO %I (%s) SELECT %s FROM %I WHERE ctid = %s', g.tbl, ins_cols,
+                             CASE g.tbl WHEN 'PupilChanges' THEN replace(ins_cols, '"createdById"', 'app.current_user_id()') ELSE ins_cols END,
+                             g.tbl, pick);
               GET DIAGNOSTICS n = ROW_COUNT;
               outcome := CASE WHEN n = 1 THEN 'admitted' ELSE 'none' END;
             END IF;

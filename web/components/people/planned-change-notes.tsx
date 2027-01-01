@@ -57,10 +57,14 @@ export function removedByClassChange(
   });
 }
 
-/** "Det planerade bytet till 7B den 15 mars tas bort.", one sentence for each change that goes. */
-export function RemovedPlans({ changes }: { changes: readonly PupilChange[] }) {
+/**
+ * "Det planerade bytet till 7B den 15 mars tas bort.", one sentence for each change that goes. `unknown`: what waits could not
+ * be read, which is said instead of nothing.
+ */
+export function RemovedPlans({ changes, unknown = false }: { changes: readonly PupilChange[]; unknown?: boolean }) {
   const t = useTranslations("pupilChanges");
   const locale = useLocale();
+  if (unknown) return <Notice tone="warning">{t("willRemoveUnknown")}</Notice>;
   if (changes.length === 0) return null;
   const said = (change: PupilChange) => {
     const date = formatDay(change.date, locale);

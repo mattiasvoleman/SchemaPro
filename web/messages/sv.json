@@ -1489,6 +1489,7 @@
     "willRemoveStart": "Den planerade starten i {group} den {date} tas bort.",
     "willRemoveGone": "Det planerade klassbytet den {date} tas bort.",
     "willRemoveEnd": "Den planerade sista skoldagen {date} tas bort.",
+    "willRemoveUnknown": "Det gick inte att läsa om något planerat tas bort.",
     "title": "Kommande ändringar",
     "none": "Inga planerade ändringar.",
     "loadFailed": "Kommande ändringar kunde inte hämtas.",
