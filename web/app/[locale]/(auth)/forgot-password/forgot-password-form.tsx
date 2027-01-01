@@ -30,8 +30,7 @@ type Said = "resetSent" | "offline" | "noAnswer" | "failed";
  *
  * Every answer of the server reads the same, a refusal too: one that read
  * differently would say which addresses have an account. Only where no answer
- * came is that said, which tells nothing about the address. The apps say the
- * same (mobile: ForgotPasswordScreen).
+ * came is that said, which tells nothing about the address.
  */
 export function ForgotPasswordForm({
   children,
