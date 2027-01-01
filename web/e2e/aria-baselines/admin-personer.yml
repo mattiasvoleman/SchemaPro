@@ -4,7 +4,8 @@
   - button "Bjud in 1 ej inbjudna"
   - button "Exportera CSV"
   - button "Importera CSV"
-  - link "Ny elev"
+  - link "Ny elev":
+    - /url: /sv/admin/people/pupil
   - button "Lägg till person"
   - tablist "Roll":
     - tab "Alla" [selected]
