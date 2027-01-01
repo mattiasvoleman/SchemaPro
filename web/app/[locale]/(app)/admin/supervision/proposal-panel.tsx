@@ -1,0 +1,309 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { useTranslations } from "next-intl";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { ApiError, api } from "@/lib/api";
+import { apiErrorText } from "@/lib/api-error-text";
+import { clockOf, type SupervisionShift } from "@/lib/supervision";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { LoadError } from "@/components/ui/load-error";
+import { Notice } from "@/components/ui/notice";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useInvalidate } from "./use-supervision";
+
+/**
+ * Föreslå rastvakter (G4): what GET /supervision-proposal answers, the rows the
+ * administrator keeps, and the batch that writes them. Nothing is written until
+ * the button says how many. What was made can be undone from the notice that
+ * stays on the page: the gateway removes only a pass that still stands as it was
+ * made, and this says which ones stayed.
+ *
+ * Loaded when the button is first pressed (React.lazy in page.tsx).
+ */
+
+export interface ProposedShift {
+  areaId: string;
+  userId: string;
+  dayOfWeek: number;
+  startTime: string;
+  endTime: string;
+  validFrom: string | null;
+  validTo: string | null;
+  from: string;
+  to: string;
+  minutesBefore: number;
+  ramLeft: number | null;
+}
+
+export type Reason = "LESSON" | "PASS" | "CLOSED" | "AWAY" | "LUNCH" | "RAST" | "TRAVEL";
+
+export interface Proposal {
+  basis: "UPPDRAG" | "ALL_TEACHERS";
+  shifts: ProposedShift[];
+  unfilled: {
+    areaId: string;
+    dayOfWeek: number;
+    startTime: string;
+    endTime: string;
+    from: string;
+    to: string;
+    missing: number;
+    reasons: Partial<Record<Reason, number>>;
+  }[];
+}
+
+interface UndoAnswer {
+  removed: string[];
+  kept: { id: string; reason: "CHANGED" | "HAS_COVER" }[];
+}
+
+interface ProposalPanelProps {
+  yearId: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  nameOf: (userId: string) => string;
+  areaName: (areaId: string) => string;
+  dayName: (day: number) => string;
+}
+
+const REASONS: readonly Reason[] = ["LESSON", "PASS", "CLOSED", "AWAY", "LUNCH", "RAST", "TRAVEL"];
+
+const keyOf = (row: ProposedShift) => `${row.areaId}|${row.dayOfWeek}|${row.startTime}|${row.from}|${row.userId}`;
+
+export function ProposalPanel({ yearId, open, onOpenChange, nameOf, areaName, dayName }: ProposalPanelProps) {
+  const t = useTranslations("supervision.proposal");
+  const tCommon = useTranslations("common");
+  const invalidate = useInvalidate();
+  const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
+  const [refusal, setRefusal] = useState<string | null>(null);
+  /** What the last batch made: kept on the page until it is undone or dismissed. */
+  const [made, setMade] = useState<SupervisionShift[] | null>(null);
+  const [undone, setUndone] = useState<(UndoAnswer & { rows: SupervisionShift[] }) | null>(null);
+  const undoRef = useRef<HTMLButtonElement>(null);
+  const justMade = useRef(false);
+
+  const query = useQuery({
+    queryKey: ["supervisionProposal", yearId],
+    enabled: open,
+    // A proposal is of this moment: asked again every time, and not kept.
+    staleTime: 0,
+    gcTime: 0,
+    queryFn: () => api.get<Proposal>(`/api/v1/supervision-proposal?academicYearId=${encodeURIComponent(yearId)}`),
+  });
+  const proposal = query.data;
+  const kept = proposal?.shifts.filter((row) => !unticked.has(keyOf(row))) ?? [];
+
+  const create = useMutation({
+    mutationFn: (rows: ProposedShift[]) =>
+      api.post<{ shifts: SupervisionShift[] }>("/api/v1/supervision-shifts/batch", {
+        academicYearId: yearId,
+        shifts: rows.map(({ areaId, userId, dayOfWeek, startTime, endTime, validFrom, validTo }) => ({
+          areaId,
+          userId,
+          dayOfWeek,
+          startTime,
+          endTime,
+          validFrom,
+          validTo,
+        })),
+      }),
+  });
+  const undo = useMutation({
+    mutationFn: (rows: SupervisionShift[]) =>
+      api.post<UndoAnswer>("/api/v1/supervision-shifts/batch/undo", {
+        shifts: rows.map(({ id, areaId, userId, dayOfWeek, startTime, endTime, validFrom, validTo }) => ({
+          id,
+          areaId,
+          userId,
+          dayOfWeek,
+          startTime,
+          endTime,
+          validFrom,
+          validTo,
+        })),
+      }),
+  });
+
+  const errorText = (error: unknown) =>
+    error instanceof ApiError && error.code && t.has(`errors.${error.code}`)
+      ? t(`errors.${error.code}`, error.params ?? {})
+      : apiErrorText(error, tCommon);
+
+  const submit = async () => {
+    setRefusal(null);
+    try {
+      const result = await create.mutateAsync(kept);
+      toast.success(t("created", { count: result.shifts.length }));
+      setMade(result.shifts);
+      setUndone(null);
+      justMade.current = true;
+      onOpenChange(false);
+    } catch (error) {
+      setRefusal(errorText(error));
+      // Nothing was written: the answer to show is the one of the schedule as it is now.
+      setUnticked(new Set());
+      void query.refetch();
+    }
+    await invalidate();
+  };
+
+  const takeBack = async () => {
+    if (!made) return;
+    try {
+      const answer = await undo.mutateAsync(made);
+      toast.success(t("undone", { count: answer.removed.length }));
+      setUndone({ ...answer, rows: made });
+      setMade(null);
+    } catch (error) {
+      toast.error(errorText(error));
+    }
+    await invalidate();
+  };
+
+  const passLine = (row: { areaId: string; dayOfWeek: number; startTime: string; endTime: string }) => ({
+    day: dayName(row.dayOfWeek),
+    start: clockOf(row.startTime),
+    end: clockOf(row.endTime),
+    area: areaName(row.areaId),
+  });
+  const why = (row: ProposedShift) =>
+    row.ramLeft === null
+      ? t("whyMinutes", { minutes: row.minutesBefore })
+      : row.ramLeft > 0
+        ? t("whyRam", { left: row.ramLeft })
+        : t("whyRamFull");
+  const reasonsOf = (reasons: Partial<Record<Reason, number>>) =>
+    REASONS.filter((reason) => reasons[reason])
+      .map((reason) => t(`reasons.${reason}`, { count: reasons[reason]! }))
+      .join(", ");
+
+  return (
+    <>
+      {made ? (
+        <Notice
+          tone="success"
+          title={t("created", { count: made.length })}
+          onDismiss={() => setMade(null)}
+          action={
+            <Button ref={undoRef} type="button" variant="outline" size="sm" data-writes="PLANERING" disabled={undo.isPending} onClick={takeBack}>
+              {t("undo")}
+            </Button>
+          }
+        />
+      ) : null}
+      {undone ? (
+        <Notice tone={undone.kept.length > 0 ? "warning" : "success"} title={t("undone", { count: undone.removed.length })} onDismiss={() => setUndone(null)}>
+          {undone.kept.length > 0 ? (
+            <>
+              <p>{t("kept", { count: undone.kept.length })}</p>
+              <ul className="list-disc pl-5">
+                {undone.kept.map((entry) => {
+                  const row = undone.rows.find((shift) => shift.id === entry.id);
+                  return row ? (
+                    <li key={entry.id}>{t("keptRow", { ...passLine(row), teacher: nameOf(row.userId), reason: entry.reason })}</li>
+                  ) : null;
+                })}
+              </ul>
+            </>
+          ) : null}
+        </Notice>
+      ) : null}
+
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent
+          className="max-w-2xl"
+          onCloseAutoFocus={(event) => {
+            // The button that opened the dialog goes when nothing is missing any more: Ångra takes the focus.
+            if (justMade.current && undoRef.current) {
+              event.preventDefault();
+              undoRef.current.focus();
+            }
+            justMade.current = false;
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>{t("title")}</DialogTitle>
+            <DialogDescription>{t("description")}</DialogDescription>
+          </DialogHeader>
+
+          {refusal ? <Notice tone="destructive">{refusal}</Notice> : null}
+
+          {query.isError ? (
+            <LoadError variant="inline" title={t("loadFailed")} />
+          ) : !proposal ? (
+            <div aria-busy="true">
+              <span className="sr-only">{t("loading")}</span>
+              <Skeleton className="h-40 w-full" />
+            </div>
+          ) : proposal.shifts.length === 0 && proposal.unfilled.length === 0 ? (
+            <p className="text-sm">{t("nothing")}</p>
+          ) : (
+            <div className="space-y-4 text-sm">
+              <p>{t(proposal.basis === "UPPDRAG" ? "basisUppdrag" : "basisAll")}</p>
+              <p className="text-muted-foreground">{t("rules")}</p>
+              {proposal.shifts.length > 0 ? (
+                <ul className="divide-y rounded-md border" aria-label={t("rows")}>
+                  {proposal.shifts.map((row) => {
+                    const key = keyOf(row);
+                    return (
+                      <li key={key}>
+                        <label className="flex items-start gap-3 px-3 py-2">
+                          <input
+                            type="checkbox"
+                            className="mt-1"
+                            checked={!unticked.has(key)}
+                            onChange={(event) => {
+                              const next = new Set(unticked);
+                              if (event.target.checked) next.delete(key);
+                              else next.add(key);
+                              setUnticked(next);
+                            }}
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="block font-medium">{t("row", { ...passLine(row), teacher: nameOf(row.userId) })}</span>
+                            <span className="block text-muted-foreground">
+                              {t("dates", { from: row.from, to: row.to })} · {why(row)}
+                            </span>
+                          </span>
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p>{t("none")}</p>
+              )}
+              {proposal.unfilled.length > 0 ? (
+                <div className="space-y-1">
+                  <h3 className="font-semibold">{t("unfilled")}</h3>
+                  <ul className="space-y-1">
+                    {proposal.unfilled.map((row) => (
+                      <li key={`${row.areaId}|${row.dayOfWeek}|${row.startTime}|${row.from}`}>
+                        <span className="font-medium">{t("unfilledRow", { ...passLine(row), missing: row.missing })}</span>{" "}
+                        <span className="text-muted-foreground">
+                          {reasonsOf(row.reasons) ? t("stopped", { list: reasonsOf(row.reasons) }) : t("noTeachers")}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </div>
+          )}
+
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              {tCommon("cancel")}
+            </Button>
+            <Button type="button" data-writes="PLANERING" disabled={kept.length === 0 || create.isPending || query.isFetching} onClick={submit}>
+              {t("create", { count: kept.length })}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
