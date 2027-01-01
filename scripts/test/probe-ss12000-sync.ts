@@ -552,8 +552,14 @@ export async function ss12000SyncChecks(owner: Client, api: PrismaService, marke
         [c7a.id],
       );
       const monthInTheClass = async (pupilId: string) => {
-        await owner.query(`DELETE FROM "StudentEnrollments" WHERE "studentId" = $1 AND "validTo" IS NOT NULL`, [pupilId]);
-        await owner.query(`UPDATE "StudentEnrollments" SET "validFrom" = (now() AT TIME ZONE 'Europe/Stockholm')::date - 30 WHERE "studentId" = $1`, [pupilId]);
+        // The history is written by its trigger alone (SE403): the probe's owner arranges the past with the triggers off.
+        await owner.query(`SET session_replication_role = replica`);
+        try {
+          await owner.query(`DELETE FROM "StudentEnrollments" WHERE "studentId" = $1 AND "validTo" IS NOT NULL`, [pupilId]);
+          await owner.query(`UPDATE "StudentEnrollments" SET "validFrom" = (now() AT TIME ZONE 'Europe/Stockholm')::date - 30 WHERE "studentId" = $1`, [pupilId]);
+        } finally {
+          await owner.query(`RESET session_replication_role`);
+        }
       };
       for (const pupil of [hand, bulk, synced, byJob]) {
         assert.equal(pupil.studentGroupId, c7a.id, 'the new pupil was not placed in 7A');
