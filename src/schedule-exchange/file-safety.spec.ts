@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { timeBound } from '../../test/utils/stryker-bound';
+import { cpuMillis, timeBound } from '../../test/utils/stryker-bound';
 import { MAX_PROBLEMS, MAX_QUOTE, ProblemLog, REDACTED, excerpt, hasPersonalNumber, redactPersonalNumbers, scrubPersonalNumbers } from './file-safety';
 
 describe('file-safety', () => {
@@ -95,10 +95,11 @@ describe('file-safety', () => {
     it('is linear in the length of the text', () => {
       for (const filler of [' ', '-', '1', '12', ' -']) {
         const text = filler.repeat(Math.floor(200_000 / filler.length)) + 'x';
-        const started = Date.now();
-        hasPersonalNumber(text);
-        redactPersonalNumbers(text);
-        expect(Date.now() - started).toBeLessThan(timeBound(1500));
+        const { ms } = cpuMillis(timeBound(1500), () => {
+          hasPersonalNumber(text);
+          redactPersonalNumbers(text);
+        });
+        expect(ms).toBeLessThan(timeBound(1500));
       }
     });
   });

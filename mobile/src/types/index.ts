@@ -157,6 +157,8 @@ export interface ChildRow {
   readonly lastName: string;
   /** False for a pupil who has left: still linked, but no week to show. */
   readonly isActive: boolean;
+  /** The name of the child's home class, where the gateway says one: what tells two children with one name apart. */
+  readonly className?: string;
   /** The child is of age and applies for their own leave: not offered in the leave form. Absent from an older gateway. */
   readonly ofAge?: boolean;
   /**

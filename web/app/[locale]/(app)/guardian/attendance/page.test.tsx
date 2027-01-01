@@ -271,4 +271,11 @@ describe("the guardian's attendance page", () => {
     expect(await screen.findByText("14 of 92 lessons are not reported.")).toBeInTheDocument();
     expect(screen.getByText("No reported absence. All 30 lessons are reported.")).toBeInTheDocument();
   });
+
+  it("says the whole name in the card too, where two children have the same first name", async () => {
+    state.children = [CHILDREN[0], { ...CHILDREN[1]!, firstName: "Alva", lastName: "Dal" }];
+    state.answers = { [ALVA]: { state: "NOT_SHARED" } };
+    renderPage();
+    expect(await screen.findByText("Kontakta skolan om du vill veta hur det har sett ut för Alva Berg.")).toBeInTheDocument();
+  });
 });

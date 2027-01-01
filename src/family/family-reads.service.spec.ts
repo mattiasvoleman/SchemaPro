@@ -41,14 +41,14 @@ describe('FamilyReadsService', () => {
   describe('children', () => {
     it('lists the guardian\'s own links, names only, and records them as PEOPLE in the read\'s transaction', async () => {
       tx.guardianStudent.findMany.mockResolvedValue([
-        { id: 'l1', schoolId: SCHOOL_ID, student: { id: CHILD_A, firstName: 'Alva', lastName: 'Ek', isActive: true, studentGroupId: 'g1' } },
-        { id: 'l2', schoolId: SCHOOL_ID, student: { id: CHILD_B, firstName: 'Bo', lastName: 'Ek', isActive: false, studentGroupId: null } },
+        { id: 'l1', schoolId: SCHOOL_ID, student: { id: CHILD_A, firstName: 'Alva', lastName: 'Ek', isActive: true, studentGroupId: 'g1', studentGroup: { name: '7B', kind: 'CLASS' } } },
+        { id: 'l2', schoolId: SCHOOL_ID, student: { id: CHILD_B, firstName: 'Bo', lastName: 'Ek', isActive: false, studentGroupId: null, studentGroup: null } },
       ]);
       // Which of them are of age is the database's answer (20270402090000), asked once.
       tx.$queryRaw.mockResolvedValue([{ ids: [CHILD_B] }]);
       await expect(service.children(guardian())).resolves.toEqual([
-        { linkId: 'l1', id: CHILD_A, firstName: 'Alva', lastName: 'Ek', isActive: true, studentGroupId: 'g1', schoolToday: '2026-10-14', ofAge: false },
-        { linkId: 'l2', id: CHILD_B, firstName: 'Bo', lastName: 'Ek', isActive: false, studentGroupId: null, schoolToday: '2026-10-14', ofAge: true },
+        { linkId: 'l1', id: CHILD_A, firstName: 'Alva', lastName: 'Ek', isActive: true, studentGroupId: 'g1', className: '7B', schoolToday: '2026-10-14', ofAge: false },
+        { linkId: 'l2', id: CHILD_B, firstName: 'Bo', lastName: 'Ek', isActive: false, studentGroupId: null, className: null, schoolToday: '2026-10-14', ofAge: true },
       ]);
       // One school, one read of its zone, however many children it has.
       expect(tx.school.findUnique).toHaveBeenCalledTimes(1);
@@ -56,9 +56,28 @@ describe('FamilyReadsService', () => {
       const [query] = tx.guardianStudent.findMany.mock.calls[0] as [{ where: unknown; select: { student: { select: object } } }];
       expect(query.where).toEqual({ guardianId: GUARDIAN_ID });
       // No contact details leave for a child.
-      expect(Object.keys(query.select.student.select).sort()).toEqual(['firstName', 'id', 'isActive', 'lastName', 'studentGroupId']);
+      expect(Object.keys(query.select.student.select).sort()).toEqual(['firstName', 'id', 'isActive', 'lastName', 'studentGroup', 'studentGroupId']);
+      // Of the group, its name and whether it is a class.
+      expect(query.select.student.select).toMatchObject({ studentGroup: { select: { name: true, kind: true } } });
       expect(recordedReads(tx)).toEqual([{ kind: 'PEOPLE', channel: 'APP', ids: [CHILD_A, CHILD_B] }]);
       expect(prisma.withRls).toHaveBeenCalledTimes(1);
+    });
+
+    it('names no class for a child who has left, also where the class is read because a sibling is in it', async () => {
+      tx.guardianStudent.findMany.mockResolvedValue([
+        { id: 'l1', schoolId: SCHOOL_ID, student: { id: CHILD_A, firstName: 'Alva', lastName: 'Ek', isActive: false, studentGroupId: 'g1', studentGroup: { name: '7B', kind: 'CLASS' } } },
+      ]);
+      const [child] = await service.children(guardian());
+      expect(child!.className).toBeNull();
+    });
+
+    it('names no class where the group a pupil stands in is a teaching group', async () => {
+      tx.guardianStudent.findMany.mockResolvedValue([
+        { id: 'l1', schoolId: SCHOOL_ID, student: { id: CHILD_A, firstName: 'Alva', lastName: 'Ek', isActive: true, studentGroupId: 'g2', studentGroup: { name: 'Ma 7', kind: 'TEACHING_GROUP' } } },
+      ]);
+      const [child] = await service.children(guardian());
+      expect(child!.className).toBeNull();
+      expect(child).not.toHaveProperty('studentGroup');
     });
 
     it('records nothing for a guardian with no linked child', async () => {
