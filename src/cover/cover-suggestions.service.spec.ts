@@ -1284,6 +1284,8 @@ describe('CoverSuggestionsService', () => {
     let absences: { id: string; userId: string; date: string }[];
     /** Who has one teaching day a week: the limit of their post. */
     let oneDay: string[];
+    /** Lessons somebody has been given already, by lesson id. */
+    let coveredBy: Record<string, string>;
 
     const startsAt = (row: Row) => at(row.date, row.start ?? 8);
     const endsAt = (row: Row) => at(row.date, (row.start ?? 8) + 1);
@@ -1307,7 +1309,7 @@ describe('CoverSuggestionsService', () => {
             lessonId: row.id,
             isLive: true,
             decisionId: null,
-            decision: null,
+            decision: coveredBy[row.id] ? 'SUBSTITUTE' : null,
             decidedAt: null,
             removedTeachers: null,
             date: row.date,
@@ -1323,7 +1325,7 @@ describe('CoverSuggestionsService', () => {
             absenceStatus: 'ACTIVE',
             teachers: row.teachers.map((teacherId) => ({ teacherId, role: 'LEAD' })),
             extraGroupIds: [],
-            coveringSubstituteIds: [],
+            coveringSubstituteIds: coveredBy[row.id] ? [coveredBy[row.id]!] : [],
           })),
       );
 
@@ -1340,6 +1342,7 @@ describe('CoverSuggestionsService', () => {
         { id: ABS_B, userId: B, date: THU },
       ];
       oneDay = [];
+      coveredBy = {};
       tx.user.findMany.mockResolvedValue([A, B, S, T].map((id) => ({ id, role: 'TEACHER', isActive: true })));
       tx.substitutePoolMember.findMany.mockResolvedValue([]);
       tx.substituteAvailability.findMany.mockResolvedValue([]);
@@ -1426,6 +1429,40 @@ describe('CoverSuggestionsService', () => {
         expect(entry.basis).toBe(await basisOf(tx as never, testUser().schoolId as string, entry.date, 'Europe/Stockholm'));
       }
       expect((await service.proposal(THU, [A, B], testUser())).items.map((item) => item.userId)).toEqual([S]);
+    });
+
+    it('goes on with who has the absent person’s lessons that week, a held one included: in the week and in the day', async () => {
+      // A was away on Monday too, and T had that lesson. S is ahead of T by id alone.
+      const LM = '33333333-3333-4333-8333-333333333333';
+      lessons = [{ id: LM, date: MON, teachers: [A] }, ...lessons];
+      absences = [{ id: ABS_B, userId: A, date: MON }, ...absences];
+      expect(picked(await week([A, B]))).toEqual([
+        [WED, LW, S],
+        [THU, LT, T],
+      ]);
+      coveredBy = { [LM]: T };
+      const answer = await week([A, B]);
+      expect(picked(answer)[0]).toEqual([WED, LW, T]);
+      expect(answer.items[0]!.reasons[0]).toEqual({ code: 'HAS_ABSENT_LESSONS', params: { count: 1 }, points: 0 });
+      expect((await service.proposal(WED, [A, B], testUser())).items.map((item) => item.userId)).toEqual([T]);
+    });
+
+    it('carries a pick of an earlier day to the same person’s later ones', async () => {
+      // A is away Wednesday and Thursday: S gets Wednesday by id, and then Thursday although S has one cover by then.
+      lessons = [
+        { id: LW, date: WED, teachers: [A] },
+        { id: LT, date: THU, teachers: [A] },
+      ];
+      absences = [
+        { id: ABS_A, userId: A, date: WED },
+        { id: ABS_B, userId: A, date: THU },
+      ];
+      const answer = await week([A, B]);
+      expect(picked(answer)).toEqual([
+        [WED, LW, S],
+        [THU, LT, S],
+      ]);
+      expect(answer.items[1]!.reasons[0]).toEqual({ code: 'HAS_ABSENT_LESSONS', params: { count: 1 }, points: 0 });
     });
 
     it('counts a pick on an earlier day in the week, and in the term only when the day is the same term’s', async () => {

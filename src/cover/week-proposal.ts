@@ -17,6 +17,24 @@ import type { DayProposal, ProposalItem } from './day-proposal';
 /** The most rows one week's proposal is made for; a larger week is done a day at a time. */
 export const WEEK_PROPOSAL_CAP = 200;
 
+/** Per absent person, how many of their lessons of the week each vikarie has (the förtur, day-proposal.ts). */
+export type Held = Map<string, Map<string, number>>;
+
+export function addHeld(held: Held, absentTeacherId: string, userId: string): void {
+  const theirs = held.get(absentTeacherId) ?? new Map<string, number>();
+  theirs.set(userId, (theirs.get(userId) ?? 0) + 1);
+  held.set(absentTeacherId, theirs);
+}
+
+/** From the board's rows of one week: the covered ones, by whom the calendar has on them. A question still out counts for nobody. */
+export function heldBy(items: readonly { absentTeacherId: string; status: string; substituteId: string | null }[]): Held {
+  const held: Held = new Map();
+  for (const item of items) {
+    if (item.status === 'COVERED' && item.substituteId) addHeld(held, item.absentTeacherId, item.substituteId);
+  }
+  return held;
+}
+
 /** A lesson an earlier day's pick takes from the teacher it is covered for. */
 export interface Taken {
   userId: string;

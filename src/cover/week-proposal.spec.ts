@@ -1,6 +1,6 @@
 import type { DayRead } from './cover-context';
 import type { PersonDay, PersonLesson } from './cover-rules';
-import { asWritten, countedAsWritten, datesFrom, type Taken } from './week-proposal';
+import { addHeld, asWritten, countedAsWritten, datesFrom, heldBy, type Taken } from './week-proposal';
 
 const H = 3_600_000;
 const MON = '2026-10-12';
@@ -118,5 +118,27 @@ describe('Fördela veckan', () => {
       const newYear = countedAsWritten(counted, [taken('A', 'm1', '2026-12-31', { asSubstitute: true })], '2027-01-01', year);
       expect(newYear.counter.get('A')).toMatchObject({ weekLessons: 2, termLessons: 7 });
     });
+  });
+});
+
+describe('who has the absent person’s lessons that week', () => {
+  const row = (absentTeacherId: string, status: string, substituteId: string | null) => ({ absentTeacherId, status, substituteId });
+
+  it('counts the covered rows per absent person and vikarie, and no other row', () => {
+    const held = heldBy([
+      row('a', 'COVERED', 's'),
+      row('a', 'COVERED', 's'),
+      row('a', 'COVERED', 't'),
+      row('b', 'COVERED', 's'),
+      row('a', 'OPEN', 's'),
+      row('a', 'HANDLED', 's'),
+      row('a', 'CANCELLED', null),
+    ]);
+    expect([...held.get('a')!]).toEqual([['s', 2], ['t', 1]]);
+    expect([...held.get('b')!]).toEqual([['s', 1]]);
+    addHeld(held, 'a', 't');
+    addHeld(held, 'c', 't');
+    expect(held.get('a')!.get('t')).toBe(2);
+    expect([...held.get('c')!]).toEqual([['t', 1]]);
   });
 });

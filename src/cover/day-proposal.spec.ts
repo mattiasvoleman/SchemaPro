@@ -33,6 +33,7 @@ const busy = (id: string, from: number, to: number): PersonLesson => ({
 const lesson = (id: string, from: number, to: number, candidates: string[]): ProposalLesson => ({
   lessonId: id,
   absenceId: `abs-${id}`,
+  absentTeacherId: 'absent',
   target: { id, date: D, start: t(from), end: t(to), teacherIds: ['absent'] },
   candidates,
 });
@@ -52,6 +53,71 @@ function deps(people: PersonDay[], scores: Record<string, Record<string, number>
 
 const assignment = (proposal: ReturnType<typeof proposeDay>) =>
   Object.fromEntries(proposal.items.map((item) => [item.lessonId, item.userId]));
+
+describe('förtur for who has the absent teacher’s other lessons', () => {
+  const people = [person('A'), person('B'), person('C')];
+  /** `held` are lessons of 'absent' outside the proposal; `levels` the behörighet, `tiers` 1 for a pool used last. */
+  const holding = (
+    scores: Record<string, Record<string, number>>,
+    held: Record<string, number>,
+    levels: Record<string, number> = {},
+    tiers: Record<string, number> = {},
+    who: PersonDay[] = people,
+  ): ProposalDeps => {
+    const ranked = deps(who, scores);
+    return {
+      ...ranked,
+      held: (absentTeacherId, userId) => (absentTeacherId === 'absent' ? (held[userId] ?? 0) : 0),
+      score: (entry, userId, picked) => ({ ...ranked.score(entry, userId, picked), level: levels[userId] ?? 0, tier: tiers[userId] ?? 0 }),
+    };
+  };
+  const one = [lesson('L1', 8, 9, ['A', 'B', 'C'])];
+  const scores = { L1: { A: 50, B: 10, C: 5 } };
+
+  it('goes before a higher score, and says so first on the row', () => {
+    expect(assignment(proposeDay(one, holding(scores, {})))).toEqual({ L1: 'A' });
+    const proposal = proposeDay(one, holding(scores, { B: 2 }));
+    expect(assignment(proposal)).toEqual({ L1: 'B' });
+    expect(proposal.items[0]!.reasons).toEqual([{ code: 'HAS_ABSENT_LESSONS', params: { count: 2 }, points: 0 }]);
+    expect(proposal.items[0]!.score).toBe(10);
+  });
+
+  it('does not go before a better behörighet for the lesson, and does before an equal one', () => {
+    expect(assignment(proposeDay(one, holding(scores, { B: 1 }, { A: 30, B: 15 })))).toEqual({ L1: 'A' });
+    expect(assignment(proposeDay(one, holding(scores, { B: 1 }, { A: 30, B: 30 })))).toEqual({ L1: 'B' });
+    // Somebody else's better one is enough: C is the best there is, and B holds.
+    expect(assignment(proposeDay(one, holding(scores, { B: 1 }, { C: 40 })))).toEqual({ L1: 'A' });
+  });
+
+  it('never moves a pool the school uses last ahead of a colleague, nor is held back by one', () => {
+    expect(assignment(proposeDay(one, holding(scores, { B: 3 }, {}, { B: 1 })))).toEqual({ L1: 'A' });
+    // C is a pool vikarie with the best behörighet, ranked after everybody: B's förtur stands.
+    expect(assignment(proposeDay(one, holding(scores, { B: 1 }, { C: 40 }, { C: 1 })))).toEqual({ L1: 'B' });
+  });
+
+  it('is the one with the most of them, and by the ranking between equals', () => {
+    expect(assignment(proposeDay(one, holding(scores, { B: 1, C: 2 })))).toEqual({ L1: 'C' });
+    expect(assignment(proposeDay(one, holding(scores, { B: 2, C: 2 })))).toEqual({ L1: 'B' });
+  });
+
+  it('is nobody who cannot take the lesson', () => {
+    const busyB = [person('A'), person('B', { lessons: [busy('own', 8, 9)] }), person('C')];
+    expect(assignment(proposeDay(one, holding(scores, { B: 5 }, {}, {}, busyB)))).toEqual({ L1: 'A' });
+  });
+
+  it('counts the picks of the same proposal, of the same absent person alone', () => {
+    const two = [lesson('L1', 8, 9, ['A', 'B']), lesson('L2', 9, 10, ['A', 'B'])];
+    const later = { L1: { A: 50, B: 10 }, L2: { A: 10, B: 50 } };
+    const proposal = proposeDay(two, holding(later, {}));
+    expect(assignment(proposal)).toEqual({ L1: 'A', L2: 'A' });
+    // Each row counts the other one, never itself.
+    expect(proposal.items.map((item) => item.reasons[0]?.params)).toEqual([{ count: 1 }, { count: 1 }]);
+    const others = [two[0]!, { ...two[1]!, absentTeacherId: 'another' }];
+    const apart = proposeDay(others, holding(later, {}));
+    expect(assignment(apart)).toEqual({ L1: 'A', L2: 'B' });
+    expect(apart.items.flatMap((item) => item.reasons)).toEqual([]);
+  });
+});
 
 describe('Fördela veckan: the picks of the days before', () => {
   const EVE = '2026-10-13';
@@ -218,6 +284,7 @@ describe('Fördela dagen (greedy proposal)', () => {
     const pair = (id: string, absenceId: string, from: number, to: number, candidates: string[]): ProposalLesson => ({
       lessonId: id,
       absenceId,
+      absentTeacherId: absenceId.slice(3),
       target: { id, date: D, start: t(from), end: t(to), teacherIds: ['A', 'B'] },
       candidates,
     });
