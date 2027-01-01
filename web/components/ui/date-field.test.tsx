@@ -124,6 +124,12 @@ describe("readDay", () => {
     "11 juni 2027",
     "2027-06-111",
     "x2027-06-11",
+    // The day-first form is the whole text, not a part of it.
+    "x11/6 2027",
+    "111/6 2027",
+    "11/6 20277",
+    // Eight digits are a day only from 1900 to 2099.
+    "18990101",
   ])("does not read %j", (text) => {
     expect(readDay(text)).toBeNull();
   });
@@ -245,6 +251,9 @@ describe("DateField", () => {
       expect(box).toHaveValue("2026-08-17");
       // And says that the fragment was not taken.
       expect(screen.getByRole("alert")).toHaveTextContent("notADay(2026-08-1)");
+      // Said of the fragment, not of the day that stands there again.
+      expect(box).not.toHaveAttribute("aria-invalid");
+      expect(box).toHaveAttribute("aria-describedby", screen.getByRole("alert").id);
     });
 
     it("reports a cleared field, which is how a date gets removed", async () => {
@@ -414,6 +423,54 @@ describe("DateField", () => {
       await user.type(box, "2027-6-4");
       await user.click(screen.getByRole("button", { name: "Spara" }));
       expect(sent.at(-1)).toBe("2027-06-04");
+    });
+
+    it.each([
+      ["2027-11-11", 7],
+      ["2027-10-15", 7],
+      ["2027-12-24", 6],
+    ])("does not take %s with a digit of its month gone for another month", async (start, caret) => {
+      const { onChange, box, user } = held(start);
+      await user.type(box, "{Backspace}{Tab}", { initialSelectionStart: caret, initialSelectionEnd: caret });
+      expect(onChange).not.toHaveBeenCalled();
+      expect(box).toHaveValue(start);
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+    });
+
+    it("waits for the zero also when a space stands before the year", async () => {
+      const { onChange, box, user } = held("");
+      await user.type(box, " 2027-6-11");
+      expect(onChange).not.toHaveBeenCalled();
+      await user.tab();
+      expect(onChange.mock.calls).toEqual([["2027-06-11"]]);
+    });
+
+    it("keeps the word when the box is entered and left with nothing typed", async () => {
+      const { box, user } = held("");
+      await user.type(box, "11/6");
+      await user.tab();
+      await user.click(box);
+      await user.tab();
+      expect(screen.getByRole("alert")).toHaveTextContent("notADay(11/6)");
+    });
+
+    it("does not report the day again when the box is left", async () => {
+      const onChange = vi.fn<(value: string) => void>();
+      render(<DateField value="2027-06-11" onChange={onChange} aria-label="Dag" />);
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("textbox"));
+      await user.tab();
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("says nothing about a box that holds only spaces, and quotes without them", async () => {
+      const { box, user } = held("");
+      await user.type(box, "   ");
+      await user.tab();
+      expect(screen.queryByRole("alert")).toBeNull();
+      await user.type(box, "  nej  ");
+      await user.tab();
+      expect(screen.getByRole("alert").textContent).toBe("notADay(nej)");
     });
 
     it("hands back a picked day, closes, and returns focus", async () => {

@@ -251,7 +251,12 @@ export function DateField({
 
   /** Takes the day the box holds, or says that it holds none. True when there is nothing to say. */
   const settle = (): boolean => {
-    const read = readDay(draft);
+    // Nothing new in the box: what was said about the last attempt still stands.
+    if (draft === value) return true;
+    // The form's own day with a digit of its month gone is an edit that was not finished, not January.
+    const lost = [5, 6].some((at) => draft.trim() === value.slice(0, at) + value.slice(at + 1));
+    const whole = readDay(draft);
+    const read = lost && whole !== value ? null : whole;
     if (read !== null && read !== value) onChange(read);
     const unread = read === null && draft.trim() !== "";
     setRefused(unread ? draft.trim().slice(0, 30) : null);
@@ -501,7 +506,8 @@ export function DateField({
           placeholder={t("placeholder")}
           value={draft}
           disabled={disabled}
-          aria-invalid={refused !== null || (draft !== "" && readDay(draft) === null) ? true : undefined}
+          // Of what the box shows: gone back to the form's own day it is not wrong, and what is said of the other text is beside it.
+          aria-invalid={(draft === "" ? refused !== null : readDay(draft) === null) || undefined}
           onChange={(event) => {
             const next = event.target.value;
             setDraft(next);
@@ -511,7 +517,7 @@ export function DateField({
              * 2027-6-11, and "2027-1-11" is 2027-11-11 being changed to 2027-12-11. Taken at once, the box would be written
              * over under the cursor.
              */
-            const read = ISO_DATE.test(next) || !/^\d{4}\D/.test(next) ? readDay(next) : null;
+            const read = ISO_DATE.test(next) || !/^\s*\d{4}\D/.test(next) ? readDay(next) : null;
             if (next === "" || read !== null) onChange(read ?? "");
           }}
           // Enter sends the form the box is in: with the day in the box, or not at all while the box holds no day.
