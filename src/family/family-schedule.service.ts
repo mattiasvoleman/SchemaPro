@@ -459,7 +459,8 @@ export class FamilyScheduleService {
               row.status !== 'CANCELLED' && row.movedFromDate && row.movedFromStartsAt
                 ? { date: asDay(row.movedFromDate), start: schoolClock(row.movedFromStartsAt, timezone) }
                 : null,
-            supervisedStudy: study.has(row.id),
+            // The note stays where a vikarie is put in afterwards (assignSubstitute writes a note only when one is sent): then somebody does stand in.
+            supervisedStudy: study.has(row.id) && !said?.substitute,
           };
         }),
         lunches: (lunches ?? [])

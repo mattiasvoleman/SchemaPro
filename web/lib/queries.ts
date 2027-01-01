@@ -678,7 +678,7 @@ export function useTeacherLessons(teacherId: string, fromDate: string, toDate: s
       if (error) throw new Error(error.message);
       const rows = (data ?? []) as unknown as Array<{
         role: string;
-        lesson: CalendarLessonRow;
+        lesson: Omit<TeacherLessonRow, "assignmentRole">;
       }>;
       return rows
         .map((row) => ({ ...row.lesson, assignmentRole: row.role }))

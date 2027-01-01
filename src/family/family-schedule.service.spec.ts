@@ -546,6 +546,13 @@ describe('FamilyScheduleService', () => {
       expect(result.lessons[0]).toMatchObject({ status: 'CANCELLED', movedFrom: null, supervisedStudy: false });
       expect(tx.calendarLesson.findMany).toHaveBeenCalledTimes(1);
     });
+
+    it('marks no supervised study on a lesson a vikarie holds since, whatever its note still says', async () => {
+      staffRows = [{ lesson_id: 'l-1', substitute: true, labels: [] }];
+      answer([marked({ note: STUDY })]);
+      const result = await run('2026-10-13');
+      expect(result.lessons[0]).toMatchObject({ substitute: true, supervisedStudy: false });
+    });
   });
 
   it('carries each lesson’s topic and homework as its log says, null without one, and reads the log only for the shown lessons', async () => {
