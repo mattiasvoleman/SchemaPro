@@ -1238,7 +1238,7 @@ export class CalendarLessonsService {
       /** Told under this key, a notice that is told again writes nobody twice (NotificationsService.notifyUsers). */
       idempotencyKey: string;
       /** Users.id of whoever decided, who is not told of their own decision. */
-      actorId: string;
+      actorId?: string;
     },
   ): Promise<{ arriving: NoticeInput[]; classes: NoticeInput[] }> {
     const arriving = args.arriving.filter((notice) => notice.userId !== args.actorId);
