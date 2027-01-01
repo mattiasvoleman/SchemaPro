@@ -2369,7 +2369,10 @@
   <ul>
     <li><strong>Timplansposter</strong> för läsåret (4.2): klass eller grupp,
       ämne, antal lektioner och längd. Utan dem finns det ingenting att lägga.</li>
-    <li><strong>Tjänster</strong> (4.3): en lektion utan lärare läggs inte.</li>
+    <li><strong>Tjänster</strong> (4.3): en post utan lärare läggs, utan lärare,
+      och ingen lärarkrock prövas för den. I en delad post läggs inte den del
+      som saknar lärare. Skolans val <em>Generering utan lärare: Vägra</em>
+      gäller knappen <span class="ui">Generera schema</span>, inte körningen.</li>
     <li><strong>Salar</strong> med kapacitet, och salstyp på de salar som ämnen
       kräver (3.3). En lektion får den bästa lediga salen. Passar ingen sal
       klassen alls läggs den utan sal. En lektion kan också hamna utan sal för
@@ -2384,6 +2387,14 @@
       lektioner</strong> (4.4, 4.5): varje plats prövas mot samma kontroll som en
       flytt för hand.</li>
   </ul>
+  <p>
+    Panelen säger det mesta av detta själv, under <span class="ui">Innan du
+    startar</span>: vad som hindrar körningen, med en länk till sidan där det
+    rättas, och i en hopfälld lista vad som kan ge ett sämre resultat. Rättar du
+    något på en annan flik läses listan om när du kommer tillbaka. Den stänger
+    aldrig <span class="ui">Starta</span>. För ett läsår som inte är det aktiva
+    kontrolleras bara lektionerna, salarna och lunchen.
+  </p>
   <p>
     <span class="ui">Kontrollera veckan</span> på Generera-sidan (5.2) säger i
     förväg om veckan är trång. Säger den det är det värt att frigöra tid först,
@@ -2465,6 +2476,14 @@
     ämne och skäl, med en knapp som visar klassens vecka. Lektionerna ligger kvar
     som brickor i <span class="ui">Att lägga</span>.
   </p>
+  <p>
+    Vid varje rad står också nästa steg: en länk till sidan där det rättas,
+    <span class="ui">Öppna brickan</span>, som öppnar <span class="ui">Att
+    lägga</span> på klassen med brickans formulär, eller
+    <span class="ui">Förbered en ny körning med krysset</span>, som visar
+    startformuläret med krysset satt. Ingenting startar förrän du trycker
+    <span class="ui">Starta</span>. Har någon redan lagt brickan säger sidan det.
+  </p>
   <table class="delbar">
     <thead><tr><th style="width:30%">Skälet</th><th style="width:30%">Vad det betyder</th><th>Vad du gör</th></tr></thead>
     <tbody>
@@ -2474,7 +2493,7 @@
       <tr data-reason="LOCK_NO_ROOM"><td class="k"><em>Skolans regel för salar pekar på ingen sal som finns eller passar klassen. Rätta regeln under Låsta salar (Tillgänglighet).</em></td><td>En regel låser ämnet till salar som inte finns eller är för små.</td><td>Rätta regeln (4.4) och kör igen.</td></tr>
       <tr data-reason="TIME"><td class="k"><em>Hann inte prövas. Kör igen för resten.</em></td><td>Förslagets tid tog slut före de brickorna.</td><td>Starta en ny körning.</td></tr>
       <tr data-reason="BLOCK"><td class="k"><em>Ligger i ett parallellt block och läggs med blocket.</em></td><td>Blocket går inte att lägga i ett stycke: det delar tider med ett annat block, är förlagt, har en delad post, en olåst lektion som Generera har lagt, eller poster som saknar olika många lektioner.</td><td>Förlägg blocket (4.2), eller lägg det med Generera.</td></tr>
-      <tr data-reason="NO_TEACHER"><td class="k"><em>Saknar lärare.</em></td><td>Posten har ingen lärare.</td><td>Bemanna posten (4.3) och kör igen.</td></tr>
+      <tr data-reason="NO_TEACHER"><td class="k"><em>Saknar lärare.</em></td><td>En del av en delad post har ingen lärare.</td><td>Bemanna posten (4.3) och kör igen.</td></tr>
       <tr data-reason="REFUSED"><td class="k"><em>Kontrollen nekade att lägga dem. Lägg en bricka för hand för att se vad kontrollen säger.</em></td><td>Förslaget fann en tid, men kontrollen sa nej när det skulle skrivas.</td><td>Lägg en av brickorna för hand och läs skälet.</td></tr>
       <tr data-reason="STANDING_IN_THE_WAY"><td class="k"><em>Lektioner som redan låg står i vägen. Kryssa i ”Får även flytta lektioner som redan låg” och starta en ny körning.</em></td><td>Bara lektioner som körningen inte fick flytta står i vägen, och ingen av dem är låst.</td><td>Får de flyttas: kryssa i rutan och tryck <span class="ui">Starta</span> efter <span class="ui">Ny körning</span>.</td></tr>
       <tr data-reason="LOCKED_IN_THE_WAY"><td class="k"><em>Låsta lektioner står i vägen. Lås upp dem om de får flyttas, kryssa i ”Får även flytta lektioner som redan låg” och starta en ny körning.</em></td><td>Det som står i vägen är låst.</td><td>Lås upp det som får flyttas (5.3). Kryssa sedan i rutan i den nya körningen: en upplåst lektion som redan låg flyttas inte utan krysset.</td></tr>

@@ -24,9 +24,13 @@ import {
   stopFirstSchedule,
   undoFirstSchedule,
   type FirstScheduleRun,
+  type LeftRow,
   type RunPhase,
 } from "@/lib/first-schedule";
 import { HandbookSectionLink } from "@/components/handbook-section-link";
+import { FirstScheduleBefore } from "@/components/schedule/first-schedule-before";
+import { LeftNext } from "@/components/schedule/first-schedule-next";
+import { brickKey, fetchTray } from "@/lib/board-tray";
 import { FIRST_SCHEDULE_SECTION } from "@/lib/handbook";
 import { useFirstSchedule } from "@/lib/use-first-schedule";
 import { useHandWorkAsk } from "@/lib/use-hand-work-ask";
@@ -37,6 +41,8 @@ import { useHandWorkAsk } from "@/lib/use-hand-work-ask";
  *
  * The state is said to a screen reader in one polite line that changes with the phase and the end, never with a round or a count of lessons, which would speak every few seconds.
  * A button that goes when it is pressed leaves the focus to the panel's heading; closing the panel leaves it to the toolbar's button.
+ *
+ * Before a start it says what stops the run or makes it worse (first-schedule-before.tsx); after one, what comes next for each thing left (first-schedule-next.tsx, G1).
  */
 
 const BOARD_READS = ["boardTray", "masterLessons", "calendarLessons", "teacherLessons", "scheduleVersions"];
@@ -56,6 +62,8 @@ export interface FirstSchedulePanelProps {
   subjectById: ReadonlyMap<string, { name: string }>;
   /** Shows the class's week on the board. */
   onShowGroup: (groupId: string) => void;
+  /** Opens Att lägga on this brick, with its form. */
+  onOpenBrick: (brick: { key: string; groupId: string }) => void;
   onClose: () => void;
   /** The question before a change in Direkt that reaches families (lib/use-direct-reach-ask.tsx). */
   guard: Guard;
@@ -145,6 +153,7 @@ function Body({
   groupById,
   subjectById,
   onShowGroup,
+  onOpenBrick,
   guard,
   onRestored,
   run,
@@ -209,6 +218,23 @@ function Body({
     },
     onError: said,
   });
+  // A row's brick is looked for when it is asked for, not when the run ended: somebody may have laid it since.
+  const find = useMutation({
+    mutationFn: async (row: LeftRow) => {
+      const tray = await fetchTray(yearId);
+      if (tray === null) throw new Error("the tray was not read");
+      const mine = tray.bricks.filter((brick) => brick.studentGroupId === row.studentGroupId && brick.subjectId === row.subjectId);
+      // Only a brick with no `cannotPlace` has a form of its own; a block's card the run could not lay is left for its block.
+      return { brick: mine.find((brick) => brick.cannotPlace === null), ofABlock: mine.some((brick) => brick.card !== undefined) };
+    },
+    onSuccess: async ({ brick, ofABlock }, row) => {
+      if (brick === undefined) return void toast.info(t(ofABlock ? "next.ofABlock" : "next.gone", { group: row.group, subject: row.subject }));
+      // Att lägga reads again before it shows: its own last read may be older than this one.
+      await queryClient.invalidateQueries({ queryKey: ["boardTray"] });
+      onOpenBrick({ key: brickKey(brick), groupId: row.studentGroupId });
+    },
+    onError: () => void toast.error(t("next.readFailed")),
+  });
   const busy = start.isPending || stop.isPending || resume.isPending || undo.isPending;
 
   const spoken = run === null || run.undoneAt !== null ? "" : isActive(run) ? spokenPhase(t, run) : endedText(t, run);
@@ -222,6 +248,7 @@ function Body({
 
       {run === null || run.undoneAt !== null || startOver ? (
         <StartForm
+          yearId={yearId}
           mayMove={mayMove}
           onMayMove={setMayMove}
           onStart={() => start.mutate()}
@@ -247,8 +274,13 @@ function Body({
           groupById={groupById}
           subjectById={subjectById}
           onShowGroup={onShowGroup}
+          onOpenBrick={(row) => find.mutate(row)}
+          onPrepare={() => {
+            setMayMove(true);
+            onStartOver();
+          }}
           writable={writable}
-          busy={busy}
+          busy={busy || find.isPending}
           onContinue={() => resume.mutate(run.id)}
           onStartOver={onStartOver}
           onUndo={() => setConfirming(true)}
@@ -281,7 +313,7 @@ function Body({
   );
 }
 
-function StartForm({ mayMove, onMayMove, onStart, onBack, busy, writable, before }: { mayMove: boolean; onMayMove: (value: boolean) => void; onStart: () => void; onBack?: () => void; busy: boolean; writable: boolean; before: ReactNode }) {
+function StartForm({ yearId, mayMove, onMayMove, onStart, onBack, busy, writable, before }: { yearId: string; mayMove: boolean; onMayMove: (value: boolean) => void; onStart: () => void; onBack?: () => void; busy: boolean; writable: boolean; before: ReactNode }) {
   const t = useTranslations("firstSchedule");
   return (
     <div className="space-y-3">
@@ -290,6 +322,7 @@ function StartForm({ mayMove, onMayMove, onStart, onBack, busy, writable, before
       <p className="max-w-prose text-sm text-muted-foreground">{t("introUndo")}</p>
       <p className="max-w-prose text-sm text-muted-foreground">{t("duration")}</p>
       <p className="max-w-prose text-sm text-muted-foreground">{t("busyNote")}</p>
+      <FirstScheduleBefore yearId={yearId} />
       {writable ? (
         <div data-writes="SCHEMALAGGNING" className="space-y-2">
           <label className="flex min-h-11 items-start gap-2 text-sm sm:min-h-0">
@@ -385,6 +418,8 @@ function Summary({
   groupById,
   subjectById,
   onShowGroup,
+  onOpenBrick,
+  onPrepare,
   writable,
   busy,
   onContinue,
@@ -395,6 +430,8 @@ function Summary({
   groupById: ReadonlyMap<string, { name: string }>;
   subjectById: ReadonlyMap<string, { name: string }>;
   onShowGroup: (groupId: string) => void;
+  onOpenBrick: (row: LeftRow) => void;
+  onPrepare: () => void;
   writable: boolean;
   busy: boolean;
   onContinue: () => void;
@@ -434,6 +471,9 @@ function Summary({
                 <Button type="button" variant="link" size="sm" className="h-auto min-h-11 max-w-full whitespace-normal p-0 text-left sm:min-h-8" onClick={() => onShowGroup(row.studentGroupId)}>
                   {t("showGroup", { group: row.group })}
                 </Button>
+                <div className="basis-full">
+                  <LeftNext row={row} writable={writable} busy={busy} canContinue={run.canContinue} onOpenBrick={onOpenBrick} onPrepare={onPrepare} />
+                </div>
               </li>
             ))}
           </ul>

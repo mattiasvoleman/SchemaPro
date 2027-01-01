@@ -155,6 +155,10 @@ const LABEL_HOME: Readonly<Record<string, string>> = {
   "Ny körning": "firstSchedule.startNew",
   "Ångra allt": "firstSchedule.undo",
   Tillbaka: "firstSchedule.back",
+  // 3.9, what the panel says before a start and offers after a run (G1), and the button of Generera-sidan the panel's line about Vägra names.
+  "Innan du startar": "firstSchedule.before.title",
+  "Öppna brickan": "firstSchedule.next.openBrick",
+  "Förbered en ny körning med krysset": "firstSchedule.next.prepare",
   Versioner: "timetable.versions",
   "Utgå från ett schema": "generate.startTitle",
 };

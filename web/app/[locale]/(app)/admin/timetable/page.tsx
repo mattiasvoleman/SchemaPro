@@ -570,6 +570,8 @@ export default function TimetablePage() {
   // The förläggningar no lesson stands for (L2e): the grid gives them lanes beside the lessons, and their layer draws them there.
   const placed = useSyncExternalStore(placedCards.subscribe, placedCards.get, () => null);
   const [trayFailed, setTrayFailed] = useState(false);
+  // The brick Lägg ett första schema's panel asks Att lägga to open (G1); `seq` so that the same one can be asked for again.
+  const [trayFocus, setTrayFocus] = useState<{ key: string; groupId: string; seq: number } | null>(null);
   // Lägg ett första schema's panel (F1c): opened by its button, by the empty board's, by a run that is going, or by ?first=1 from Generera's time-out card.
   const [firstOpen, setFirstOpen] = useState(false);
   useEffect(() => {
@@ -1503,7 +1505,11 @@ export default function TimetablePage() {
         {shownYear && !trayFailed ? (
           <DialogLoadBoundary onError={() => setTrayFailed(true)}>
             <Suspense fallback={null}>
-              <TrayHead yearId={shownYear.id} revision={lessonsReadAt} open={trayOpen} onToggle={() => setTrayOpen((open) => !open)} board={{ groupById, subjectById, teacherById, roomName: swapRoomName, rosterIndex, groups: groupFilters, teachers: teacherFilters, rooms: roomFilters, runs: week?.runs }} />
+              <TrayHead yearId={shownYear.id} revision={lessonsReadAt} open={trayOpen} onToggle={() => {
+                  setTrayOpen((open) => !open);
+                  // Opened or closed by its button, Att lägga shows the year, not the brick once asked for (G1).
+                  setTrayFocus(null);
+                }} board={{ groupById, subjectById, teacherById, roomName: swapRoomName, rosterIndex, groups: groupFilters, teachers: teacherFilters, rooms: roomFilters, runs: week?.runs }} />
               <FillHead yearId={shownYear.id} revision={lessonsReadAt} groupById={groupById} subjectById={subjectById} roomName={swapRoomName} writable={!readOnly} guard={directReach.ask} declined={(error) => error instanceof DirectReachDeclined} onApplied={afterFill} onRestored={afterRestore} />
               <FirstScheduleHead yearId={shownYear.id} revision={lessonsReadAt} writable={!readOnly} open={firstOpen} onOpen={() => setFirstOpen(true)} onToggle={() => setFirstOpen((open) => !open)} onBoardChanged={afterSwap} />
             </Suspense>
@@ -1602,6 +1608,10 @@ export default function TimetablePage() {
                 // The board is under the panel's list, often far under it: the class's week is brought into view.
                 boardRef.current?.scrollIntoView({ block: "start" });
               }}
+              onOpenBrick={(brick) => {
+                setTrayOpen(true);
+                setTrayFocus((was) => ({ ...brick, seq: (was?.seq ?? 0) + 1 }));
+              }}
               onClose={() => setFirstOpen(false)}
               guard={directReach.ask}
               onRestored={afterRestore}
@@ -1623,6 +1633,7 @@ export default function TimetablePage() {
               guard={directReach.ask}
               declined={(error) => error instanceof DirectReachDeclined}
               onSwapped={afterSwap}
+              focus={trayFocus}
               onClose={() => setTrayOpen(false)}
             />
           </Suspense>
