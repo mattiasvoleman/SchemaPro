@@ -6095,12 +6095,14 @@
       "reasons": {
         "LESSON": "{count} with a lesson",
         "PASS": "{count} already on a shift",
+        "OTHER_SCHOOL": "{count} at another school then",
         "CLOSED": "{count} with the time closed",
         "AWAY": "{count} away most of the days",
         "LUNCH": "{count} who would lose lunch",
         "RAST": "{count} who would work more than five hours without a break",
         "TRAVEL": "{count} who cannot get there or back in time"
       },
+      "limit": "The first {count} shifts are created. Open the suggestion again for the rest.",
       "create": "{count, plural, one {Create one shift} other {Create # shifts}}",
       "created": "{count, plural, one {One break duty shift was created.} other {# break duty shifts were created.}}",
       "undo": "Undo",
@@ -6109,7 +6111,7 @@
       "keptRow": "{day} {start}–{end}, {area}: {teacher} – {reason, select, HAS_COVER {has a decision on the cover board} other {has been changed since it was created}}",
       "errors": {
         "SUPERVISION_GAP_FILLED": "No shift was created. Row {row} ({area} {start}–{end}) is no longer missing as the suggestion says. The suggestion was fetched again.",
-        "SUPERVISION_PROPOSAL_STALE": "No shift was created. Row {row} ({area} {start}–{end}) no longer works: {reason, select, LESSON {a lesson is in the way} PASS {another shift is in the way} CLOSED {the time is closed} AWAY {the teacher is away most of the days} LUNCH {no lunch would be left} RAST {it makes more than five hours without a break} TRAVEL {the teacher cannot get there or back in time} other {something has changed}}. The suggestion was fetched again.",
+        "SUPERVISION_PROPOSAL_STALE": "No shift was created. Row {row} ({area} {start}–{end}) no longer works: {reason, select, LESSON {a lesson is in the way} PASS {another shift is in the way} OTHER_SCHOOL {the teacher is at another school then} CLOSED {the time is closed} AWAY {the teacher is away most of the days} LUNCH {no lunch would be left} RAST {it makes more than five hours without a break} TRAVEL {the teacher cannot get there or back in time} other {something has changed}}. The suggestion was fetched again.",
         "SUPERVISION_TEACHER_INACTIVE": "No shift was created. One of the teachers has been deactivated. The suggestion was fetched again.",
         "SUPERVISION_SHIFT_CLASH": "No shift was created. Someone else gave the teacher a shift at that time. The suggestion was fetched again.",
         "SUPERVISION_SHIFT_LIMIT": "No shift was created. The school year has reached its largest number of break duty shifts."

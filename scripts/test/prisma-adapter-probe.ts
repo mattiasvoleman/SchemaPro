@@ -161,7 +161,7 @@ import { lessonLogChecks, sweepLessonLogSchool } from './probe-lesson-log';
 import { scheduleActivityChecks, sweepScheduleActivitySchool } from './probe-schemabrytande';
 import { scheduleActivityPublicationChecks, sweepScheduleActivityPublicationSchools } from './probe-schemabrytande-publication';
 import { examChecks, sweepExamSchool } from './probe-prov';
-import { rastvaktChecks, sweepRastvaktSchool } from './probe-rastvakt';
+import { rastvaktChecks, rastvaktProposalChecks, sweepRastvaktSchool } from './probe-rastvakt';
 import { coverRequestsChecks, sweepCoverRequestsSchool } from './probe-cover-requests';
 import { krislageChecks, sweepKrislageSchool } from './probe-krislage';
 import { kvittensChecks, sweepKvittensSchool } from './probe-kvittens';
@@ -6590,6 +6590,7 @@ async function runChecks(
   await scheduleActivityPublicationChecks(owner, api, MARKER, check);
   await examChecks(owner, api, MARKER, check);
   await rastvaktChecks(owner, api, MARKER, check);
+  await rastvaktProposalChecks(owner, api, MARKER, check);
   await tenantKeyChecks(owner, api, MARKER, check);
   await coverRequestsChecks(owner, api, MARKER, check);
   await krislageChecks(owner, api, MARKER, check);

@@ -7,6 +7,7 @@ import { parseDateString, parseTimeString, toWallClock, todayInZone, zonedTimeTo
 import { lockTeachersTogether } from '../cover/cover-decisions';
 import { schoolTimezone } from '../cover/cover-context';
 import { PrismaService } from '../database/prisma.service';
+import { readOtherSchoolHolds } from '../optimization/other-school-holds';
 import { readYearBoundsForShare } from '../resources/academic-year-bounds';
 import { postOn } from '../staffing/employment-periods';
 import { lockStaffRow } from '../staffing/staff-lock';
@@ -60,6 +61,7 @@ export const SUPERVISION_PROPOSAL_STALE = 'SUPERVISION_PROPOSAL_STALE';
 const asDay = (value: Date) => value.toISOString().slice(0, 10);
 const dayOrNull = (value: Date | null) => (value === null ? null : asDay(value));
 const minutesOfTime = (value: Date) => value.getUTCHours() * 60 + value.getUTCMinutes();
+const minutesOfClock = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
 const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const addDays = (day: string, days: number) => asDay(new Date(parseDateString(day).getTime() + days * DAY_MS));
@@ -315,9 +317,25 @@ async function readBasis(tx: PrismaClient, schoolId: string, academicYearId: str
       engagements.push({ ...span, kind: 'CLOSED', from: year.startDate, to: year.endDate });
       continue;
     }
-    engagements.push({ ...span, kind: 'DUTY', from, to });
+    engagements.push({ ...span, kind: duty.kind === 'RASTVAKT' ? 'RASTVAKT' : 'DUTY', from, to });
     if (from > year.startDate) engagements.push({ ...span, kind: 'CLOSED', from: year.startDate, to: addDays(from, -1) });
     if (to < year.endDate) engagements.push({ ...span, kind: 'CLOSED', from: addDays(to, 1), to: year.endDate });
+  }
+
+  // A shared teacher's time at another school of the huvudman, the walk there and back included: the times and nothing more. Nothing for a school that shares nobody.
+  for (const hold of (await readOtherSchoolHolds(tx, academicYearId, schoolId)).holds) {
+    if (hold.resourceKind !== 'TEACHER' || !ids.has(hold.resourceId)) continue;
+    engagements.push({
+      teacherId: hold.resourceId,
+      kind: 'ELSEWHERE',
+      dayOfWeek: hold.dayOfWeek,
+      start: minutesOfClock(hold.startTime),
+      end: minutesOfClock(hold.endTime),
+      from: year.startDate,
+      to: year.endDate,
+      weeks: 'ALL_WEEKS',
+      siteId: null,
+    });
   }
 
   const covers: CoverBooking[] = (

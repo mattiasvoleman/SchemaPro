@@ -63,6 +63,28 @@ describe('refusalOf: who may never take a pass', () => {
     expect(refusal(pass, [has('LESSON', '09:00', '10:00'), has('LESSON', '10:20', '11:00')])).toBeNull();
   });
 
+  it('refuses a time at another school of the huvudman, and counts it as work', () => {
+    expect(refusal(pass, [has('ELSEWHERE', '10:10', '11:00')])).toBe('OTHER_SCHOOL');
+    expect(refusal(pass, [has('ELSEWHERE', '10:10', '11:00'), has('LESSON', '09:00', '10:10')])).toBe('LESSON');
+    expect(refusal(gap('12:00', '12:21'), [has('ELSEWHERE', '07:20', '11:59')])).toBe('RAST');
+  });
+
+  it('takes a pass within the uppdrag Rastvakt’s own time, which is work and takes no lunch from it', () => {
+    expect(refusal(pass, [has('RASTVAKT', '09:30', '10:30')])).toBeNull();
+    expect(refusal(pass, [has('RASTVAKT', '10:00', '10:20')])).toBeNull();
+    // It does not fit within it: stopped as by any other set time.
+    expect(refusal(pass, [has('RASTVAKT', '10:05', '11:00')])).toBe('CLOSED');
+    expect(refusal(pass, [has('RASTVAKT', '09:00', '10:15')])).toBe('CLOSED');
+    // Everything else in the way still counts.
+    expect(refusal(pass, [has('RASTVAKT', '09:30', '10:30'), has('LESSON', '10:00', '11:00')])).toBe('LESSON');
+    // The whole lunch window set aside for rastvakt: the pass inside it takes no lunch, and the same time outside it does.
+    const lunchtime = gap('11:30', '12:00');
+    expect(refusal(lunchtime, [has('RASTVAKT', '11:00', '12:30')], { lunch: LUNCH })).toBeNull();
+    expect(refusal(gap('12:00', '12:30'), [has('RASTVAKT', '11:00', '12:00'), has('LESSON', '12:30', '13:00')], { lunch: LUNCH })).toBe('LUNCH');
+    // Work all the same: five hours and a pass in it.
+    expect(refusal(gap('12:00', '12:21'), [has('RASTVAKT', '07:20', '12:30')])).toBe('RAST');
+  });
+
   it('counts only what is there on a date the pass runs', () => {
     expect(refusal(pass, [has('LESSON', '10:00', '11:00', { from: '2027-02-01' })])).toBeNull();
     expect(refusal(pass, [has('LESSON', '10:00', '11:00', { to: '2027-01-03' })])).toBeNull();
@@ -203,7 +225,8 @@ function may(wanted: ProposalGap, teacherId: string, engagements: readonly Engag
   const dates = weekdays(wanted.from, wanted.to);
   const there = (entry: Engagement, date: string) => entry.from <= date && entry.to >= date;
   const share = (start: number, end: number) => start < wanted.end && end > wanted.start;
-  if (own.some((entry) => share(entry.start, entry.end) && dates.some((date) => there(entry, date)))) return false;
+  const setAside = (entry: Engagement) => entry.kind === 'RASTVAKT' && entry.start <= wanted.start && entry.end >= wanted.end;
+  if (own.some((entry) => !setAside(entry) && share(entry.start, entry.end) && dates.some((date) => there(entry, date)))) return false;
   if (all.covers.some((cover) => cover.teacherId === teacherId && wanted.days.includes(cover.date) && share(cover.start, cover.end))) return false;
   const gone = wanted.days.filter((date) => all.away.some((entry) => entry.teacherId === teacherId && entry.date === date && share(entry.start, entry.end)));
   if (gone.length > wanted.days.length / 2) return false;
@@ -213,9 +236,10 @@ function may(wanted: ProposalGap, teacherId: string, engagements: readonly Engag
       const today = own.filter((entry) => there(entry, date) && (entry.weeks === 'ALL_WEEKS' || entry.weeks === parity));
       const busy = Array<boolean>(DAY).fill(false);
       const work = Array<boolean>(DAY).fill(false);
-      for (const entry of [...today, { start: wanted.start, end: wanted.end, kind: 'PASS' }]) {
+      for (const entry of [...today, { start: wanted.start, end: wanted.end, kind: 'PASS' as const }]) {
+        const aside = entry.kind === 'RASTVAKT' && entry.start <= wanted.start && entry.end >= wanted.end;
         for (let minute = entry.start; minute < entry.end; minute += 1) {
-          busy[minute] = true;
+          if (!aside) busy[minute] = true;
           if (entry.kind !== 'CLOSED') work[minute] = true;
         }
       }
@@ -294,7 +318,7 @@ function school(seed: number): ProposalInput {
       });
     }),
     engagements: many(16, () =>
-      has(pick(['LESSON', 'LESSON', 'PASS', 'DUTY', 'CLOSED'] as const), '09:00', '10:00', {
+      has(pick(['LESSON', 'LESSON', 'PASS', 'ELSEWHERE', 'DUTY', 'RASTVAKT', 'RASTVAKT', 'CLOSED'] as const), '09:00', '10:00', {
         ...span(next() < 0.15 ? 300 : 90),
         teacherId: pick(ids),
         dayOfWeek: 1,

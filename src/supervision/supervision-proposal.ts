@@ -6,8 +6,8 @@
  * pass by hand.
  *
  * NEVER a teacher who teaches then, has another pass (their own or a vikarie's),
- * has closed the time, is away for more than half of the days the pass still
- * has, would lose the last whole lunch in the school's window, would work more
+ * is at another school of the huvudman, has closed the time, is away for more
+ * than half of the days the pass still has, would lose the last whole lunch in the school's window, would work more
  * than five hours without half an hour's rast, or cannot walk there from the
  * lesson before or to the lesson after.
  *
@@ -15,6 +15,9 @@
  * even weeks, are never in the same day, so lunch, the rast and the walk are
  * asked of each stretch of dates and each parity on its own. Overlap is asked of
  * any week: a pass runs every week.
+ *
+ * THE UPPDRAG RASTVAKT'S OWN FIXED TIME is set aside for this: it is work, but a
+ * pass that fits within it is not stopped by it, and it takes no lunch from it.
  *
  * EVENLY: a teacher with the uppdrag Rastvakt, the most left of its ram first.
  * A school with no such uppdrag: every teacher, the fewest rastvakt minutes for
@@ -33,8 +36,11 @@ export type Weeks = 'ALL_WEEKS' | 'ODD_WEEKS' | 'EVEN_WEEKS';
 /** Minutes of one weekday a teacher is somewhere, between two dates (both included). */
 export interface Engagement {
   teacherId: string;
-  /** LESSON, PASS and DUTY are work; CLOSED is a closed time with no uppdrag behind it. */
-  kind: 'LESSON' | 'PASS' | 'DUTY' | 'CLOSED';
+  /**
+   * All but CLOSED, a closed time with no uppdrag behind it, are work. RASTVAKT is the uppdrag Rastvakt's fixed time; ELSEWHERE a shared teacher's time at
+   * another school of the huvudman, the walk there and back included.
+   */
+  kind: 'LESSON' | 'PASS' | 'ELSEWHERE' | 'DUTY' | 'RASTVAKT' | 'CLOSED';
   dayOfWeek: number;
   start: number;
   end: number;
@@ -95,7 +101,7 @@ export interface LunchWindow {
   minutes: number;
 }
 
-export type Refusal = 'LESSON' | 'PASS' | 'CLOSED' | 'AWAY' | 'LUNCH' | 'RAST' | 'TRAVEL';
+export type Refusal = 'LESSON' | 'PASS' | 'OTHER_SCHOOL' | 'CLOSED' | 'AWAY' | 'LUNCH' | 'RAST' | 'TRAVEL';
 
 export interface ProposedPass<G extends ProposalGap = ProposalGap> {
   gap: G;
@@ -246,11 +252,15 @@ export function refusalOf(
   input: Pick<ProposalInput, 'covers' | 'away' | 'lunch' | 'travel'>,
 ): Refusal | null {
   const running = held.filter((entry) => meetsAPassDate(gap, entry));
-  const overlapping = running.filter((entry) => meets(entry.start, entry.end, gap.start, gap.end));
+  // The uppdrag Rastvakt's time that the pass fits within: where the pass sits, not something in its way.
+  const setAside = (entry: Engagement) => entry.kind === 'RASTVAKT' && entry.start <= gap.start && entry.end >= gap.end;
+  const overlapping = running.filter((entry) => !setAside(entry) && meets(entry.start, entry.end, gap.start, gap.end));
   for (const [kind, refusal] of [
     ['LESSON', 'LESSON'],
     ['PASS', 'PASS'],
+    ['ELSEWHERE', 'OTHER_SCHOOL'],
     ['DUTY', 'CLOSED'],
+    ['RASTVAKT', 'CLOSED'],
     ['CLOSED', 'CLOSED'],
   ] as const) {
     if (overlapping.some((entry) => entry.kind === kind)) return refusal;
@@ -273,7 +283,7 @@ export function refusalOf(
     for (const parity of parities) {
       const day: Stop[] = running
         .filter((entry) => entry.from <= date && entry.to >= date && (entry.weeks === 'ALL_WEEKS' || entry.weeks === parity))
-        .map((entry) => ({ start: entry.start, end: entry.end, work: entry.kind !== 'CLOSED', blocks: true, siteId: entry.siteId }));
+        .map((entry) => ({ start: entry.start, end: entry.end, work: entry.kind !== 'CLOSED', blocks: !setAside(entry), siteId: entry.siteId }));
       if (inLunch && !lunchLeft([...day, pass], input.lunch!)) return 'LUNCH';
       if (stretchAround([...day, pass], gap.start, gap.end) > STRETCH_LIMIT_MINUTES) return 'RAST';
       if (!canWalk(day, gap, input.travel)) return 'TRAVEL';

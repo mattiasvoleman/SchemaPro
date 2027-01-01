@@ -164,6 +164,36 @@ describe("ProposalPanel", () => {
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
+  it("keeps what was unticked after a refused batch, also where another teacher is proposed for it", async () => {
+    server.get.mockResolvedValueOnce(PROPOSAL).mockResolvedValue({ ...PROPOSAL, shifts: [row("anna", 1), row("cia", 2)] });
+    server.post
+      .mockRejectedValueOnce(new ApiError(409, "Rad 1…", "SUPERVISION_PROPOSAL_STALE", { row: 1, area: "Skolgården", start: "10:00", end: "10:20", reason: "LESSON" }))
+      .mockResolvedValueOnce({ shifts: [created("new-1", "anna", 1)] });
+    const user = userEvent.setup();
+    render(<Harness />);
+    const box = await dialog();
+    await user.click(await within(box).findByRole("checkbox", { name: /Bo Ek/ }));
+    await user.click(within(box).getByRole("button", { name: "Skapa ett pass" }));
+    expect(await within(box).findByRole("checkbox", { name: /cia/ })).not.toBeChecked();
+    await waitFor(() => expect(within(box).getByRole("button", { name: "Skapa ett pass" })).toBeEnabled());
+    await user.click(within(box).getByRole("button", { name: "Skapa ett pass" }));
+    expect(server.post.mock.calls[1]![1].shifts.map((shift: { userId: string }) => shift.userId)).toEqual(["anna"]);
+  });
+
+  it("creates 300 at a time and says so", async () => {
+    // Two places in each stretch: the keys tell them apart.
+    const many = Array.from({ length: 302 }, (_, index) => row(`t${index}`, 1, { startTime: `${String(Math.floor(index / 2)).padStart(4, "0")}` }));
+    server.get.mockResolvedValue({ basis: "ALL_TEACHERS", shifts: many, unfilled: [] });
+    server.post.mockResolvedValueOnce({ shifts: [created("new-1", "anna", 1)] });
+    const user = userEvent.setup();
+    render(<Harness />);
+    const box = await dialog();
+    expect(await within(box).findByText("De första 300 passen skapas. Öppna förslaget igen för resten.")).toBeInTheDocument();
+    await user.click(within(box).getByRole("button", { name: "Skapa 300 pass" }));
+    const sent = server.post.mock.calls[0]![1].shifts as { userId: string }[];
+    expect([sent.length, sent[0]!.userId, sent[299]!.userId]).toEqual([300, "t0", "t299"]);
+  });
+
   it("takes back what it made, sends each pass as it was made, and names the ones that stayed", async () => {
     server.post
       .mockResolvedValueOnce({ shifts: [created("new-1", "anna", 1), created("new-2", "bo", 2)] })

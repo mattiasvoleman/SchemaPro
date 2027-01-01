@@ -104,8 +104,13 @@ describe('SupervisionProposalService', () => {
   let rotaRows: unknown[];
   /** Every raw statement and write in the order they were sent, by a short name. */
   let sent: string[];
+  /** The huvudman's other schools, and a shared teacher's lessons there. */
+  let siblings: unknown[];
+  let elsewhere: unknown[];
 
   beforeEach(() => {
+    siblings = [];
+    elsewhere = [];
     tx = createTxMock();
     service = new SupervisionProposalService(createPrismaMock(tx) as unknown as PrismaService);
     rotaRows = [rota()];
@@ -115,6 +120,8 @@ describe('SupervisionProposalService', () => {
       if (text.includes('FROM "SupervisionAreas"')) return Promise.resolve((sent.push('rota'), rotaRows));
       if (text.includes('FROM "AcademicYears"')) return Promise.resolve((sent.push('year for share'), [YEAR]));
       if (text.includes('FOR NO KEY UPDATE')) return Promise.resolve((sent.push('staff row'), [{ role: 'TEACHER' }]));
+      if (text.includes('app.sibling_schools()')) return Promise.resolve(siblings);
+      if (text.includes('app.shared_teacher_busy(')) return Promise.resolve(elsewhere);
       return Promise.reject(new Error(`unexpected statement ${text}`));
     });
     tx.$executeRaw.mockImplementation((first: TemplateStringsArray | { strings: string[] }) => {
@@ -124,6 +131,7 @@ describe('SupervisionProposalService', () => {
       return Promise.resolve(1);
     });
     tx.academicYear.findUnique.mockResolvedValue({ ...YEAR, gradeNumbering: null });
+    tx.roomLoan.findMany.mockResolvedValue([]);
     tx.rast.findMany.mockResolvedValue([
       { name: 'Förmiddagsrast', minGradeLevel: 0, maxGradeLevel: 6, dayOfWeek: 1, startTime: time('10:00'), endTime: time('10:20') },
     ]);
@@ -209,6 +217,41 @@ describe('SupervisionProposalService', () => {
 
       tx.teacherDuty.findMany.mockResolvedValue([duty(ANNA, { validTo: day('2026-12-31'), slots: [{ availabilityConstraintId: 'slot' }] })]);
       expect((await propose()).shifts).toEqual([expect.objectContaining({ userId: ANNA })]);
+    });
+
+    it('proposes nobody who is at another school of the huvudman then, and reads no other school’s times where there is none', async () => {
+      expect((await propose()).shifts).toHaveLength(1);
+      siblings = [{ school_id: 'other', name: 'Grannskolan' }];
+      elsewhere = [
+        {
+          teacher_id: ANNA,
+          school_id: 'other',
+          day_of_week: 1,
+          start_time: time('09:00'),
+          end_time: time('10:00'),
+          recurrence: 'ALL_WEEKS',
+          start_date: YEAR.startDate,
+          end_date: YEAR.endDate,
+          // The walk back keeps them until 10.15.
+          travel_minutes: 15,
+        },
+      ];
+      const result = await propose();
+      expect(result.unfilled).toEqual([expect.objectContaining({ reasons: { OTHER_SCHOOL: 1 } })]);
+      // The times only: nothing of the other school is in the answer.
+      expect(JSON.stringify(result)).not.toContain('Grannskolan');
+      expect((await refused(batch(row(ANNA)))).params).toMatchObject({ reason: 'OTHER_SCHOOL' });
+      expect(tx.supervisionShift.create).not.toHaveBeenCalled();
+    });
+
+    it('proposes within the uppdrag Rastvakt’s own fixed time', async () => {
+      tx.availabilityConstraint.findMany.mockResolvedValue([closed(ANNA, '09:50', '10:30', { id: 'slot' })]);
+      tx.teacherDuty.findMany.mockResolvedValue([duty(ANNA, { kind: 'RASTVAKT', slots: [{ availabilityConstraintId: 'slot' }] })]);
+      expect((await propose()).shifts).toEqual([expect.objectContaining({ userId: ANNA })]);
+      expect((await batch(row(ANNA))).shifts).toHaveLength(1);
+      // Any other uppdrag's time stops the pass.
+      tx.teacherDuty.findMany.mockResolvedValue([duty(ANNA, { slots: [{ availabilityConstraintId: 'slot' }] })]);
+      expect((await propose()).unfilled).toEqual([expect.objectContaining({ reasons: { CLOSED: 1 } })]);
     });
 
     it('asks only the teachers with the uppdrag Rastvakt, and says what was left of the ram', async () => {

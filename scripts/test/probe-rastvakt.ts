@@ -36,6 +36,17 @@
  *         absence is on the board for Ångra and relieves nobody in the
  *         week, and an undo tells them it is off.
  *
+ * Föreslå rastvakter (G4), in a second school of its own (slug
+ * <marker>-rastvaktforslag), read and written by an administrator with the
+ * Schemaläggare profile, who writes Planering:
+ *
+ *   rv-f  the proposal is read through the adapter and writes nothing;
+ *   rv-g  the batch writes every row, and the proposal then finds no gap;
+ *   rv-h  one row that no longer works writes none of them;
+ *   rv-i  Ångra removes what stands as it was made, and keeps a changed pass
+ *         and one the vikarietavla has decided about;
+ *   rv-j  a teacher's batch and Ångra write nothing.
+ *
  * And in rv-a, the dates a pass is stored with are on its weekday: a typed
  * Friday Till is the Wednesday before, a Tuesday Från the Wednesday after.
  *
@@ -63,6 +74,7 @@ import {
   SUPERVISION_TEACHER_INACTIVE,
   SupervisionService,
 } from '../../src/supervision/supervision.service';
+import { SUPERVISION_PROPOSAL_STALE, SupervisionProposalService } from '../../src/supervision/supervision-proposal.service';
 import type { SupabaseAdminService } from '../../src/users/supabase-admin.service';
 import { UsersService } from '../../src/users/users.service';
 import { ahead } from './year-ahead';
@@ -73,8 +85,10 @@ export function rastvaktSlug(marker: string): string {
   return `${marker}-rastvakt`;
 }
 
+const proposalSlug = (marker: string) => `${marker}-rastvaktforslag`;
+
 export async function sweepRastvaktSchool(owner: Client, marker: string): Promise<void> {
-  await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [rastvaktSlug(marker)]);
+  await owner.query(`DELETE FROM "Schools" WHERE slug = ANY($1::text[])`, [[rastvaktSlug(marker), proposalSlug(marker)]]);
 }
 
 /** The 409's body, whatever Nest wrapped it in. */
@@ -371,5 +385,150 @@ export async function rastvaktChecks(owner: Client, api: PrismaService, marker: 
     });
   } finally {
     await sweepRastvaktSchool(owner, marker);
+  }
+}
+
+export async function rastvaktProposalChecks(owner: Client, api: PrismaService, marker: string, check: Check): Promise<void> {
+  await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [proposalSlug(marker)]);
+  const one = async <T extends object>(sql: string, params: unknown[] = []): Promise<T> => (await owner.query<T>(sql, params)).rows[0]!;
+  try {
+    const s = (
+      await one<{ id: string }>(
+        `INSERT INTO "Schools" (name, slug, timezone, "updatedAt") VALUES ($1, $2, 'Europe/Stockholm', now()) RETURNING id`,
+        [`${marker} rastvaktsförslag`, proposalSlug(marker)],
+      )
+    ).id;
+    const year = (
+      await one<{ id: string }>(
+        `INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt")
+         VALUES ($1, 'Rv förslag 2030/31', $2::date, $3::date, true, now()) RETURNING id`,
+        [s, ahead('2030-08-19'), ahead('2031-06-13')],
+      )
+    ).id;
+    const person = async (role: string, label: string, adminProfile: string | null = null) => {
+      const authId = randomUUID();
+      const row = await one<{ id: string }>(
+        `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt")
+         VALUES ($1, $2, $3, 'Probe', $4::"UserRole", $5::"AdminProfile", $6, true, now()) RETURNING id`,
+        [s, `${marker}-rastvaktforslag-${label}@example.invalid`, label, role, adminProfile, authId],
+      );
+      return { id: row.id, authId };
+    };
+    // One class, so that somebody is out at the rast, and one guard wanted on the yard every day.
+    const group = (
+      await one<{ id: string }>(
+        `INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "gradeLevel", kind, "updatedAt")
+         VALUES ($1, $2, 'Rv 5A', 5, 'CLASS', now()) RETURNING id`,
+        [s, year],
+      )
+    ).id;
+    const subject = (
+      await one<{ id: string }>(`INSERT INTO "Subjects" ("schoolId", name, "updatedAt") VALUES ($1, 'Rv idrott', now()) RETURNING id`, [s])
+    ).id;
+    await owner.query(
+      `INSERT INTO "Rasts" ("schoolId", name, "minGradeLevel", "maxGradeLevel", "startTime", "endTime", "updatedAt")
+       VALUES ($1, 'Rv förmiddagsrast', 0, 12, '10:00', '10:20', now())`,
+      [s],
+    );
+    const admin = await person('SCHOOL_ADMIN', 'admin', 'SCHEMALAGGARE');
+    const anna = await person('TEACHER', 'anna');
+    const bo = await person('TEACHER', 'bo');
+    const asAdmin: AuthenticatedUser = { authId: admin.authId, role: Role.SCHOOL_ADMIN, userId: admin.id, schoolId: s, channel: 'WEB', adminProfile: 'SCHEMALAGGARE' };
+    const asAnna: AuthenticatedUser = { authId: anna.authId, role: Role.TEACHER, userId: anna.id, schoolId: s, channel: 'APP' };
+    await new SupervisionService(api).createArea({ name: 'Rv Gården', duringLunch: false }, asAdmin);
+    const proposals = new SupervisionProposalService(api);
+
+    const passes = async (): Promise<number> =>
+      (await one<{ n: number }>(`SELECT count(*)::int AS n FROM "SupervisionShifts" WHERE "schoolId" = $1`, [s])).n;
+    /** The rows of a proposal as the dialog sends them back. */
+    const rowsOf = async () =>
+      (await proposals.proposal(year, asAdmin)).shifts.map(({ areaId, userId, dayOfWeek, startTime, endTime, validFrom, validTo }) => ({
+        areaId,
+        userId,
+        dayOfWeek,
+        startTime,
+        endTime,
+        validFrom,
+        validTo,
+      }));
+    const made = async (shifts: Awaited<ReturnType<typeof rowsOf>>) =>
+      (await proposals.createBatch({ academicYearId: year, shifts }, asAdmin)).shifts.map(
+        ({ id, areaId, userId, dayOfWeek, startTime, endTime, validFrom, validTo }) => ({ id, areaId, userId, dayOfWeek, startTime, endTime, validFrom, validTo }),
+      );
+
+    let rows: Awaited<ReturnType<typeof rowsOf>> = [];
+    await check('(rv-f) the proposal is read by an administrator with Planering through the adapter, and writes nothing', async () => {
+      rows = await rowsOf();
+      // Monday to Friday, shared evenly: the name decides between equals.
+      assert.deepEqual(
+        rows.map((row) => [row.dayOfWeek, row.userId, row.startTime, row.endTime]),
+        [1, 2, 3, 4, 5].map((day) => [day, day % 2 === 1 ? anna.id : bo.id, '10:00', '10:20']),
+      );
+      assert.equal(await passes(), 0);
+    });
+
+    await check('(rv-g) the batch writes every row under the same locks as a pass by hand, and no gap is left', async () => {
+      const shifts = await made(rows);
+      assert.equal(shifts.length, 5);
+      assert.equal(await passes(), 5);
+      assert.deepEqual(await rowsOf(), []);
+      const undone = await proposals.undoBatch({ shifts }, asAdmin);
+      assert.deepEqual([undone.removed.length, undone.kept], [5, []]);
+      assert.equal(await passes(), 0);
+    });
+
+    await check('(rv-h) one row that no longer works writes none of the batch', async () => {
+      const third = rows[2]!;
+      await owner.query(
+        `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, $6, '10:00', '11:00', now())`,
+        [s, year, subject, group, third.userId, third.dayOfWeek],
+      );
+      await assert.rejects(made(rows), (error: unknown) => codeOf(error) === SUPERVISION_PROPOSAL_STALE);
+      assert.equal(await passes(), 0);
+      await owner.query(`DELETE FROM "MasterLessons" WHERE "schoolId" = $1`, [s]);
+    });
+
+    await check('(rv-i) Ångra removes what stands as made, and keeps a changed pass and one the vikarietavla has decided about', async () => {
+      const shifts = await made(rows);
+      const [changed, decided] = [shifts[0]!, shifts[1]!];
+      await owner.query(`UPDATE "SupervisionShifts" SET note = 'Rv ändrat' WHERE id = $1`, [changed.id]);
+      const absence = (
+        await one<{ id: string }>(
+          `INSERT INTO "TeacherAbsences" ("schoolId", "userId", "startsAt", "endsAt")
+           VALUES ($1, $2, $3::date, $3::date + 1) RETURNING id`,
+          [s, decided.userId, ahead('2030-09-03')],
+        )
+      ).id;
+      await owner.query(
+        `INSERT INTO "SupervisionCovers" ("schoolId", "shiftId", "date", "areaId", "startsAt", "endsAt", "absenceId", "absentTeacherId", "decision")
+         VALUES ($1, $2, $3::date, $4, $3::date + time '08:00', $3::date + time '08:20', $5, $6, 'NO_COVER')`,
+        [s, decided.id, ahead('2030-09-03'), decided.areaId, absence, decided.userId],
+      );
+      const undone = await proposals.undoBatch({ shifts }, asAdmin);
+      assert.deepEqual(undone.kept, [
+        { id: changed.id, reason: 'CHANGED' },
+        { id: decided.id, reason: 'HAS_COVER' },
+      ]);
+      assert.equal(undone.removed.length, 3);
+      assert.equal(await passes(), 2);
+    });
+
+    await check('(rv-j) a teacher’s batch and Ångra write nothing', async () => {
+      const held = (
+        await owner.query<{ id: string; areaId: string; userId: string; dayOfWeek: number }>(
+          `SELECT id, "areaId", "userId", "dayOfWeek" FROM "SupervisionShifts" WHERE "schoolId" = $1 ORDER BY "dayOfWeek"`,
+          [s],
+        )
+      ).rows.map((row) => ({ ...row, startTime: '10:00', endTime: '10:20', validFrom: null, validTo: null }));
+      const open = await rowsOf();
+      assert.ok(open.length > 0);
+      await assert.rejects(proposals.createBatch({ academicYearId: year, shifts: open }, asAnna));
+      // The guard refuses at the door (403); under it, row security lets no row of theirs go.
+      await proposals.undoBatch({ shifts: held }, asAnna).catch(() => undefined);
+      assert.equal(await passes(), 2);
+    });
+  } finally {
+    await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [proposalSlug(marker)]);
   }
 }

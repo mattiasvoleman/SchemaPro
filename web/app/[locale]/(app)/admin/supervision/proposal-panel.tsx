@@ -38,7 +38,7 @@ export interface ProposedShift {
   ramLeft: number | null;
 }
 
-export type Reason = "LESSON" | "PASS" | "CLOSED" | "AWAY" | "LUNCH" | "RAST" | "TRAVEL";
+export type Reason = "LESSON" | "PASS" | "OTHER_SCHOOL" | "CLOSED" | "AWAY" | "LUNCH" | "RAST" | "TRAVEL";
 
 export interface Proposal {
   basis: "UPPDRAG" | "ALL_TEACHERS";
@@ -69,9 +69,24 @@ interface ProposalPanelProps {
   dayName: (day: number) => string;
 }
 
-const REASONS: readonly Reason[] = ["LESSON", "PASS", "CLOSED", "AWAY", "LUNCH", "RAST", "TRAVEL"];
+const REASONS: readonly Reason[] = ["LESSON", "PASS", "OTHER_SCHOOL", "CLOSED", "AWAY", "LUNCH", "RAST", "TRAVEL"];
 
-const keyOf = (row: ProposedShift) => `${row.areaId}|${row.dayOfWeek}|${row.startTime}|${row.from}|${row.userId}`;
+/** The gateway takes this many passes in one batch (MAX_BATCH_SHIFTS). */
+const BATCH_LIMIT = 300;
+
+/**
+ * Each row's key: its place in the schedule, and which of that stretch's places it is. Not the teacher: a pass unticked stays unticked when the proposal is
+ * worked out anew with somebody else in it.
+ */
+function keysOf(rows: readonly ProposedShift[]): string[] {
+  const seen = new Map<string, number>();
+  return rows.map((row) => {
+    const stretch = `${row.areaId}|${row.dayOfWeek}|${row.startTime}|${row.from}`;
+    const place = seen.get(stretch) ?? 0;
+    seen.set(stretch, place + 1);
+    return `${stretch}|${place}`;
+  });
+}
 
 export function ProposalPanel({ yearId, open, onOpenChange, nameOf, areaName, dayName }: ProposalPanelProps) {
   const t = useTranslations("supervision.proposal");
@@ -94,7 +109,9 @@ export function ProposalPanel({ yearId, open, onOpenChange, nameOf, areaName, da
     queryFn: () => api.get<Proposal>(`/api/v1/supervision-proposal?academicYearId=${encodeURIComponent(yearId)}`),
   });
   const proposal = query.data;
-  const kept = proposal?.shifts.filter((row) => !unticked.has(keyOf(row))) ?? [];
+  const keys = keysOf(proposal?.shifts ?? []);
+  const kept = proposal?.shifts.filter((_, index) => !unticked.has(keys[index]!)) ?? [];
+  const sending = kept.slice(0, BATCH_LIMIT);
 
   const create = useMutation({
     mutationFn: (rows: ProposedShift[]) =>
@@ -135,7 +152,7 @@ export function ProposalPanel({ yearId, open, onOpenChange, nameOf, areaName, da
   const submit = async () => {
     setRefusal(null);
     try {
-      const result = await create.mutateAsync(kept);
+      const result = await create.mutateAsync(sending);
       toast.success(t("created", { count: result.shifts.length }));
       setMade(result.shifts);
       setUndone(null);
@@ -143,8 +160,7 @@ export function ProposalPanel({ yearId, open, onOpenChange, nameOf, areaName, da
       onOpenChange(false);
     } catch (error) {
       setRefusal(errorText(error));
-      // Nothing was written: the answer to show is the one of the schedule as it is now.
-      setUnticked(new Set());
+      // Nothing was written: the answer to show is the one of the schedule as it is now. What was unticked stays so.
       void query.refetch();
     }
     await invalidate();
@@ -246,8 +262,8 @@ export function ProposalPanel({ yearId, open, onOpenChange, nameOf, areaName, da
               <p className="text-muted-foreground">{t("rules")}</p>
               {proposal.shifts.length > 0 ? (
                 <ul className="divide-y rounded-md border" aria-label={t("rows")}>
-                  {proposal.shifts.map((row) => {
-                    const key = keyOf(row);
+                  {proposal.shifts.map((row, index) => {
+                    const key = keys[index]!;
                     return (
                       <li key={key}>
                         <label className="flex items-start gap-3 px-3 py-2">
@@ -294,12 +310,14 @@ export function ProposalPanel({ yearId, open, onOpenChange, nameOf, areaName, da
             </div>
           )}
 
+          {kept.length > BATCH_LIMIT ? <p className="text-sm font-medium">{t("limit", { count: BATCH_LIMIT })}</p> : null}
+
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               {tCommon("cancel")}
             </Button>
-            <Button type="button" data-writes="PLANERING" disabled={kept.length === 0 || create.isPending || query.isFetching} onClick={submit}>
-              {t("create", { count: kept.length })}
+            <Button type="button" data-writes="PLANERING" disabled={sending.length === 0 || create.isPending || query.isFetching} onClick={submit}>
+              {t("create", { count: sending.length })}
             </Button>
           </DialogFooter>
         </DialogContent>
