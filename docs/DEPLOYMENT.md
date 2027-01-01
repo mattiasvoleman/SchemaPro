@@ -10314,6 +10314,30 @@ The migration stays. Revert the code of the merge (`student-attendance.service.t
 
 `src/attendance/student-attendance.service.spec.ts` and `test/student-attendance.e2e-spec.ts`. On a real database: section 690 of `scripts/test/rls-policies.sql` (who gets what, the 200 latest and their order, PostgREST's role) with sections 126 and 127, and `scripts/test/probe-elevens-narvaro.ts`, run by the adapter probe.
 
+## 80. The school's telephone and e-mail
+
+Migration `20270501090000_skolans_telefon_och_epost`.
+
+### 80.1 The rule
+
+`SchoolContacts` holds at most one row per school: the number absence is reported to, the office's number and the school's address. Each may be empty. They are the school's and no person's, and the form says so. Everyone signed in at the school reads them (`GET /api/v1/school-contact`); an administrator with Drift writes them (`PUT`, on *Skolans dag*), and the database asks the same and stamps who and when. No read or write of them is in the read log: they name nobody.
+
+The web shows them last on every page of a pupil's and a guardian's, in the same place on each (the layouts of `/student` and `/guardian`, and for those two roles of `/notifications` and `/calendar-feed`). One number for both is said once, as the school's telephone that also takes absence reports. A field that is empty is not shown, and with nothing filled in there is no line.
+
+### 80.2 Order and rollback
+
+Apply the migration before merging: the API of the merge reads the table. The running API reads none of it. The migration waits at most 30 s for `Schools` and `Users` without queueing for them; if it gives up, run `prisma migrate resolve --rolled-back 20270501090000_skolans_telefon_och_epost` and deploy again. Rollback: revert the merge and leave the table.
+
+### 80.3 What is not done
+
+- No number per unit of a school, and no opening hours.
+- The sign-in pages show no number: no school is known there.
+- The app does not show them.
+
+### 80.4 Tests
+
+`src/school-contact/*.spec.ts`, `web/lib/school-contact.contract.test.ts`, `web/components/school-contact-line.test.tsx` and the card's own test. On a real database: section 710 of `scripts/test/rls-owner-checks.sql` (who reads and who writes, the stamp, the rule for a number and an address, PostgREST's roles), with the profile matrix in section 116 of `rls-policies.sql`.
+
 ## 83. A pupil sees their whole läsår of attendance
 
 Migration `20270505090000_elevens_narvaro_for_en_period`.
