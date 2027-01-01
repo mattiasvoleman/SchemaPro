@@ -24,7 +24,9 @@ vi.mock("next-intl", () => ({
   useTranslations: (namespace: string) => createTranslator({ locale: "sv", messages: sv, namespace: namespace as "supervision" }),
 }));
 
+/** A row stands for one part, its own dates, unless the parts are said. */
 const row = (userId: string, dayOfWeek: number, rest: Partial<Proposal["shifts"][number]> = {}): Proposal["shifts"][number] => ({
+  parts: [{ from: rest.from ?? "2027-01-04", to: rest.to ?? "2027-06-07" }],
   areaId: "garden",
   userId,
   dayOfWeek,
@@ -38,6 +40,8 @@ const row = (userId: string, dayOfWeek: number, rest: Partial<Proposal["shifts"]
   ramLeft: null,
   ...rest,
 });
+/** A second pass with dates of its own: what names a row by them must name the right one. */
+const SPRING = row("bo", 2, { minutesBefore: 0, from: "2027-03-02", to: "2027-06-08", validFrom: "2027-03-02" });
 const PROPOSAL: Proposal = {
   basis: "ALL_TEACHERS",
   shifts: [row("anna", 1), row("bo", 2, { minutesBefore: 0 })],
@@ -149,7 +153,8 @@ describe("ProposalPanel", () => {
     expect(within(box).getByRole("button", { name: "Skapa 0 pass" })).toBeDisabled();
   });
 
-  it("says a refused batch with its pass by weekday, time and area, and asks for the proposal again", async () => {
+  it("says a refused batch with its pass by weekday, time, area and dates, and asks for the proposal again", async () => {
+    server.get.mockResolvedValue({ ...PROPOSAL, shifts: [row("anna", 1), SPRING] });
     server.post.mockRejectedValueOnce(
       new ApiError(409, "Läraren…", "SUPERVISION_PROPOSAL_STALE", { row: 2, area: "Skolgården", day: 2, start: "10:00", end: "10:20", reason: "LESSON" }),
     );
@@ -158,7 +163,7 @@ describe("ProposalPanel", () => {
     const box = await dialog();
     await user.click(await within(box).findByRole("button", { name: "Skapa 2 pass" }));
     expect(await within(box).findByRole("alert")).toHaveTextContent(
-      "Inget pass skapades. tisdag 10:00–10:20, Skolgården: passet går inte längre – en lektion ligger i vägen. Förslaget är hämtat på nytt.",
+      "Inget pass skapades. tisdag 10:00–10:20, Skolgården, 2027-03-02 – 2027-06-08: passet går inte längre – en lektion ligger i vägen. Förslaget är hämtat på nytt.",
     );
     await waitFor(() => expect(server.get).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
@@ -186,7 +191,7 @@ describe("ProposalPanel", () => {
     render(<Harness />);
     const box = await dialog();
     await user.click(await within(box).findByRole("button", { name: "Skapa 2 pass" }));
-    expect(await within(box).findByRole("alert")).toHaveTextContent("måndag 10:00–10:20, Skolgården: luckan har ändrats eller fyllts sedan förslaget hämtades.");
+    expect(await within(box).findByRole("alert")).toHaveTextContent("måndag 10:00–10:20, Skolgården, 2027-01-04 – 2027-06-07: luckan har ändrats eller fyllts sedan förslaget hämtades.");
     await user.click(within(box).getByRole("button", { name: "Avbryt" }));
     await user.click(screen.getByRole("button", { name: "öppna" }));
     const again = await dialog();
@@ -344,6 +349,107 @@ describe("ProposalPanel", () => {
     expect(screen.getByRole("button", { name: "Skapa 2 pass" })).toBeEnabled();
   });
 
+  /** The autumn, the spring after it, and a row joined of the two. */
+  const AUTUMN = { to: "2027-03-15", validTo: "2027-03-15" };
+  const LATER = { from: "2027-03-22", validFrom: "2027-03-22" };
+  const JOINED = { parts: [{ from: "2027-01-04", to: "2027-03-15" }, { from: "2027-03-22", to: "2027-06-07" }] };
+
+  it("keeps a joined row unticked that holds what was taken out, and gives the tick to all its parts", async () => {
+    server.get
+      .mockResolvedValueOnce({ ...TWO, shifts: [row("anna", 1, AUTUMN), row("bo", 1, LATER)] })
+      // The autumn is proposed for the spring's teacher too: one row of two parts.
+      .mockResolvedValueOnce({ ...TWO, shifts: [row("bo", 1, JOINED)] })
+      .mockResolvedValue({ ...TWO, shifts: [row("anna", 1, AUTUMN), row("bo", 1, LATER)] });
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await box(/Anna Lind/));
+    await user.click(screen.getByRole("button", { name: "Avbryt" }));
+    await reopen(user);
+    await waitFor(() => expect(server.get).toHaveBeenCalledTimes(2));
+    expect(await box(/Bo Ek/)).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Skapa 0 pass" })).toBeDisabled();
+    await user.click(await box(/Bo Ek/));
+    expect(await box(/Bo Ek/)).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Avbryt" }));
+    await reopen(user);
+    expect(await box(/Anna Lind/)).toBeChecked();
+    expect(await box(/Bo Ek/)).toBeChecked();
+  });
+
+  it("takes every part of a joined row out with one click, and puts every part back with one", async () => {
+    const one = { ...TWO, shifts: [row("anna", 1, JOINED)] };
+    const two = { ...TWO, shifts: [row("anna", 1, AUTUMN), row("anna", 1, LATER)] };
+    server.get.mockResolvedValueOnce(one).mockResolvedValueOnce(two).mockResolvedValueOnce(one).mockResolvedValue(two);
+    const user = userEvent.setup();
+    render(<Harness />);
+    const boxes = async () => within(await dialog()).findAllByRole("checkbox");
+    const ticks = async () => (await boxes()).map((part) => (part as HTMLInputElement).checked);
+    const again = async () => {
+      await user.click(screen.getByRole("button", { name: "Avbryt" }));
+      await reopen(user);
+    };
+    await user.click(await box(/Anna Lind/));
+    await again();
+    expect(await ticks()).toEqual([false, false]);
+    // The autumn back: the spring is still out, so the joined row is too.
+    await user.click((await boxes())[0]!);
+    await again();
+    expect(await ticks()).toEqual([false]);
+    await user.click(await box(/Anna Lind/));
+    await again();
+    expect(await ticks()).toEqual([true, true]);
+  });
+
+  it("takes out as many joined rows as were taken out where another teacher is proposed, and sends a row without its parts", async () => {
+    server.get
+      .mockResolvedValueOnce({ ...TWO, shifts: [row("anna", 1, JOINED), row("bo", 2, JOINED)] })
+      .mockResolvedValue({ ...TWO, shifts: [row("cia", 1, JOINED), row("bo", 2, JOINED)] });
+    server.post.mockResolvedValueOnce({ shifts: [created("new-1", "bo", 2)] });
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await box(/Anna Lind/));
+    await user.click(screen.getByRole("button", { name: "Avbryt" }));
+    await reopen(user);
+    expect(await box(/cia/)).not.toBeChecked();
+    expect(await box(/Bo Ek/)).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Skapa ett pass" }));
+    expect(server.post.mock.calls[0]![1].shifts).toEqual([
+      { areaId: "garden", userId: "bo", dayOfWeek: 2, startTime: "10:00", endTime: "10:20", validFrom: "2027-01-04", validTo: null },
+    ]);
+  });
+
+  it("ticks only the row clicked where a joined row stands above it", async () => {
+    server.get.mockResolvedValue({ ...TWO, shifts: [row("anna", 1, JOINED), row("bo", 1), row("cia", 1)] });
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await box(/Bo Ek/));
+    await user.click(await box(/cia/));
+    expect(await box(/Anna Lind/)).toBeChecked();
+    expect(await box(/Bo Ek/)).not.toBeChecked();
+    expect(await box(/cia/)).not.toBeChecked();
+  });
+
+  it("keeps what a joined row was unticked for, part by part, when another row is clicked and the joined row is cut again", async () => {
+    const FEB = { to: "2027-02-15", validTo: "2027-02-15" };
+    const REST = { from: "2027-02-22", validFrom: "2027-02-22" };
+    server.get
+      .mockResolvedValueOnce({ ...TWO, shifts: [row("anna", 1, AUTUMN), row("cia", 2)] })
+      .mockResolvedValueOnce({ ...TWO, shifts: [row("anna", 1, { parts: [{ from: "2027-01-04", to: "2027-02-15" }, { from: "2027-02-22", to: "2027-06-07" }] }), row("cia", 2)] })
+      .mockResolvedValue({ ...TWO, shifts: [row("anna", 1, FEB), row("anna", 1, REST), row("cia", 2)] });
+    const user = userEvent.setup();
+    render(<Harness />);
+    const again = async () => {
+      await user.click(screen.getByRole("button", { name: "Avbryt" }));
+      await reopen(user);
+    };
+    await user.click(await box(/Anna Lind/));
+    await again();
+    await user.click(await box(/cia/));
+    await again();
+    const ticks = within(await dialog()).getAllByRole("checkbox").map((part) => (part as HTMLInputElement).checked);
+    expect(ticks).toEqual([false, false, false]);
+  });
+
   it("creates 300 at a time and says so", async () => {
     // Two places in each stretch: the keys tell them apart.
     const many = Array.from({ length: 302 }, (_, index) => row(`t${index}`, 1, { startTime: `${String(Math.floor(index / 2)).padStart(4, "0")}` }));
@@ -359,6 +465,7 @@ describe("ProposalPanel", () => {
   });
 
   it("takes back what it made, sends each pass as it was made, and names the ones that stayed", async () => {
+    server.get.mockResolvedValue({ ...PROPOSAL, shifts: [row("anna", 1), SPRING] });
     server.post
       .mockResolvedValueOnce({ shifts: [created("new-1", "anna", 1), created("new-2", "bo", 2)] })
       .mockResolvedValueOnce({ removed: ["new-1"], kept: [{ id: "new-2", reason: "HAS_COVER" }] });
@@ -375,7 +482,7 @@ describe("ProposalPanel", () => {
     const notice = await screen.findByRole("status");
     expect(notice).toHaveTextContent("Ett pass togs bort.");
     expect(notice).toHaveTextContent("Ett pass står kvar:");
-    expect(notice).toHaveTextContent("tisdag 10:00–10:20, Skolgården: Bo Ek – har ett beslut på vikarietavlan");
+    expect(notice).toHaveTextContent("tisdag 10:00–10:20, Skolgården, 2027-03-02 – 2027-06-08: Bo Ek – har ett beslut på vikarietavlan");
     expect(screen.queryByRole("button", { name: "Ångra" })).not.toBeInTheDocument();
   });
 

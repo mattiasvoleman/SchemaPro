@@ -191,6 +191,7 @@ export function supervisionProposal(year: AcademicYear): Proposal {
     validFrom: null,
     validTo: null,
     ...dates(dayOfWeek),
+    parts: [dates(dayOfWeek)],
     minutesBefore,
     ramLeft,
   });

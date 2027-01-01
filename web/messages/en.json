@@ -6289,10 +6289,10 @@
       "undo": "Undo",
       "undone": "{count, plural, =0 {No shifts were removed.} one {One shift was removed.} other {# shifts were removed.}}",
       "kept": "{count, plural, one {One shift stays:} other {# shifts stay:}}",
-      "keptRow": "{day} {start}–{end}, {area}: {teacher} – {reason, select, HAS_COVER {has a decision on the cover board} other {has been changed since it was created}}",
+      "keptRow": "{day} {start}–{end}, {area}, {from} – {to}: {teacher} – {reason, select, HAS_COVER {has a decision on the cover board} other {has been changed since it was created}}",
       "errors": {
-        "SUPERVISION_GAP_FILLED": "No shift was created. {day} {start}–{end}, {area}: the gap has changed or been filled since the suggestion was fetched. The suggestion was fetched again.",
-        "SUPERVISION_PROPOSAL_STALE": "No shift was created. {day} {start}–{end}, {area}: the shift no longer works – {reason, select, LESSON {a lesson is in the way} PASS {another shift is in the way} OTHER_SCHOOL {the teacher is at another school then} CLOSED {the time is closed} AWAY {the teacher is away most of the days} LUNCH {no lunch would be left} RAST {it makes more than five hours without a break} TRAVEL {the teacher cannot get there or back in time} RAM {the teacher's time in the assignment is not enough} other {something has changed}}. The suggestion was fetched again.",
+        "SUPERVISION_GAP_FILLED": "No shift was created. {day} {start}–{end}, {area}, {from} – {to}: the gap has changed or been filled since the suggestion was fetched. The suggestion was fetched again.",
+        "SUPERVISION_PROPOSAL_STALE": "No shift was created. {day} {start}–{end}, {area}, {from} – {to}: the shift no longer works – {reason, select, LESSON {a lesson is in the way} PASS {another shift is in the way} OTHER_SCHOOL {the teacher is at another school then} CLOSED {the time is closed} AWAY {the teacher is away most of the days} LUNCH {no lunch would be left} RAST {it makes more than five hours without a break} TRAVEL {the teacher cannot get there or back in time} RAM {the teacher's time in the assignment is not enough} other {something has changed}}. The suggestion was fetched again.",
         "SUPERVISION_TEACHER_INACTIVE": "No shift was created. One of the teachers has been deactivated. The suggestion was fetched again.",
         "SUPERVISION_SHIFT_CLASH": "No shift was created. Someone else gave the teacher a shift at that time. The suggestion was fetched again.",
         "SUPERVISION_SHIFT_LIMIT": "No shift was created. The school year has reached its largest number of break duty shifts."
