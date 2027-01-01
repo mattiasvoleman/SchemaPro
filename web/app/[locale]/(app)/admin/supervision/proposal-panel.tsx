@@ -34,6 +34,8 @@ export interface ProposedShift {
   validTo: string | null;
   from: string;
   to: string;
+  /** The parts the row stands for, in order: one where nothing was joined. */
+  parts: { from: string; to: string }[];
   minutesBefore: number;
   ramLeft: number | null;
 }
@@ -59,6 +61,9 @@ interface UndoAnswer {
   removed: string[];
   kept: { id: string; reason: "CHANGED" | "HAS_COVER" }[];
 }
+
+/** A pass the batch made, with the first and the last date of the row it was made from. */
+type Made = SupervisionShift & Pick<ProposedShift, "from" | "to">;
 
 interface ProposalPanelProps {
   yearId: string;
@@ -92,7 +97,7 @@ const takenOutOf = (row: ProposedShift): TakenOut => ({ stretch: stretchOf(row),
 
 /**
  * Whether the row is the pass taken out, in a stretch cut anew (the passes or the uppdrag change): the same break and teacher, on dates that overlap. Only in
- * another stretch: the parts of a break share no date, and the later part of a cut keeps the last date.
+ * another stretch: a teacher's rows of a break share no date, and the later part of a cut keeps the last date.
  */
 const standsFor = (row: ProposedShift, entry: TakenOut) =>
   stretchOf(row) !== entry.stretch && row.userId === entry.userId && breakOf(row) === entry.breakKey && row.from <= entry.to && row.to >= entry.from;
@@ -133,8 +138,8 @@ export function ProposalPanel({ yearId, open, onOpenChange, nameOf, areaName, da
   const [takenOut, setTakenOut] = useState<readonly TakenOut[]>([]);
   const [refusal, setRefusal] = useState<string | null>(null);
   /** What the last batch made: kept on the page until it is undone or dismissed. */
-  const [made, setMade] = useState<SupervisionShift[] | null>(null);
-  const [undone, setUndone] = useState<(UndoAnswer & { rows: SupervisionShift[] }) | null>(null);
+  const [made, setMade] = useState<Made[] | null>(null);
+  const [undone, setUndone] = useState<(UndoAnswer & { rows: Made[] }) | null>(null);
   const undoRef = useRef<HTMLButtonElement>(null);
   const justMade = useRef(false);
 
@@ -148,24 +153,34 @@ export function ProposalPanel({ yearId, open, onOpenChange, nameOf, areaName, da
   });
   const proposal = query.data;
   const rows = proposal?.shifts ?? [];
-  const unticked = untickedRows(rows, takenOut);
+  /**
+   * The ticks are counted on the parts, each a row of its own with the part's dates: what was taken out of the autumn stays taken out when the row is joined with
+   * the spring, or cut from it again. A row is without a tick when any of its parts is.
+   */
+  const parts = rows.flatMap((row, at) => row.parts.map(({ from, to }) => ({ ...row, from, to, at })));
+  const untickedParts = untickedRows(parts, takenOut);
+  const unticked = new Set([...untickedParts].map((index) => parts[index]!.at));
   const kept = rows.filter((_, index) => !unticked.has(index));
   const sending = kept.slice(0, BATCH_LIMIT);
   /** What was taken out of the stretch is said anew from its rows as they stand after the tick. */
   const tick = (at: number, ticked: boolean) => {
-    const next = new Set(unticked);
-    if (ticked) next.delete(at);
-    else next.add(at);
+    const next = new Set(untickedParts);
+    // The tick is the row's: every part of it.
+    const mine = parts.flatMap((part, index) => (part.at === at ? [index] : []));
+    for (const index of mine) {
+      if (ticked) next.delete(index);
+      else next.add(index);
+    }
     // What other rows stand for is said anew from them: from their stretches, and from its own where that is still there.
-    const carried = takenOut.filter((entry) => rows.some((row) => standsFor(row, entry)));
+    const carried = takenOut.filter((entry) => parts.some((part) => standsFor(part, entry)));
     const anew = new Set([
-      stretchOf(rows[at]!),
+      ...mine.map((index) => stretchOf(parts[index]!)),
       ...carried.map((entry) => entry.stretch),
-      ...rows.filter((row) => carried.some((entry) => standsFor(row, entry))).map(stretchOf),
+      ...parts.filter((part) => carried.some((entry) => standsFor(part, entry))).map(stretchOf),
     ]);
     setTakenOut([
       ...takenOut.filter((entry) => !anew.has(entry.stretch)),
-      ...rows.filter((row, index) => anew.has(stretchOf(row)) && next.has(index)).map(takenOutOf),
+      ...parts.filter((part, index) => anew.has(stretchOf(part)) && next.has(index)).map(takenOutOf),
     ]);
   };
   /** The line about a refused batch is of the opening it happened in. */
@@ -205,22 +220,30 @@ export function ProposalPanel({ yearId, open, onOpenChange, nameOf, areaName, da
       }),
   });
 
-  const errorText = (error: unknown) =>
-    error instanceof ApiError && error.code && t.has(`errors.${error.code}`)
-      ? t(`errors.${error.code}`, { ...error.params, ...(error.params?.day ? { day: dayName(Number(error.params.day)) } : {}) })
-      : apiErrorText(error, tCommon);
+  /** `sent` are the rows of the batch the error answers: the one it names says its dates. */
+  const errorText = (error: unknown, sent: readonly ProposedShift[] = []) => {
+    if (!(error instanceof ApiError && error.code && t.has(`errors.${error.code}`))) return apiErrorText(error, tCommon);
+    const row = sent[Number(error.params?.row) - 1];
+    return t(`errors.${error.code}`, {
+      ...error.params,
+      ...(error.params?.day ? { day: dayName(Number(error.params.day)) } : {}),
+      ...(row ? { from: row.from, to: row.to } : {}),
+    });
+  };
 
   const submit = async () => {
     setRefusal(null);
+    const sent = sending;
     try {
-      const result = await create.mutateAsync(sending);
+      const result = await create.mutateAsync(sent);
       toast.success(t("created", { count: result.shifts.length }));
-      setMade(result.shifts);
+      // The gateway answers the passes in the order of the rows.
+      setMade(result.shifts.map((shift, index) => ({ ...shift, from: sent[index]!.from, to: sent[index]!.to })));
       setUndone(null);
       justMade.current = true;
       onOpenChange(false);
     } catch (error) {
-      setRefusal(errorText(error));
+      setRefusal(errorText(error, sent));
       // Nothing was written: the answer to show is the one of the schedule as it is now. What was unticked stays so.
       void query.refetch();
     }
@@ -275,7 +298,7 @@ export function ProposalPanel({ yearId, open, onOpenChange, nameOf, areaName, da
                 {undone.kept.map((entry) => {
                   const row = undone.rows.find((shift) => shift.id === entry.id);
                   return row ? (
-                    <li key={entry.id}>{t("keptRow", { ...passLine(row), teacher: nameOf(row.userId), reason: entry.reason })}</li>
+                    <li key={entry.id}>{t("keptRow", { ...passLine(row), from: row.from, to: row.to, teacher: nameOf(row.userId), reason: entry.reason })}</li>
                   ) : null;
                 })}
               </ul>
