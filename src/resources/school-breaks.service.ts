@@ -1,13 +1,15 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
-import { Prisma, type SchoolBreak } from '@prisma/client';
+import type { SchoolBreak } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../database/prisma.service';
 import { tellNewMentors } from '../family/leave-notices';
 import { NotificationsService } from '../notifications/notifications.service';
 import { requireSchoolId } from '../common/utils/request-context';
 import { rethrowPrismaError } from '../common/utils/prisma-errors';
+import { enterPublication } from '../publication/publish-mode';
 import { parseDateString } from '../common/utils/time';
 import { readYearBoundsForShare } from './academic-year-bounds';
+import { closeDays, closes, listExtraAndMoved, readTakenLessons, type RemovedLesson } from './school-break-closing';
 import type {
   ApplySchoolCalendarDto,
   CreateSchoolBreakDto,
@@ -43,6 +45,8 @@ export type SchoolBreakResponse = Omit<SchoolBreak, 'startDate' | 'endDate'> & {
  */
 export type SchoolBreakWriteResult = SchoolBreakResponse & {
   removedCalendarLessons: number;
+  /** Of those, the ones the week did not have (added by hand, or moved there): named, since nothing will lay them again. */
+  removedExtraOrMovedLessons: RemovedLesson[];
 };
 
 /** What one row of an applied calendar came to. */
@@ -52,7 +56,7 @@ export interface SchoolCalendarItemResult {
   /** The lov it made or changed or already was; null for a made one in a dry run. */
   id: string | null;
   action: 'CREATED' | 'UPDATED' | 'UNCHANGED';
-  /** Lessons it took (or, in a dry run, would take) out of the published calendar, the other rows not counted. */
+  /** Of the lessons taken (or, in a dry run, to be taken), those on this row's days and årskurser: one on two rows is counted in both. */
   removedCalendarLessons: number;
 }
 
@@ -68,6 +72,7 @@ export interface SchoolCalendarResult {
   updated: number;
   unchanged: number;
   removedCalendarLessons: number;
+  removedExtraOrMovedLessons: RemovedLesson[];
   items: SchoolCalendarItemResult[];
 }
 
@@ -80,6 +85,9 @@ export interface SchoolCalendarResult {
  * again: a request it lengthens goes from a mentor to rektor and gives
  * nobody one.
  */
+/** A write that closes days waits for the school's publication lock (ten seconds at most) and then takes what is on them. */
+const WRITE_TIMEOUT_MS = 30_000;
+
 @Injectable()
 export class SchoolBreaksService {
   /**
@@ -138,27 +146,34 @@ export class SchoolBreaksService {
     this.assertGradeSpanIsWhole(minGradeLevel, maxGradeLevel);
 
     try {
-      return await this.prisma.withRls(user, async (tx) => {
-        const year = await readYearBoundsForShare(tx, dto.academicYearId);
-        this.assertRangeFitsYear(year, startDate, endDate);
+      return await this.prisma.withRls(
+        user,
+        async (tx) => {
+          // First, before anything is read: no publication lays a lesson while this takes them (school-break-closing.ts).
+          await enterPublication(tx, schoolId);
+          const year = await readYearBoundsForShare(tx, dto.academicYearId);
+          this.assertRangeFitsYear(year, startDate, endDate);
 
-        const created = await tx.schoolBreak.create({
-          data: {
-            schoolId,
-            academicYearId: dto.academicYearId,
-            name: dto.name,
-            ...(dto.kind !== undefined ? { kind: dto.kind } : {}),
-            startDate,
-            endDate,
-            minGradeLevel,
-            maxGradeLevel,
-          },
-        });
+          const before = (await tx.schoolBreak.findMany()) ?? [];
+          const created = await tx.schoolBreak.create({
+            data: {
+              schoolId,
+              academicYearId: dto.academicYearId,
+              name: dto.name,
+              ...(dto.kind !== undefined ? { kind: dto.kind } : {}),
+              startDate,
+              endDate,
+              minGradeLevel,
+              maxGradeLevel,
+            },
+          });
 
-        const removedCalendarLessons = await this.removeLessonsInside(tx, created);
-        if (this.notifications) await tellNewMentors(this.notifications, tx, schoolId);
-        return { ...this.toResponse(created), removedCalendarLessons };
-      });
+          const taken = await closeDays(tx, { schoolId, rows: [created], before, notifications: this.notifications, now: new Date() });
+          if (this.notifications) await tellNewMentors(this.notifications, tx, schoolId);
+          return { ...this.toResponse(created), removedCalendarLessons: taken.length, removedExtraOrMovedLessons: await listExtraAndMoved(tx, schoolId, taken) };
+        },
+        { timeoutMs: WRITE_TIMEOUT_MS },
+      );
     } catch (error) {
       rethrowPrismaError(error);
     }
@@ -179,13 +194,12 @@ export class SchoolBreaksService {
    * `UNCHANGED`, writes nothing and takes no lesson: its lessons went when it
    * was made. Two equal rows in one list are one.
    *
-   * THE LESSONS ARE COUNTED THE WAY A SINGLE WRITE COUNTS THEM
-   * (removeLessonsInside, the same protection rule), after every row is
-   * written, so a lesson on two overlapping rows is taken once and counted
-   * once. `dryRun` counts the same lessons with a `count` and writes nothing:
-   * the number the admin reads before the rows are saved is the one the save
-   * then answers with, to the lesson, which the page that saves a lov one at a
-   * time cannot say (its count comes after the write).
+   * THE DAYS ARE CLOSED THE WAY A SINGLE WRITE CLOSES THEM
+   * (school-break-closing.ts), after every row is written, against the lov as
+   * they stood before the list, so a lesson on two overlapping rows is taken
+   * once. `dryRun` reads the same lessons with the same function and writes
+   * nothing: what the admin reads before the rows are saved is what the save
+   * then answers with, to the lesson.
    *
    * The mentors are told once, as a create tells them (leave-notices.ts).
    */
@@ -210,6 +224,8 @@ export class SchoolBreaksService {
 
     try {
       return await this.prisma.withRls(user, async (tx) => {
+        // A dry run writes nothing and waits for nobody.
+        if (!dryRun) await enterPublication(tx, schoolId);
         const year = await readYearBoundsForShare(tx, dto.academicYearId);
         wanted.forEach((row, index) => {
           try {
@@ -226,9 +242,9 @@ export class SchoolBreaksService {
           }
         });
 
-        const stored = await tx.schoolBreak.findMany({
-          where: { academicYearId: dto.academicYearId },
-        });
+        // Every lov of the school as it stood before this list: what is closed already is not taken again.
+        const before = (await tx.schoolBreak.findMany()) ?? [];
+        const stored = before.filter((row) => row.academicYearId === dto.academicYearId);
         const storedById = new Map(stored.map((row) => [row.id, row]));
         const keyOf = (row: {
           name: string;
@@ -331,35 +347,16 @@ export class SchoolBreaksService {
           items.push({ index, id: created.id, action: 'CREATED', removedCalendarLessons: 0 });
         }
 
-        let removedCalendarLessons = 0;
-        if (dryRun) {
-          // ONE statement for every row, then each row's own number and the sum worked out here. A count per row and
-          // one over the OR of them all was a NOT EXISTS over the attendance register per row (Prisma gives each arm
-          // its own subquery, which the planner cannot share): on a school with a term of attendance the question
-          // took longer than the transaction's 15 s, held its connection until the 30 s statement limit, and the
-          // dialog asks it again at every tick.
-          const candidates =
-            touched.length === 0
-              ? []
-              : await tx.calendarLesson.findMany({
-                  where: this.lessonsInsideAny(schoolId, touched),
-                  select: { date: true, studentGroup: { select: { gradeLevel: true } } },
-                });
-          for (const [place, row] of touched.entries()) {
-            items[touchedIndex[place]!]!.removedCalendarLessons = candidates.filter((lesson) =>
-              this.takes(row, lesson),
-            ).length;
-          }
-          // Each candidate is a lesson some row takes, and is here once: a lesson on two rows is counted once.
-          removedCalendarLessons = candidates.length;
-        } else {
-          for (const [place, row] of touched.entries()) {
-            const count = await this.removeLessonsInside(tx, row);
-            items[touchedIndex[place]!]!.removedCalendarLessons = count;
-            removedCalendarLessons += count;
-          }
-          if (this.notifications && datesMoved) await tellNewMentors(this.notifications, tx, schoolId);
+        const now = new Date();
+        const taken = dryRun
+          ? await readTakenLessons(tx, schoolId, touched, before, now)
+          : await closeDays(tx, { schoolId, rows: touched, before, notifications: this.notifications, now });
+        for (const [place, row] of touched.entries()) {
+          items[touchedIndex[place]!]!.removedCalendarLessons = taken.filter((lesson) =>
+            closes(row, lesson.date, lesson.studentGroup?.gradeLevel),
+          ).length;
         }
+        if (!dryRun && this.notifications && datesMoved) await tellNewMentors(this.notifications, tx, schoolId);
 
         const count = (action: SchoolCalendarItemResult['action']) =>
           items.filter((item) => item.action === action).length;
@@ -368,27 +365,28 @@ export class SchoolBreaksService {
           created: count('CREATED'),
           updated: count('UPDATED'),
           unchanged: count('UNCHANGED'),
-          removedCalendarLessons,
+          removedCalendarLessons: taken.length,
+          removedExtraOrMovedLessons: await listExtraAndMoved(tx, schoolId, taken),
           items,
         };
-      });
+      }, dryRun ? undefined : { timeoutMs: WRITE_TIMEOUT_MS });
     } catch (error) {
       rethrowPrismaError(error);
     }
   }
 
   /**
-   * A move is a create all over again as far as the calendar is concerned, so
-   * the purge runs on every update rather than only when a date changed.
+   * A move closes the days it newly covers, and no others: a lov takes what lay
+   * on a day when the day was closed, and never what is laid there after
+   * (school-break-closing.ts). A save that moves nothing, a rename, takes
+   * nothing.
    *
-   * Considered and rejected: comparing the incoming range against the stored
-   * one and skipping the delete when they match. It saves one indexed
-   * `deleteMany` on a rename, and buys a class of bug in exchange — a lesson
-   * that was materialized into the range AFTER the break was saved (a publish
-   * of a template the break never covered, a hand-made lesson) would then
-   * survive every subsequent edit of the very row that says it must not exist.
-   * The purge is idempotent, so running it always simply means the row's claim
-   * holds whenever anyone touches it.
+   * It used to purge the row's whole range on every save, on purpose: a lesson
+   * that had come into the range after the lov was saved would otherwise stay.
+   * But what comes there after is laid on purpose (an extra lesson on a lov
+   * day) and a save of the row, to mend its name, took it. What must not
+   * happen is a publication laying lessons on the days while they are being
+   * closed, and the publication lock settles that.
    *
    * What an update cannot do is put lessons BACK. Narrowing a lov from a week
    * to a day, or from the whole school to åk 9, does not restore the lessons
@@ -405,9 +403,11 @@ export class SchoolBreaksService {
       dto.startDate !== undefined ? parseDateString(dto.startDate) : undefined;
     const endDate =
       dto.endDate !== undefined ? parseDateString(dto.endDate) : undefined;
+    const schoolId = requireSchoolId(user);
 
     try {
       return await this.prisma.withRls(user, async (tx) => {
+        await enterPublication(tx, schoolId);
         // The range is checked as it will END UP, not as it arrived: a PATCH
         // carrying only `endDate` still has to be measured against the
         // `startDate` already on the row, or half a lov escapes its läsår
@@ -444,6 +444,7 @@ export class SchoolBreaksService {
           );
         }
 
+        const before = (await tx.schoolBreak.findMany()) ?? [];
         const updated = await tx.schoolBreak.update({
           where: { id },
           data: {
@@ -460,18 +461,18 @@ export class SchoolBreaksService {
           },
         });
 
-        // The row Prisma hands back, not a merge of dto and `existing`: the
-        // purge must run against what the table now holds, and one of those
-        // two is a reconstruction that can drift from it.
-        const removedCalendarLessons = await this.removeLessonsInside(tx, updated);
+        // The row Prisma hands back, not a merge of dto and `existing`: what is
+        // closed is judged by what the table now holds, and one of those two is
+        // a reconstruction that can drift from it.
+        const taken = await closeDays(tx, { schoolId, rows: [updated], before, notifications: this.notifications, now: new Date() });
         const daysMove =
           startDate !== undefined ||
           endDate !== undefined ||
           dto.minGradeLevel !== undefined ||
           dto.maxGradeLevel !== undefined;
         if (this.notifications && daysMove) await tellNewMentors(this.notifications, tx, updated.schoolId);
-        return { ...this.toResponse(updated), removedCalendarLessons };
-      });
+        return { ...this.toResponse(updated), removedCalendarLessons: taken.length, removedExtraOrMovedLessons: await listExtraAndMoved(tx, schoolId, taken) };
+      }, { timeoutMs: WRITE_TIMEOUT_MS });
     } catch (error) {
       rethrowPrismaError(error);
     }
@@ -489,179 +490,6 @@ export class SchoolBreaksService {
     } catch (error) {
       rethrowPrismaError(error);
     }
-  }
-
-  /**
-   * The published lessons the break now says should not exist, thrown away.
-   *
-   * THE PROTECTION RULE IS COPIED, NOT INVENTED. Not yet begun, still
-   * `SCHEDULED`, no attendance recorded — reconcilableLessons
-   * (propagate-template.ts), which master-lessons.service.ts asks when a
-   * template is deleted. A lesson that has begun, been cancelled or
-   * rescheduled by hand, or had a register taken against it is a record of
-   * what happened, and a lov entered in March must not rewrite February.
-   * Diverging here would mean a lesson that survives one path and not
-   * another, which is the kind of difference nobody finds until a
-   * frånvarorapport comes out empty.
-   *
-   * "Has begun" is an instant, `startsAt > now`, for reconcilableLessons'
-   * reason: a day is the wrong grain. Asked by the school's today, a
-   * studiedag entered at 14:00 for today took the 08:00 lesson the class had
-   * already had — its lektionslogg with it (ON DELETE CASCADE) and its
-   * minutes out of the timplan's genomförd tid, which counts a lesson once
-   * it has ended. The lov does not unhold it. A lesson under way is being
-   * held and stays with the rest.
-   *
-   * The regeneration's calendar sweep (optimization-proxy.service.ts) asks by
-   * day on purpose, and the difference is not one this path should copy: the
-   * publish that follows a regeneration writes whole days back from the
-   * school's today, so a sweep that spared this morning would double it. A
-   * lov writes nothing back — publish skips its days (publishSkips answers
-   * BREAK, publish-days.ts) — so the lesson spared here is the only copy, and
-   * nothing comes to double it.
-   *
-   * `date` bounds the purge to the lov's own days and nothing else. It is
-   * compared against midnight UTC, which is what a DATE column holds, and is
-   * the school's local day, which is what a lov's range is stated in. The
-   * past needs no bound of its own: `startsAt` already leaves it, and a lov
-   * that lies entirely behind us matches nothing, which is the right answer
-   * and not an edge case to special-case.
-   *
-   * No `academicYearId` filter, and it is not an omission — but the reason is
-   * not the one it first looks like.
-   *
-   * The tempting justification is that the range was proven to lie inside its
-   * own läsår, so nothing outside that year can be in it. That rests on a
-   * school never holding two overlapping AcademicYear rows, which nothing
-   * enforces: a summer course or a re-taken year can overlap the ordinary one,
-   * and then the argument is simply false.
-   *
-   * The real reason is that a lov is a statement about the SCHOOL and not about
-   * a year. When the building is shut for sportlov it is shut for every year
-   * row at once, so deleting across them is the correct behaviour rather than
-   * an accident the argument above happens to permit. Filtering by year would
-   * also have to join through `studentGroup`, whose year is the group's and not
-   * the lesson's — which is a second reason, and a weaker one.
-   */
-  private async removeLessonsInside(
-    tx: Prisma.TransactionClient,
-    breakRow: Pick<
-      SchoolBreak,
-      'schoolId' | 'startDate' | 'endDate' | 'minGradeLevel' | 'maxGradeLevel'
-    >,
-  ): Promise<number> {
-    const { count } = await tx.calendarLesson.deleteMany({
-      where: this.lessonsInside(breakRow),
-    });
-    return count;
-  }
-
-  /**
-   * The lessons a break takes, as a filter: removeLessonsInside deletes them
-   * and a dry run counts them, by one rule written once.
-   */
-  private lessonsInside(
-    breakRow: Pick<
-      SchoolBreak,
-      'schoolId' | 'startDate' | 'endDate' | 'minGradeLevel' | 'maxGradeLevel'
-    >,
-  ): Prisma.CalendarLessonWhereInput {
-    return {
-      schoolId: breakRow.schoolId,
-      date: { gte: breakRow.startDate, lte: breakRow.endDate },
-      ...this.takeable(),
-      ...this.gradeLevelFilter(breakRow),
-    };
-  }
-
-  /** What no lov takes: the protection rule, written once for the purge and for the counts. */
-  private takeable(): Prisma.CalendarLessonWhereInput {
-    return {
-      status: 'SCHEDULED',
-      startsAt: { gt: new Date() },
-      attendanceRecords: { none: {} },
-    };
-  }
-
-  /**
-   * The lessons ANY of the rows takes, as one filter: the protection rule once, and the rows' days and årskurser
-   * under it. The same rule as lessonsInside for each row alone, so the union a dry run counts is the union the
-   * writes take.
-   */
-  private lessonsInsideAny(
-    schoolId: string,
-    rows: ReadonlyArray<
-      Pick<SchoolBreak, 'startDate' | 'endDate' | 'minGradeLevel' | 'maxGradeLevel'>
-    >,
-  ): Prisma.CalendarLessonWhereInput {
-    const bySpan = new Map<string, { grades: Prisma.CalendarLessonWhereInput; days: Prisma.CalendarLessonWhereInput[] }>();
-    for (const row of rows) {
-      const key = `${row.minGradeLevel ?? ''}|${row.maxGradeLevel ?? ''}`;
-      const entry = bySpan.get(key) ?? { grades: this.gradeLevelFilter(row), days: [] };
-      entry.days.push({ date: { gte: row.startDate, lte: row.endDate } });
-      bySpan.set(key, entry);
-    }
-    return {
-      schoolId,
-      ...this.takeable(),
-      OR: [...bySpan.values()].map(({ grades, days }) => ({ ...grades, OR: days })),
-    };
-  }
-
-  /** Whether a row takes a lesson (its day and its group's årskurs), for the counts a dry run makes in memory. */
-  private takes(
-    row: Pick<SchoolBreak, 'startDate' | 'endDate' | 'minGradeLevel' | 'maxGradeLevel'>,
-    lesson: { date: Date; studentGroup: { gradeLevel: number | null } | null },
-  ): boolean {
-    if (lesson.date < row.startDate || lesson.date > row.endDate) return false;
-    if (row.minGradeLevel === null || row.maxGradeLevel === null) return true;
-    const grade = lesson.studentGroup?.gradeLevel ?? null;
-    return grade !== null && grade >= row.minGradeLevel && grade <= row.maxGradeLevel;
-  }
-
-  /**
-   * Narrows the purge to groups inside the break's year span, or to nothing at
-   * all when the break is school-wide.
-   *
-   * A GROUP WITHOUT A YEAR IS NOT COVERED. `StudentGroup.gradeLevel` is null
-   * for a teaching group — a nivågrupp or a språkval whose members are drawn
-   * from several classes — and Prisma's `gte`/`lte` do not match NULL, so
-   * those lessons survive a grade-narrowed lov. That is the intended
-   * behaviour and not a leak in the filter.
-   *
-   * The choice is about which direction of error a human can find. Deleting a
-   * språkval lesson that should have stayed leaves nothing behind: an absent
-   * lesson looks exactly like a lesson that was never scheduled, and the
-   * teacher discovers it by standing in an empty classroom. Leaving one that
-   * should have gone puts a visible lesson on a lov day in a calendar the
-   * admin is already looking at, next to the count this endpoint just
-   * returned — wrong, but wrong out loud, and one click from fixed.
-   *
-   * The same argument covers `extraGroups`, which this filter deliberately
-   * ignores: a joint lesson is matched on its owning group alone, so a lesson
-   * owned by åk 8 and joined by åk 9 survives a prao for åk 9. Deleting it
-   * would cancel the lesson for the åk 8 class that is still in school.
-   */
-  private gradeLevelFilter(
-    breakRow: Pick<SchoolBreak, 'minGradeLevel' | 'maxGradeLevel'>,
-  ): Prisma.CalendarLessonWhereInput {
-    // Both or neither — the table CHECKs it and assertGradeSpanIsWhole refuses
-    // the half-stated pair before it can get here. Tested for as a pair anyway
-    // so a row written by some future path cannot turn "min only" into an
-    // unbounded upper edge that quietly covers the whole school.
-    if (breakRow.minGradeLevel === null || breakRow.maxGradeLevel === null) {
-      return {};
-    }
-    return {
-      studentGroup: {
-        is: {
-          gradeLevel: {
-            gte: breakRow.minGradeLevel,
-            lte: breakRow.maxGradeLevel,
-          },
-        },
-      },
-    };
   }
 
   /**

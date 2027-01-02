@@ -80,7 +80,7 @@ const DO_NOT_ASK: Record<string, string> = {
   'src/publication/schedule-activities.service.ts': "an activity removed or changed: its replacement lessons, and the rows whose template has moved, go by one DELETE each, which cascades by key (follow-up: the renewal right before them; reversePlan only reads)",
   'src/requirement-placements/placement-write-in.service.ts': "a förläggning's write-in removes the lessons it replaces with their dated rows, forty a lesson (follow-up: the same two removals as Generera's)",
   'src/resources/rooms.service.ts': 'one room: its rows are let go of by one statement for each key',
-  'src/resources/school-breaks.service.ts': "a break takes the dated rows of its days with their children by key, thousands in a large school (follow-up)",
+  'src/resources/school-break-closing.ts': "a break takes the dated rows of the days it newly closes with their children by key, thousands in a large school (follow-up)",
   'src/resources/subjects.service.ts': 'one subject: one statement for each key',
   'src/schedule-exchange/exchange.service.ts': 'writes lessons (templates) whose keys are to classes, subjects and people, not to a dated lesson',
   'src/swaps/swaps.service.ts': 'updates only: no key to a lesson is written',

@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import type { RemovedLesson } from "@/lib/queries";
 import type { calendarBody } from "@/lib/school-calendar";
 
 /**
@@ -24,6 +25,8 @@ export interface SchoolCalendarResult {
   updated: number;
   unchanged: number;
   removedCalendarLessons: number;
+  /** Of those, the ones added by hand or moved there; absent from a gateway that does not say. */
+  removedExtraOrMovedLessons?: RemovedLesson[];
   items: SchoolCalendarItemResult[];
 }
 

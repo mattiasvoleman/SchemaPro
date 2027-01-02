@@ -389,6 +389,22 @@ describe("Vad som sägs när lektioner försvinner", () => {
     expect(notice().textContent).toBe("removedLessons(Sportlov|42)");
   });
 
+  it("names the extra and moved-in lessons among them, under the count", async () => {
+    createMock.mockResolvedValue({
+      ...savedAs({ ...HOSTLOV, name: "Sportlov" }, 3),
+      removedExtraOrMovedLessons: [{ date: "2027-02-23", startTime: "08:00", subjectName: "Matematik", groupName: "8A", kind: "EXTRA" }],
+    });
+    render(<BreaksPage />);
+    const user = await openCreate();
+
+    fireEvent.change(screen.getByLabelText("name"), { target: { value: "Sportlov" } });
+    fillDates("2027-02-22", "2027-02-26");
+    await user.click(screen.getByRole("button", { name: "save" }));
+
+    expect(within(notice()).getByText("title(1)")).toBeInTheDocument();
+    expect(within(notice()).getAllByRole("listitem")).toHaveLength(1);
+  });
+
   it("says so when a lov removed nothing, rather than going quiet", async () => {
     // Silence would be ambiguous exactly where it must not be: an admin who
     // saved a sportlov and heard nothing cannot tell "no lessons were

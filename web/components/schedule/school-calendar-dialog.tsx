@@ -18,6 +18,7 @@ import { useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Loader2, Upload } from "lucide-react";
+import { RemovedLessons } from "@/components/schedule/removed-lessons";
 import {
   calendarBody,
   diffCalendar,
@@ -341,6 +342,7 @@ export function SchoolCalendarDialog({ open, onOpenChange, year, breaks, onSaved
         {savable > 0 && (lessons ?? 0) > 0 ? (
           <Notice role={null} className="leading-relaxed">
             {t("deletesWarning")}
+            <RemovedLessons lessons={count.data?.removedExtraOrMovedLessons ?? []} preview />
           </Notice>
         ) : null}
 

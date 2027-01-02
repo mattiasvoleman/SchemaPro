@@ -9170,7 +9170,7 @@ A foreign key's checks and cascades are SQL statements that Postgres keeps as pl
 | An activity's replacements | `activity-replacements.ts` | **yes**, before the creates, at 200 wanted rows | a lesson and an activity link for each, each checked |
 | A discarded draft | `putPublishedMastersBack` (draft-discard.ts) | **yes**, always, before the `DELETE` of the draft's own lessons (run with bitmap scans off: `DISCARD PLANS` alone leaves the planner's BITMAP AND of the school's whole index for each lesson that goes, 10 s at 60 classes against 0.3 s with it off), and again before the first relink at 200 recorded rows or more (the relink is planned without nested loops, by the ids: without that one slice of 500 is 3.4 s at 60 classes under row security) | the trigger that records the published rows looks up the lesson's rows and the key's own `SET NULL` does the same for each lesson that goes (measured 100 million tuples and 9.2 s against 91 000 and 3.0 s at 12 classes), and each row relinked is checked against its lesson; a discard is rare, so the first renewal is unconditional (the analysis of §49 ahead of it is not) |
 | A pupil's move, a vikarie's decision, a register | single rows | **no** | a statement has one or a few checks |
-| The other writers of lesson rows by the set (`plan-hygiene.inventory.spec.ts`, DO_NOT_ASK) | a förläggning's write-in (`placement-write-in.service.ts`), a break (`school-breaks.service.ts`), a person removed (`users.service.ts`), a vikarie's bulk decision (`cover.service.ts`), a register (`attendance.service.ts`), the hand edit, a room or a subject removed | **no, and why is in the list**: one lesson, one statement for each key, or at most some hundreds of rows. **Follow-up** for the two that can take thousands of dated rows with their children by key: the write-in (43 rows a lesson that is replaced) and a break (the dated rows of its days) | in the state this section is about they would read the table once for each row they take: at 60 classes a break of ten days takes some 3 000 rows, 3 000 reads of 65 000 rows, some 10 s; they are not measured |
+| The other writers of lesson rows by the set (`plan-hygiene.inventory.spec.ts`, DO_NOT_ASK) | a förläggning's write-in (`placement-write-in.service.ts`), a break (`school-break-closing.ts`), a person removed (`users.service.ts`), a vikarie's bulk decision (`cover.service.ts`), a register (`attendance.service.ts`), the hand edit, a room or a subject removed | **no, and why is in the list**: one lesson, one statement for each key, or at most some hundreds of rows. **Follow-up** for the two that can take thousands of dated rows with their children by key: the write-in (43 rows a lesson that is replaced) and a break (the dated rows of its days) | in the state this section is about they would read the table once for each row they take: at 60 classes a break of ten days takes some 3 000 rows, 3 000 reads of 65 000 rows, some 10 s; they are not measured |
 
 ### 47.3 What it does not do
 
@@ -10684,3 +10684,31 @@ The migration stays. Revert the code of the merge; the column is then neither wr
 ### 90.4 Tests
 
 `src/calendar/room-writers.inventory.spec.ts` and the marks' specs in web and app. On a real database: section 800 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-ny-sal.ts`.
+
+## 94. A lov takes what lay on the days it newly closes
+
+No migration.
+
+### 94.1 The rule
+
+A write of a lov takes what lies on the days and årskurser that it closes and that no lov of the school closed before the write. A rename, a change of kind and a lov over days already closed therefore take nothing, and what is put on a closed day afterwards (an extra lesson, a move) stays. A move or a widening takes only on what it adds. Before this release every save of a lov took everything in its range again.
+
+Of what is newly closed, everything not yet begun goes:
+
+- the published lessons that are scheduled and have no register, extra lessons and lessons moved there among them (the answer names those in `removedExtraOrMovedLessons`), and with them, by their foreign keys, their cover decisions, cover-request lines and confirmations;
+- the classes' lunch and rast (`CalendarLunches`, `CalendarRasts`);
+- the decided rastvaktspass of the areas the lov closes, as the rastvakt board judges an area closed.
+
+A booked vikarie is told (`LESSON_COVER_WITHDRAWN`, `SUPERVISION_COVER_WITHDRAWN`). A question to colleagues left with no lesson is closed, and those who had not answered are told (`COVER_REQUEST_CLOSED`, reason `NOT_NEEDED`). Pupils, guardians and teachers are not told about the lessons.
+
+### 94.2 Locks and refusals
+
+A create, an update and a saved calendar take the school's publication lock exclusively as their first statement, so no publication and no other grundschema write lands between what they read and what they delete. A save made while a publication runs waits at most ten seconds and is then answered 409 `PUBLISH_IN_PROGRESS`; a write that arrives while a lov is being saved waits for it, or is answered the same after five. A dry run takes no lock. A delete that takes fewer rows than were read answers 409 `WRITE_CONFLICT`, and nothing is saved.
+
+### 94.3 Order and rollback
+
+Merge. The web reads the new field where the API gives it. Rollback: revert the merge; what was removed stays removed.
+
+### 94.4 Tests
+
+`src/resources/school-break-closing.spec.ts` and `school-breaks.service.spec.ts`, and the web's `components/schedule/removed-lessons.test.tsx` and the specs of Lov & studiedagar. On a real database: `scripts/test/probe-skolans-kalender.ts`.

@@ -102,6 +102,7 @@ import {
   useSchoolBreakActions,
   useSchoolBreaks,
   useSubjects,
+  type RemovedLesson,
 } from "@/lib/queries";
 import {
   creditsInside,
@@ -151,6 +152,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { RemovedLessons } from "@/components/schedule/removed-lessons";
 import { apiErrorText } from "@/lib/api-error-text";
 
 const KINDS: BreakKind[] = ["HOLIDAY", "STAFF_DAY"];
@@ -215,6 +217,8 @@ const EMPTY_FORM: BreakForm = {
 interface RemovalNotice {
   name: string;
   removed: number;
+  /** Of those, the ones put on the day by hand: named under the sentence. */
+  oneOffs: readonly RemovedLesson[];
   /** Set when a whole calendar was saved at once (Skolans kalender): the lov made and moved, and no single name. */
   calendar?: { created: number; updated: number };
 }
@@ -426,7 +430,7 @@ export default function BreaksPage() {
       // Read off the ANSWER, not off `body`: the name that goes into the
       // sentence is the one the row now holds, and the count is a fact only the
       // server had.
-      setNotice({ name: saved.name, removed: saved.removedCalendarLessons });
+      setNotice({ name: saved.name, removed: saved.removedCalendarLessons, oneOffs: saved.removedExtraOrMovedLessons ?? [] });
       toast.success(editing ? tCommon("updated") : tCommon("created"));
       setDialogOpen(false);
     } catch (error) {
@@ -541,6 +545,7 @@ export default function BreaksPage() {
               : notice.removed > 0
                 ? t("removedLessons", { name: notice.name, count: notice.removed })
                 : t("removedNone", { name: notice.name })}
+            <RemovedLessons lessons={notice.oneOffs} />
           </Notice>
         ) : null}
       </div>
@@ -865,6 +870,7 @@ export default function BreaksPage() {
                 setNotice({
                   name: "",
                   removed: result.removedCalendarLessons,
+                  oneOffs: result.removedExtraOrMovedLessons ?? [],
                   calendar: { created: result.created, updated: result.updated },
                 })
               }

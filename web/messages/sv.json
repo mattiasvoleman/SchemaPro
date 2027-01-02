@@ -2570,7 +2570,13 @@
     "gradeHint": "Lovet gäller varje klass med elever i spannet. Undervisningsgrupper utan egen årskurs berörs inte — deras lektioner står kvar och syns i kalendern.",
     "gradeAll": "Hela skolan",
     "gradeRange": "Åk {min}–{max}",
-    "deletesWarning": "När du sparar tas publicerade lektioner i perioden bort ur kalendern. Lektioner som redan varit, som ställts in eller som har närvaro registrerad rörs inte. Att korta ned eller ta bort lovet ger inte tillbaka lektioner som redan tagits bort.",
+    "deletesWarning": "När du sparar tas publicerade lektioner, lunch och rast bort ur kalendern på de dagar som lovet stänger och som inte redan var stängda, också extra lektioner och lektioner flyttade dit. Lektioner som redan varit, som ställts in eller som har närvaro registrerad rörs inte, och det som läggs på en lovdag efteråt står kvar. Inbokade vikarier får besked. Att korta ned eller ta bort lovet ger inte tillbaka det som tagits bort.",
+    "removedOneOffs": {
+      "title": "{count, plural, =1 {Bland de borttagna fanns en extra eller ditflyttad lektion:} other {Bland de borttagna fanns # extra eller ditflyttade lektioner:}}",
+      "previewTitle": "{count, plural, =1 {Bland dem som tas bort finns en extra eller ditflyttad lektion:} other {Bland dem som tas bort finns # extra eller ditflyttade lektioner:}}",
+      "extra": "{when} {subject}, {group} (extra lektion)",
+      "moved": "{when} {subject}, {group} (flyttad dit)"
+    },
     "removedLessons": "{name} sparades. {count, plural, =1 {1 publicerad lektion togs bort ur kalendern.} other {# publicerade lektioner togs bort ur kalendern.}}",
     "removedNone": "{name} sparades. Inga publicerade lektioner behövde tas bort.",
     "deleteBody": "Lovet försvinner ur listan och timplansposternas timtal räknar veckan som undervisad igen. Lektionerna som togs bort när lovet lades in kommer inte tillbaka.",
