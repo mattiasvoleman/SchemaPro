@@ -10,8 +10,14 @@ import { pristine } from '../test/utils/pristine-source';
  * table above it to Rooms. With two foreign keys between the two there is no such one, and PostgREST answers PGRST201 for
  * the whole read: `Rooms!<the key's name>(name)` says which. A key is added in a migration and an API change, far from the
  * screen that reads the table, and no test of the screen meets PostgREST (the client is replaced). So the selects are read
- * here and held to prisma/schema.prisma: every embed under `web/` and `mobile/` whose two tables have more than one
- * relationship must name an existing key between them.
+ * here: every embed under `web/` and `mobile/` whose two tables have more than one relationship must name an existing key
+ * between them. The keys are the migrations' (prisma/schema.prisma declares fewer relations than the database holds);
+ * the tables and their primary keys are the schema's.
+ *
+ * NOT READ: a select after `.insert()`, `.update()` or `.rpc()`, on a builder kept in a variable, or from a string with
+ * `as const` or a `${}` in it; and a hint that names a column or the joining table instead of the key, or an aggregate
+ * such as `id.count()`. None of these passes in silence: the spec fails, as a string no read took or a hint that names no
+ * key, and it is the spec that has to learn the form. Only `.ts` and `.tsx` are walked, and no test of theirs.
  *
  * It reads files and imports nothing from src/, so no slice of Stryker runs it.
  */
@@ -59,6 +65,34 @@ function readSchema(text: string): Schema {
     }
   }
   return { tables: new Set(tableOf.values()), keys, primary };
+}
+
+/** The foreign keys the migrations leave standing, replayed in order. */
+function keysOfMigrations(texts: readonly string[]): Key[] {
+  const keys = new Map<string, Key>();
+  const clause = /DROP CONSTRAINT (?:IF EXISTS )?"(\w+)"|CONSTRAINT "(\w+)"\s+FOREIGN KEY\s*\(([^)]*)\)\s*REFERENCES\s+(?:"public"\.)?"(\w+)"/g;
+  for (const text of texts) {
+    for (const statement of text.replace(/--[^\n]*/g, '').split(';')) {
+      const from = /\b(?:ALTER|CREATE) TABLE\s+(?:ONLY\s+)?"(\w+)"/.exec(statement)?.[1];
+      if (!from) continue;
+      for (const [, dropped, added, columns, to] of statement.matchAll(clause)) {
+        // Postgres keeps 63 characters of a name, and PostgREST knows the key by what Postgres kept.
+        const name = (dropped ?? added)!.slice(0, 63);
+        if (dropped) keys.delete(name);
+        else keys.set(name, { name, from, to: to!, columns: listOf(columns!).map((column) => column.replace(/"/g, '')) });
+      }
+    }
+  }
+  return [...keys.values()];
+}
+
+function migrations(): string[] {
+  const dir = join(ROOT, 'prisma', 'migrations');
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort()
+    .map((name) => readFileSync(join(dir, name, 'migration.sql'), 'utf8'));
 }
 
 /** The relationships PostgREST finds between two tables: the keys either way, and a table whose primary key holds a key to each. */
@@ -119,30 +153,33 @@ interface Read {
  * Every select of one source with the table it reads: `.from('T').select(…)`, and `selectAll('T', columns, …)`, the web's
  * paged read of a whole table. A string is written out, joined with `+`, or a const of the same file.
  */
-function readsOf(file: string, source: string): { reads: Read[]; taken: ReadonlySet<ts.Node> } {
+function readsOf(file: string, source: string, embed: RegExp): { reads: Read[]; unread: string[] } {
   const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const consts = new Map<string, ts.Expression>();
   const reads: Read[] = [];
   const taken = new Set<ts.Node>();
-  const text = (node: ts.Node | undefined): string | null => {
+  const text = (node: ts.Node | undefined, parts: ts.Node[]): string | null => {
     if (!node) return null;
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
-      taken.add(node);
+      parts.push(node);
       return node.text;
     }
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-      const [left, right] = [text(node.left), text(node.right)];
+      const [left, right] = [text(node.left, parts), text(node.right, parts)];
       return left === null || right === null ? null : left + right;
     }
-    return ts.isIdentifier(node) ? text(consts.get(node.text)) : null;
+    return ts.isIdentifier(node) ? text(consts.get(node.text), parts) : null;
   };
   const declarations = (node: ts.Node): void => {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) consts.set(node.name.text, node.initializer);
     ts.forEachChild(node, declarations);
   };
   const add = (table: ts.Node | undefined, select: ts.Node | undefined): void => {
-    const [from, columns] = [text(table), text(select)];
-    if (from !== null && columns !== null) reads.push({ file, table: from, select: columns });
+    const parts: ts.Node[] = [];
+    const [from, columns] = [text(table, []), text(select, parts)];
+    if (from === null || columns === null) return;
+    reads.push({ file, table: from, select: columns });
+    for (const part of parts) taken.add(part);
   };
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
@@ -157,12 +194,14 @@ function readsOf(file: string, source: string): { reads: Read[]; taken: Readonly
   };
   declarations(sourceFile);
   visit(sourceFile);
-  return { reads, taken };
+  const unread = embeddingStrings(sourceFile, embed)
+    .filter((node) => !taken.has(node))
+    .map((node) => `${file}: ${node.getText(sourceFile).slice(0, 80)}`);
+  return { reads, unread };
 }
 
-/** The strings of a source that embed a table of the schema: each must be one a read was found for. */
-function embeddingStrings(file: string, source: string, embed: RegExp): ts.Node[] {
-  const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+/** The strings of a source that embed a table of the schema: each must be one a read took. */
+function embeddingStrings(sourceFile: ts.SourceFile, embed: RegExp): ts.Node[] {
   const found: ts.Node[] = [];
   const visit = (node: ts.Node): void => {
     if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateExpression(node)) && embed.test(node.getText(sourceFile))) found.push(node);
@@ -183,10 +222,10 @@ function sources(dir: string): string[] {
 }
 
 describe('an embed of a table that more than one key reaches names its key', () => {
-  const schema = readSchema(readFileSync(join(ROOT, 'prisma', 'schema.prisma'), 'utf8'));
+  const schema: Schema = { ...readSchema(readFileSync(join(ROOT, 'prisma', 'schema.prisma'), 'utf8')), keys: keysOfMigrations(migrations()) };
   const embed = new RegExp(`\\b(${[...schema.tables].join('|')})(![\\w]+)*\\(`);
   const files = [...sources(join(ROOT, 'web')), ...sources(join(ROOT, 'mobile'))].map((file) => ({ file: relative(ROOT, file), source: readFileSync(file, 'utf8') }));
-  const parsed = files.filter(({ source }) => /\.select\(|\bselectAll\b/.test(source) || embed.test(source)).map(({ file, source }) => ({ file, source, ...readsOf(file, source) }));
+  const parsed = files.filter(({ source }) => /\.select\(|\bselectAll\b/.test(source) || embed.test(source)).map(({ file, source }) => ({ file, ...readsOf(file, source, embed) }));
   const embeds = parsed.flatMap(({ file, reads }) => reads.flatMap((read) => embedsOf(read.table, read.select).map((found) => ({ file, ...found }))));
 
   it('reads the embeds of the web and of the app (not an empty list that passes)', () => {
@@ -195,16 +234,26 @@ describe('an embed of a table that more than one key reaches names its key', () 
     expect(said).toContain('mobile: CalendarLessons → Rooms');
     expect(said).toContain('web: MasterLessons → MasterLessonGroups');
     expect(said).toContain('web: CalendarLessons → CalendarLessonTeachers');
+    // Floors, not counts: a walk or a reader that loses part of the sources falls here.
+    expect(files.length).toBeGreaterThan(1100);
+    expect(parsed.flatMap(({ reads }) => reads).length).toBeGreaterThanOrEqual(40);
+    expect(embeds.length).toBeGreaterThanOrEqual(14);
+  });
+
+  it('takes the keys the database holds, whether or not schema.prisma declares them', () => {
+    // At least these two: a later key between the same tables is one more, and breaks nothing here.
+    expect(relationships(schema, 'CalendarLessons', 'Rooms').names).toEqual(
+      expect.arrayContaining(['CalendarLessons_roomId_schoolId_fkey', 'CalendarLessons_movedFromRoomId_schoolId_fkey']),
+    );
+    expect(relationships(schema, 'SubstitutePoolMembers', 'Users').names).toContain('SubstitutePoolMembers_createdByUserId_schoolId_fkey');
+    expect(schema.keys.length).toBeGreaterThanOrEqual(500);
+    // A longer name in a migration is cut by Postgres, and the hint has to be the cut one.
+    expect(schema.keys.map((key) => key.name)).toContain('TimplanStatements_publicationId_academicYearId_asOfDate_schoolI');
+    expect(Math.max(...schema.keys.map((key) => key.name.length))).toBe(63);
   });
 
   it('finds a table for every string that embeds one, so no embed goes unread', () => {
-    const unread = parsed.flatMap(({ file, source, reads }) => {
-      const read = new Set(reads.map((entry) => entry.select));
-      return embeddingStrings(file, source, embed)
-        .filter((node) => !((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && [...read].some((select) => select.includes(node.text))))
-        .map((node) => `${file}: ${node.getText(node.getSourceFile()).slice(0, 80)}`);
-    });
-    expect(unread).toEqual([]);
+    expect(parsed.flatMap(({ unread }) => unread)).toEqual([]);
   });
 
   it('names an existing key wherever the two tables have more than one relationship', () => {
@@ -266,8 +315,23 @@ describe('an embed of a table that more than one key reaches names its key', () 
       const { reads } = readsOf(
         'probe.ts',
         ["const COLUMNS = 'id, room:Rooms(name)';", "client.from('Lessons').select(COLUMNS);", "selectAll<Row>('Rooms', 'id, ' + 'name', 'name');", "input.select();"].join('\n'),
+        /\bRooms\(/,
       );
       expect(reads.map((read) => `${read.table}: ${read.select}`)).toEqual(['Lessons: id, room:Rooms(name)', 'Rooms: id, name']);
+    });
+
+    it('says which embed no read took, also when the same text is read elsewhere in the file', () => {
+      const { unread } = readsOf(
+        'probe.ts',
+        [
+          "client.from('Lessons').select('room:Rooms(name)');",
+          "client.rpc('next').select('room:Rooms(name)');",
+          "client.from(table).select('id, room:Rooms(name)');",
+          "client.from('Lessons').select(`id, room:Rooms(${columns})`);",
+        ].join('\n'),
+        /\bRooms\(/,
+      );
+      expect(unread).toEqual(["probe.ts: 'room:Rooms(name)'", "probe.ts: 'id, room:Rooms(name)'", 'probe.ts: `id, room:Rooms(${columns})`']);
     });
   });
 });
