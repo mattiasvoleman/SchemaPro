@@ -76,6 +76,7 @@ describe("Ring hem, the dialog", () => {
     const dialog = await open();
     expect(await dialog.findByRole("link", { name: "Gun Sjö 070-111 11 11" })).toHaveAttribute("href", "tel:0701111111");
     expect(dialog.getByText("Gun Sjö")).toBeInTheDocument();
+    expect(dialog.getByText("Att numren hämtas antecknas i skolans läslogg.")).toBeInTheDocument();
     expect(get).toHaveBeenCalledWith("/api/v1/call-home/students/p-1");
   });
 
