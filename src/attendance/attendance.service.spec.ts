@@ -1480,21 +1480,23 @@ describe('AttendanceService', () => {
       );
     };
 
+    /** A lesson as the marks' second read answers it: one the pupil has a mark on and the week does not show. */
+    const other = (id: string, hour: string, group: string) => ({
+      id,
+      startsAt: new Date(`${DAY}T${hour}:00:00.000Z`),
+      endsAt: new Date(`${DAY}T${hour}:45:00.000Z`),
+      status: 'SCHEDULED',
+      subjectId: 'subject',
+      studentGroupId: group,
+      subject: { name: id },
+      extraGroups: [],
+    });
+
     it('says of each lesson whether the pupil is on its list now, as the register’s write asks it', async () => {
       day(tx, [own('mine', '09:00', '09:45')], [
         { calendarLessonId: 'left', status: 'ABSENT', note: null },
         { calendarLessonId: 'group', status: 'ABSENT', note: null },
       ]);
-      const other = (id: string, hour: string, group: string) => ({
-        id,
-        startsAt: new Date(`${DAY}T${hour}:00:00.000Z`),
-        endsAt: new Date(`${DAY}T${hour}:45:00.000Z`),
-        status: 'SCHEDULED',
-        subjectId: 'subject',
-        studentGroupId: group,
-        subject: { name: id },
-        extraGroups: [],
-      });
       tx['calendarLesson']!['findMany']!.mockReset()
         .mockResolvedValueOnce([own('mine', '09:00', '09:45')])
         .mockResolvedValueOnce([other('left', '07', 'the class before'), other('group', '08', 'a teaching group')]);
@@ -1508,6 +1510,24 @@ describe('AttendanceService', () => {
         ['mine', true],
       ]);
       expect(tx['calendarLessonStudent']!['findMany']!.mock.calls[0]![0].where).toEqual({ calendarLessonId: { in: ['left', 'group', 'mine'] }, studentId: { in: [STUDENT_A] } });
+    });
+
+    it('has on the list a pupil whom a replacing group takes off the register’s, as the write does', async () => {
+      // Reads SvA, which replaces the subject of the class's lesson, and has a mark on that lesson: the register shows them no longer, and its write still takes them.
+      day(tx, [], [{ calendarLessonId: 'svenska', status: 'ABSENT', note: null }]);
+      tx['calendarLesson']!['findMany']!.mockReset().mockResolvedValueOnce([]).mockResolvedValueOnce([other('svenska', '08', PRIMARY_GROUP)]);
+      tx['studentGroup']!['findMany']!.mockImplementation(({ where }: { where: { replacesSubjectId?: unknown } }) =>
+        Promise.resolve(
+          where.replacesSubjectId
+            ? [{ id: 'sva', replacesSubjectId: 'subject', academicYearId: 'year' }]
+            : [{ id: PRIMARY_GROUP, academicYearId: 'year', kind: 'CLASS', halfOfId: null }],
+        ),
+      );
+      roster([PRIMARY_GROUP], ['sva']);
+
+      const answer = await service.pupilDay(STUDENT_A, DAY, admin());
+
+      expect(answer.lessons.map((l) => [l.lessonId, l.onRoster])).toEqual([['svenska', true]]);
     });
 
     it('says which lessons have ended by now', async () => {

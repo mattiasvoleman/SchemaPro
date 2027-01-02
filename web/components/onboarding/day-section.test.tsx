@@ -110,9 +110,10 @@ beforeEach(() => {
   post.mockResolvedValue({ created: 0, updated: 1 });
 });
 
-function show(writes = true) {
-  // The week's read says itself when it is asked again, so the delay is set to nothing rather than the default second.
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 }, mutations: { retry: false } } });
+// The week's read says itself when it is asked again, so the delay is set to nothing rather than the default second.
+const freshClient = () => new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 }, mutations: { retry: false } } });
+
+function show(writes = true, client = freshClient()) {
   const view = render(
     <NextIntlClientProvider locale="sv" messages={sv} timeZone="Europe/Stockholm">
       <QueryClientProvider client={client}>
@@ -228,6 +229,18 @@ describe("I dag on the pupil page", () => {
     expect(get).toHaveBeenCalledWith(`/api/v1/attendance/pupils/${PUPIL}?date=2027-01-12`);
     expect(get).toHaveBeenCalledWith(`/api/v1/family/schedule?studentId=${PUPIL}&week=2027-01-12`);
     expect(get).toHaveBeenCalledWith(`/api/v1/absence-reports?date=2027-01-12&studentId=${PUPIL}`);
+  });
+
+  it("reads the register again when the page is drawn anew, though what it read is still fresh", async () => {
+    // The register is opened from here and saved on a page that knows nothing of this read, and the app keeps an answer fresh for 30 s (app-providers).
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+    state.register = [{ lessons: [MATHS] }, { lessons: [{ ...MATHS, status: "PRESENT", covered: false }] }];
+    const first = show(true, client);
+    expect((await rows())[0]).toHaveTextContent("Ogiltig frånvaro");
+    first.unmount();
+
+    show(true, client);
+    await waitFor(async () => expect((await rows())[0]).toHaveTextContent("Närvarande"));
   });
 });
 
