@@ -128,7 +128,7 @@ jest.mock('../services/openLessons', () => ({
   })),
 }));
 jest.mock('../services/registerPrefill', () => ({
-  fetchPrefill: jest.fn(async () => ({ reported: new Set(['s1']), fill: [], unread: true })),
+  fetchPrefill: jest.fn(async () => ({ reported: new Set(['s1']), fill: [], stored: new Map(), storedUnread: false, onlyQueued: false, unread: true })),
 }));
 jest.mock('../services/children', () => ({
   ...jest.requireActual('../services/children'),

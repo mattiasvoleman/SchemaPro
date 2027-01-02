@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -35,6 +35,8 @@ import { FORM_MAX, REGISTER_MAX, useColumnLayout, widthClass } from '../../layou
 
 /** A pupil and the mark to save for them. */
 type Mark = readonly [studentId: string, status: AttendanceStatus];
+/** The marks of one lesson, by pupil. */
+type Marks = ReadonlyMap<string, AttendanceStatus>;
 
 interface StudentAttendanceItem {
   readonly student: Student;
@@ -234,6 +236,8 @@ function StudentRow({ item, onStatusChange, large }: StudentRowProps): React.JSX
  *  - FaceID / TouchID is required immediately before submitting.
  *  - The sync banner reflects live connection state from SyncContext.
  *  - The marks belong to their lesson: opening another starts from its own.
+ *    The register is read when a lesson is opened, and again when this tab gets
+ *    the focus back and when the phone learns that the server refused marks.
  *    The marks already saved stand filled in, and only what the teacher
  *    changes is sent: a mark nobody here changed is never written over what
  *    was saved since. A pupil whose absence was reported is marked Giltig
@@ -301,33 +305,73 @@ export function AttendanceScreen(): React.JSX.Element {
     });
   }, [activeLesson]);
 
-  // Anmäld frånvaro, asked of the gateway each time a lesson is opened; one for a lesson no longer shown is dropped.
+  /** Raised when this tab gets the focus back. The first focus is the mounting, which reads by itself. */
+  const [returned, setReturned] = useState(0);
+  const beenFocused = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (beenFocused.current) setReturned((count) => count + 1);
+      beenFocused.current = true;
+    }, []),
+  );
+  /** How many marks the server has refused, as far as the phone knows: they are not saved, whatever was read before. */
+  const refused = syncState.problem?.code === 'RECORDS_REFUSED' ? syncState.problem.count : 0;
+  /** `sentHere` as it stands, for a read to know what was there when it was asked. */
+  const sentNow = useRef(sentHere);
+  useEffect(() => {
+    sentNow.current = sentHere;
+  }, [sentHere]);
+  /** The opening being read: its answer once one has come, and whether the filled-in marks have been said. */
+  const reading = useRef<{ readonly lesson: object; answer: Prefill | null; saidKept: boolean } | null>(null);
+
+  // The register, asked for each time a lesson is opened; an answer for a lesson no longer shown is dropped.
   useEffect(() => {
     const teacherId = authState.teacherId;
-    if (!activeLesson || !teacherId) return undefined;
+    if (!activeLesson || !teacherId) {
+      reading.current = null;
+      return undefined;
+    }
     const opened = activeLesson.id;
     let current = true;
-    // An earlier answer says nothing about this opening: it is put away until the new one is here.
-    setPrefill(null);
+    // The same opening read again keeps what is shown until the new answer is here.
+    if (reading.current?.lesson !== activeLesson) {
+      reading.current = { lesson: activeLesson, answer: null, saidKept: false };
+      // An earlier answer says nothing about this opening: it is put away until the new one is here.
+      setPrefill(null);
+    }
+    const opening = reading.current;
     // What was saved here before this read is in its answer, on the gateway or still in the queue.
-    setSentHere((previous) => {
-      const next = new Map(previous);
-      next.delete(opened);
-      return next;
-    });
+    const asked = sentNow.current.get(opened);
+    const savedSince = (marks: Marks | undefined): Marks => new Map([...(marks ?? NO_MARKS)].filter(([id, status]) => asked?.get(id) !== status));
     void fetchPrefill(opened, teacherId).then((value) => {
       if (!current) return;
+      const before = opening.answer;
+      // Read again and not all of it came, where all had come before: nothing changes.
+      if (before !== null && !before.unread && value.unread) return;
+      opening.answer = value;
       setPrefill({ lessonId: opened, value });
+      setSentHere((previous) => new Map(previous).set(opened, savedSince(previous.get(opened))));
+      // A mark that says what is already saved is no change: it must not stay and be sent over a later save.
+      const saved = new Map([...value.stored, ...savedSince(sentNow.current.get(opened))]);
+      setDrafts((previous) => {
+        const marks = previous.get(opened);
+        if (marks === undefined) return previous;
+        return new Map(previous).set(opened, new Map([...marks].filter(([id, status]) => saved.get(id) !== status)));
+      });
+      // Said once: that marks are filled in, and of the first answer what could not be read.
+      const kept = !opening.saidKept && !value.storedUnread && value.stored.size > 0;
+      if (kept) opening.saidKept = true;
       const said = [
-        ...(value.storedUnread ? [t('attendance.storedUnread')] : []),
-        ...(value.unread ? [t('attendance.reportedUnread')] : []),
+        ...(kept ? [t('attendance.storedKept')] : []),
+        ...(before === null && value.storedUnread ? [t(value.onlyQueued ? 'attendance.storedWaiting' : 'attendance.storedUnread')] : []),
+        ...(before === null && value.unread ? [t('attendance.reportedUnread')] : []),
       ];
       if (said.length > 0 && Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(said.join(' '));
     });
     return () => {
       current = false;
     };
-  }, [activeLesson, authState.teacherId, t]);
+  }, [activeLesson, authState.teacherId, t, returned, refused]);
 
   const listData = useMemo<StudentAttendanceItem[]>(
     () =>
@@ -372,9 +416,14 @@ export function AttendanceScreen(): React.JSX.Element {
   const handleStatusChange = useCallback(
     (studentId: string, status: AttendanceStatus): void => {
       if (lessonId === undefined) return;
-      setDrafts((previous) => new Map(previous).set(lessonId, new Map(previous.get(lessonId)).set(studentId, status)));
+      setDrafts((previous) => {
+        const marks = new Map(previous.get(lessonId)).set(studentId, status);
+        // Set back to what is saved: nothing is left of it to be sent over a later save.
+        if (held.get(studentId) === status) marks.delete(studentId);
+        return new Map(previous).set(lessonId, marks);
+      });
     },
-    [lessonId],
+    [lessonId, held],
   );
 
   /** Verifies the teacher, and queues these marks as the register of the lesson. */
@@ -510,14 +559,6 @@ export function AttendanceScreen(): React.JSX.Element {
         >
           <Text style={styles.logButtonText}>{t('lessonLog.title')}</Text>
         </TouchableOpacity>
-        {activeLessonFromCache && (
-          <Text style={styles.headerCached}>{t('attendance.cachedList')}</Text>
-        )}
-        {held.size > 0 && !storedUnread ? <Text style={styles.headerCached}>{t('attendance.storedKept')}</Text> : null}
-        <View accessibilityLiveRegion="polite" collapsable={false}>
-          {storedUnread ? <Text style={styles.headerCached}>{t('attendance.storedUnread')}</Text> : null}
-          {answered?.unread === true ? <Text style={styles.headerCached}>{t('attendance.reportedUnread')}</Text> : null}
-        </View>
       </View>
 
       {/* ── Loading overlay ────────────────────────────────────────────── */}
@@ -529,6 +570,21 @@ export function AttendanceScreen(): React.JSX.Element {
 
       {/* ── Student list (FlashList for 60 fps) ────────────────────────── */}
       <FlashList
+        ListHeaderComponent={
+          <View>
+            {activeLessonFromCache && (
+              <Text style={styles.headerCached}>{t('attendance.cachedList')}</Text>
+            )}
+            {answered === null && authState.teacherId ? <Text style={styles.headerCached}>{t('attendance.storedReading')}</Text> : null}
+            <View accessibilityLiveRegion="polite" collapsable={false}>
+              {held.size > 0 && !storedUnread ? <Text style={styles.headerCached}>{t('attendance.storedKept')}</Text> : null}
+              {storedUnread ? (
+                <Text style={styles.headerCached}>{t(answered?.onlyQueued ? 'attendance.storedWaiting' : 'attendance.storedUnread')}</Text>
+              ) : null}
+              {answered?.unread === true ? <Text style={styles.headerCached}>{t('attendance.reportedUnread')}</Text> : null}
+            </View>
+          </View>
+        }
         data={listData}
         renderItem={renderItem}
         keyExtractor={keyExtractor}

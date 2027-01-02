@@ -150,6 +150,8 @@ export const en: Messages = {
     cachedList: 'The list could not be fetched just now. This is the one last saved on this phone, and it may be out of date.',
     storedKept: 'Saved marks are filled in. Only what you change is sent.',
     storedUnread: 'What is already saved could not be read. Only the students you mark are sent.',
+    storedReading: 'Reading what is already saved …',
+    storedWaiting: 'Your saved marks are waiting to be sent. What is on the server could not be read.',
     submit: 'Submit attendance · Face ID / Touch ID',
     submitA11y: 'Submit attendance, requires biometric verification',
     incompleteTitle: 'Attendance is incomplete',

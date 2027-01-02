@@ -49,7 +49,7 @@ jest.mock('../../services/database/localDatabase', () => ({
   ),
 }));
 jest.mock('../../services/registerPrefill', () => ({
-  fetchPrefill: jest.fn(async () => ({ reported: new Set<string>(), fill: [], stored: new Map(), storedUnread: false, unread: false })),
+  fetchPrefill: jest.fn(async () => ({ reported: new Set<string>(), fill: [], stored: new Map(), storedUnread: false, onlyQueued: false, unread: false })),
 }));
 
 import { AttendanceScreen } from './AttendanceScreen';
@@ -73,7 +73,7 @@ it('opens ämne och läxa of the lesson on the register', async () => {
 
 const prefill = jest.mocked(fetchPrefill);
 /** What the register was read as: nothing reported, nothing saved and every read answered, unless the test says. */
-const read = (over: Partial<Prefill> = {}): Prefill => ({ reported: new Set(), fill: [], stored: new Map(), storedUnread: false, unread: false, ...over });
+const read = (over: Partial<Prefill> = {}): Prefill => ({ reported: new Set(), fill: [], stored: new Map(), storedUnread: false, onlyQueued: false, unread: false, ...over });
 
 /** The marks that are chosen on the register, by the words a screen reader hears. */
 const chosen = (tree: TestRenderer.ReactTestRenderer): string[] =>

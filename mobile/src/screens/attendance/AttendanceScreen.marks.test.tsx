@@ -4,7 +4,7 @@
  */
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
-import { Alert, BackHandler } from 'react-native';
+import { AccessibilityInfo, Alert, BackHandler } from 'react-native';
 
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 jest.mock('expo-system-ui', () => ({ setBackgroundColorAsync: jest.fn(async () => undefined) }));
@@ -17,7 +17,7 @@ jest.mock('expo-router', () => {
     useRouter: () => router,
     useFocusEffect: (effect: () => void | (() => void)) => {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      require('react').useEffect(() => (mockFocused ? effect() : undefined), [effect]);
+      require('react').useEffect(() => (mockFocused ? effect() : undefined), [effect, mockFocused]);
     },
   };
 });
@@ -41,9 +41,13 @@ const lessonOf = (id: string, studentIds: string[] = ['s1', 's2'], startTime = '
 });
 let mockLesson: MockLesson = lessonOf('a');
 let mockFromList = false;
+/** What the phone knows is wrong with the sync: refused marks are one thing. */
+let mockProblem: { code: 'RECORDS_REFUSED'; count: number } | null = null;
 jest.mock('../../context/SyncContext', () => {
   const value = {
-    syncState: { status: 'connected', lastSyncedAt: null, pendingCount: 0, problem: null },
+    get syncState() {
+      return { status: 'connected', lastSyncedAt: null, pendingCount: 0, problem: mockProblem };
+    },
     get activeLesson() {
       return mockLesson;
     },
@@ -84,6 +88,7 @@ const answer = (reported: string[], fill: string[], unread = false): Prefill => 
   fill,
   stored: new Map(),
   storedUnread: false,
+  onlyQueued: false,
   unread,
 });
 /** A register that already holds these marks. */
@@ -133,10 +138,22 @@ async function press(label: string): Promise<void> {
   await settle();
 }
 
+const disabled = (): boolean => labelled(sv('attendance.submitA11y')).props.disabled as boolean;
+
 /** The save button, pressed past its disabled state where it has one: the handler says no by itself. */
 const save = (): Promise<void> => press(sv('attendance.submitA11y'));
 
+/** The tab left and come back to. */
+async function comeBack(): Promise<void> {
+  mockFocused = false;
+  await act(async () => tree!.update(<AttendanceScreen />));
+  mockFocused = true;
+  await act(async () => tree!.update(<AttendanceScreen />));
+  await settle();
+}
+
 beforeEach(() => {
+  mockProblem = null;
   mockLesson = lessonOf('a');
   mockFromList = false;
   mockFocused = true;
@@ -228,7 +245,6 @@ describe('what the app fills in follows the latest answer', () => {
 });
 
 describe('the marks already saved', () => {
-  const disabled = (): boolean => labelled(sv('attendance.submitA11y')).props.disabled as boolean;
 
   it('stand filled in, and only the one the teacher changes is sent', async () => {
     prefill.mockResolvedValue(holding({ s1: 'late', s2: 'present' }));
@@ -258,6 +274,36 @@ describe('the marks already saved', () => {
     expect(disabled()).toBe(true);
     expect(mockEnqueue).not.toHaveBeenCalled();
     expect(alert).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a tap on the mark the pupil already has', ['late'] as const],
+    ['a change taken back', ['present', 'late'] as const],
+  ])('send nothing later for %s, whatever has been saved since', async (_what, taps) => {
+    prefill.mockResolvedValueOnce(holding({ s1: 'late', s2: 'present' })).mockResolvedValue(holding({ s1: 'excused', s2: 'present' }));
+    await render();
+    for (const status of taps) await press(mark('Ada Andersson', status));
+
+    await open(lessonOf('a'));
+
+    expect(chosen()).toEqual([mark('Ada Andersson', 'excused'), mark('Bo Berg', 'present')]);
+    expect(disabled()).toBe(true);
+  });
+
+  it('send nothing later for a tap made while they were read that says the same', async () => {
+    let arrive!: (value: Prefill) => void;
+    prefill
+      .mockReturnValueOnce(new Promise<Prefill>((resolve) => (arrive = resolve)))
+      .mockResolvedValue(holding({ s1: 'excused', s2: 'present' }));
+    await render();
+    await press(mark('Ada Andersson', 'late'));
+    await act(async () => arrive(holding({ s1: 'late', s2: 'present' })));
+    await settle();
+
+    await open(lessonOf('a'));
+
+    expect(chosen()).toEqual([mark('Ada Andersson', 'excused'), mark('Bo Berg', 'present')]);
+    expect(disabled()).toBe(true);
   });
 
   it('wants the rest of a partly saved register of today’s lesson marked, and sends just those', async () => {
@@ -294,6 +340,72 @@ describe('the marks already saved', () => {
     expect(mockEnqueue.mock.calls).toEqual([['a', 's1', 'present', 'u1']]);
   });
 
+  it('are not sent again by the dialog that leaves pupils unmarked', async () => {
+    prefill.mockResolvedValue(holding({ s1: 'late' }));
+    mockLesson = lessonOf('a', ['s1', 's2', 's3']);
+    await render();
+    await press(mark('Bo Berg', 'present'));
+    await save();
+
+    const anyway = (alert.mock.calls.at(-1)![2] as { onPress?: () => void }[])[1]!;
+    await act(async () => anyway.onPress!());
+    await settle();
+
+    expect(mockEnqueue.mock.calls).toEqual([['a', 's2', 'present', 'u1']]);
+  });
+
+  it('keep what an earlier save from this screen sent, through a second one', async () => {
+    prefill.mockResolvedValue(holding({ s1: 'late', s2: 'present' }));
+    await render();
+    await press(mark('Ada Andersson', 'present'));
+    await save();
+    await press(mark('Bo Berg', 'excused'));
+    await save();
+
+    expect(chosen()).toEqual([mark('Ada Andersson', 'present'), mark('Bo Berg', 'excused')]);
+    expect(disabled()).toBe(true);
+    expect(mockEnqueue.mock.calls).toEqual([['a', 's1', 'present', 'u1'], ['a', 's2', 'excused', 'u1']]);
+  });
+
+  it('are not claimed where there are none, or where they could not all be read', async () => {
+    prefill.mockResolvedValueOnce(answer([], [])).mockResolvedValue({ ...holding({ s1: 'late' }), storedUnread: true, unread: true });
+    await render();
+    expect(hasWords(sv('attendance.storedKept'))).toBe(false);
+
+    await open(lessonOf('a'));
+
+    expect(hasWords(sv('attendance.storedKept'))).toBe(false);
+    expect(hasWords(sv('attendance.storedUnread'))).toBe(true);
+  });
+
+  it('leave a pupil left out of a save unmarked, though the answer that fills comes after it', async () => {
+    let arrive!: (value: Prefill) => void;
+    prefill.mockReturnValue(new Promise<Prefill>((resolve) => (arrive = resolve)));
+    await render();
+    await press(mark('Bo Berg', 'present'));
+    await save();
+    await act(async () => (alert.mock.calls.at(-1)![2] as { onPress?: () => void }[])[1]!.onPress!());
+    await settle();
+
+    await act(async () => arrive(answer(['s1'], ['s1'])));
+    await settle();
+
+    expect(chosen()).toEqual([mark('Bo Berg', 'present')]);
+  });
+
+  it('are said to a screen reader to be unread, once, where they are', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => undefined);
+    prefill.mockResolvedValueOnce(unread).mockResolvedValue(answer([], [], true));
+
+    await render();
+    expect(announce.mock.calls).toEqual([[`${sv('attendance.storedUnread')} ${sv('attendance.reportedUnread')}`]]);
+
+    announce.mockClear();
+    await open(lessonOf('a'));
+    expect(announce.mock.calls).toEqual([[sv('attendance.reportedUnread')]]);
+    announce.mockRestore();
+  });
+
   it('are read anew at the next opening, over what this screen saved before it', async () => {
     prefill.mockResolvedValueOnce(answer([], [])).mockResolvedValue(holding({ s1: 'late' }));
     mockLesson = lessonOf('a', ['s1']);
@@ -306,6 +418,166 @@ describe('the marks already saved', () => {
 
     expect(chosen()).toEqual([mark('Ada Andersson', 'late')]);
   });
+});
+
+describe('the register read again', () => {
+  const late = holding({ s1: 'late', s2: 'present' });
+  /** Never answered: a read that is still on its way. */
+  const pending = (): Promise<Prefill> => new Promise<Prefill>(() => undefined);
+
+  it('is read when the tab gets the focus back, and shows what is saved by then without touching an unsaved mark', async () => {
+    prefill.mockResolvedValueOnce(late).mockResolvedValue(holding({ s1: 'excused', s2: 'late' }));
+    await render();
+    expect(prefill).toHaveBeenCalledTimes(1);
+    await press(mark('Bo Berg', 'absent'));
+
+    await comeBack();
+
+    expect(prefill).toHaveBeenCalledTimes(2);
+    expect(chosen()).toEqual([mark('Ada Andersson', 'excused'), mark('Bo Berg', 'absent')]);
+  });
+
+  it('keeps what is shown while the new answer is on its way', async () => {
+    prefill.mockResolvedValueOnce(late).mockReturnValue(pending());
+    await render();
+
+    await comeBack();
+
+    expect(chosen()).toEqual([mark('Ada Andersson', 'late'), mark('Bo Berg', 'present')]);
+    expect(hasWords(sv('attendance.storedReading'))).toBe(false);
+  });
+
+  it('is read when the phone learns of refused marks, which then no longer stand as saved', async () => {
+    prefill.mockResolvedValueOnce(holding({ s2: 'present' })).mockResolvedValue(holding({ s2: 'present' }));
+    mockLesson = lessonOf('a');
+    await render();
+    await press(mark('Ada Andersson', 'late'));
+    await save();
+    expect(chosen()).toEqual([mark('Ada Andersson', 'late'), mark('Bo Berg', 'present')]);
+
+    mockProblem = { code: 'RECORDS_REFUSED', count: 1 };
+    await act(async () => tree!.update(<AttendanceScreen />));
+    await settle();
+
+    expect(prefill).toHaveBeenCalledTimes(2);
+    expect(chosen()).toEqual([mark('Bo Berg', 'present')]);
+  });
+
+  it.each([
+    ['none of it came', { ...unread }],
+    ['the reported absences did not come', { ...late, stored: new Map([['s1', 'excused' as const]]), unread: true }],
+  ])('changes nothing where all had come before and %s', async (_what, second) => {
+    prefill.mockResolvedValueOnce(late).mockResolvedValue(second);
+    await render();
+
+    await comeBack();
+
+    expect(chosen()).toEqual([mark('Ada Andersson', 'late'), mark('Bo Berg', 'present')]);
+    expect(hasWords(sv('attendance.storedUnread'))).toBe(false);
+    expect(hasWords(sv('attendance.reportedUnread'))).toBe(false);
+  });
+
+  it('takes a later answer where the first one could not read it all', async () => {
+    prefill.mockResolvedValueOnce(unread).mockResolvedValue(late);
+    await render();
+
+    await comeBack();
+
+    expect(chosen()).toEqual([mark('Ada Andersson', 'late'), mark('Bo Berg', 'present')]);
+    expect(hasWords(sv('attendance.storedUnread'))).toBe(false);
+  });
+
+  it('keeps a save made while it is on its way over what it says', async () => {
+    let arrive!: (value: Prefill) => void;
+    prefill.mockResolvedValueOnce(late).mockReturnValue(new Promise<Prefill>((resolve) => (arrive = resolve)));
+    await render();
+    await comeBack();
+    await press(mark('Ada Andersson', 'present'));
+    await save();
+    await act(async () => arrive(late));
+    await settle();
+
+    expect(chosen()).toEqual([mark('Ada Andersson', 'present'), mark('Bo Berg', 'present')]);
+    expect(disabled()).toBe(true);
+  });
+
+  it('does not drop a change back to what that answer says, made after a save it has not seen', async () => {
+    let arrive!: (value: Prefill) => void;
+    prefill.mockResolvedValueOnce(late).mockReturnValue(new Promise<Prefill>((resolve) => (arrive = resolve)));
+    await render();
+    await comeBack();
+    await press(mark('Ada Andersson', 'present'));
+    await save();
+    await press(mark('Ada Andersson', 'late'));
+    await act(async () => arrive(late));
+    await settle();
+
+    expect(chosen()).toEqual([mark('Ada Andersson', 'late'), mark('Bo Berg', 'present')]);
+    expect(disabled()).toBe(false);
+  });
+});
+
+describe('what the register says about what is saved', () => {
+  const words = (): string[] => [sv('attendance.storedReading'), sv('attendance.storedKept'), sv('attendance.storedUnread'), sv('attendance.storedWaiting')].filter(hasWords);
+  const liveRegion = () => tree!.root.find((n) => typeof n.type === 'string' && n.props.accessibilityLiveRegion === 'polite');
+  const inLiveRegion = (text: string): boolean =>
+    liveRegion().findAll((n) => (n.type as unknown) === 'Text' && [n.props.children].flat(Infinity).join('') === text).length > 0;
+
+  it('says that it is being read until the answer is here, and saving does not wait for it', async () => {
+    let arrive!: (value: Prefill) => void;
+    prefill.mockReturnValue(new Promise<Prefill>((resolve) => (arrive = resolve)));
+    await render();
+    expect(words()).toEqual([sv('attendance.storedReading')]);
+    await press(mark('Ada Andersson', 'present'));
+    await press(mark('Bo Berg', 'present'));
+    expect(disabled()).toBe(false);
+
+    await act(async () => arrive(answer([], [])));
+    await settle();
+
+    expect(words()).toEqual([]);
+  });
+
+  it('says where it cannot reach the server that the marks shown wait to be sent', async () => {
+    prefill.mockResolvedValue({ ...unread, stored: new Map([['s1', 'late']]), onlyQueued: true });
+    await render();
+
+    expect(words()).toEqual([sv('attendance.storedWaiting')]);
+    expect(inLiveRegion(sv('attendance.storedWaiting'))).toBe(true);
+  });
+
+  it('puts what it says in the live region: that the marks are filled in, and that they could not be read', async () => {
+    prefill.mockResolvedValueOnce(holding({ s1: 'late' })).mockResolvedValue(unread);
+    await render();
+    expect(inLiveRegion(sv('attendance.storedKept'))).toBe(true);
+
+    await open(lessonOf('a'));
+
+    expect(inLiveRegion(sv('attendance.storedUnread'))).toBe(true);
+  });
+
+  it('tells a screen reader once for an opening that the marks are filled in', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => undefined);
+    prefill.mockResolvedValue(holding({ s1: 'late' }));
+
+    await render();
+    await comeBack();
+
+    expect(announce.mock.calls).toEqual([[sv('attendance.storedKept')]]);
+    announce.mockRestore();
+  });
+
+  it('tells a screen reader once for an opening what could not be read, in the words shown', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => undefined);
+    prefill.mockResolvedValue({ ...unread, stored: new Map([['s1', 'late']]), onlyQueued: true });
+
+    await render();
+    await comeBack();
+
+    expect(announce.mock.calls).toEqual([[`${sv('attendance.storedWaiting')} ${sv('attendance.reportedUnread')}`]]);
+    announce.mockRestore();
+  });
+
 });
 
 describe('the marks belong to their lesson', () => {

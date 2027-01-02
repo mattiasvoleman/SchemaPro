@@ -33,6 +33,8 @@ export interface Prefill {
   readonly stored: ReadonlyMap<string, AttendanceStatus>;
   /** The saved marks could not all be read: what is not shown may still be saved. */
   readonly storedUnread: boolean;
+  /** The gateway could not be read, and what `stored` holds waits in this phone's queue. */
+  readonly onlyQueued: boolean;
   /** One of the reads failed, so that the reported absences may not be filled in: the register says so. */
   readonly unread: boolean;
 }
@@ -68,7 +70,7 @@ function fetchRecords(lessonId: string): Promise<RecordedMark[]> {
       noStore: true,
       signal,
     }),
-  ).then((answer) => answer.records);
+  ).then((answer) => answer.records ?? Promise.reject(new Error('The answer holds no records.')));
 }
 
 /** Marks of this lesson that the teacher has saved and the phone has not yet sent, oldest first. */
@@ -105,11 +107,13 @@ export async function fetchPrefill(lessonId: string, teacherId: string): Promise
   const waiting = queued.status === 'fulfilled' ? queued.value : [];
   const storedUnread = records.status === 'rejected' || queued.status === 'rejected';
   const nobodyHas = !storedUnread && waiting.length === 0 && !held.some((record) => record.status !== 'UNKNOWN');
+  const stored = storedMarks(held, waiting);
   return {
     reported: new Set(ids),
     fill: nobodyHas ? ids : [],
-    stored: storedMarks(held, waiting),
+    stored,
     storedUnread,
+    onlyQueued: records.status === 'rejected' && stored.size > 0,
     unread: reported.status === 'rejected' || storedUnread,
   };
 }

@@ -154,6 +154,8 @@ export const sv = {
     cachedList: 'Listan gick inte att hämta just nu. Det här är den som sparades senast på telefonen, och den kan vara inaktuell.',
     storedKept: 'Det sparade står ifyllt. Bara det du ändrar skickas.',
     storedUnread: 'Det som redan är sparat gick inte att läsa. Bara de elever du markerar skickas.',
+    storedReading: 'Hämtar det som redan är sparat …',
+    storedWaiting: 'Dina sparade markeringar väntar på att skickas. Det som finns på servern gick inte att läsa.',
     submit: 'Skicka närvaro · Face ID / Touch ID',
     submitA11y: 'Skicka närvaro, kräver biometrisk verifiering',
     incompleteTitle: 'Närvaron är inte klar',
