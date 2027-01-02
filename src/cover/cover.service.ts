@@ -902,7 +902,8 @@ export class CoverService {
     }
     // Only the rule of the last decision asks whether this pass follows its lesson still.
     const followsNot = inputs.unkept.lastDecision && nowTeach !== null && (await this.followsNoMore(io, lesson, outside));
-    const { put, restore, leaving, reassigned } = planUnkeptUndo({ ...inputs.unkept, now: nowTeach, held: followsNot });
+    const gone = await this.goneSince(io, inputs.unkept.removed);
+    const { put, restore, leaving, reassigned } = planUnkeptUndo({ ...inputs.unkept, gone, now: nowTeach, held: followsNot });
     if (reassigned) effects.reassigned.push(lesson.id);
     await io.lock(restore.map((row) => row.teacherId));
     const restoring = new Set(restore.map((row) => row.teacherId));
@@ -964,10 +965,7 @@ export class CoverService {
     },
   ): Promise<CoverEffects> {
     const { lesson, decision, decisions, effects, reinstates, outside, movedBack } = args;
-    const removedIds = args.plan.removed.map((row) => row.teacherId);
-    // A person removed since has no row to make.
-    const known = removedIds.length > 0 ? await io.known(removedIds) : new Set<string>();
-    const gone = new Set(removedIds.filter((id) => !known.has(id)));
+    const gone = await this.goneSince(io, args.plan.removed);
     const held = await this.followsNoMore(io, lesson, outside);
     const plan = planHeldUndo({ ...args.plan, gone, held });
     const onBefore = new Set(args.plan.teachers.map((t) => t.teacherId));
@@ -1009,6 +1007,13 @@ export class CoverService {
       told: (decision.decision === 'CANCELLED' ? plan.after : plan.on).map((row) => row.teacherId),
     });
     return effects;
+  }
+
+  /** Those the decision took off who are no longer in the school: a person removed since has no row to make. */
+  private async goneSince(io: UndoIo, removed: ReadonlyArray<{ teacherId: string }>): Promise<Set<string>> {
+    const ids = removed.map((row) => row.teacherId);
+    const known = ids.length > 0 ? await io.known(ids) : new Set<string>();
+    return new Set(ids.filter((id) => !known.has(id)));
   }
 
   /** A pass that has begun or has a register, or lies on a date its lesson does not run on (a class teacher has moved it there): an undo gives it back exactly whom the decision took off. */
