@@ -10602,7 +10602,7 @@ A pasted menu is split into days by the web and shown before it is saved. The se
 
 The web shows the week's menu to a pupil and a teacher under the week on their start page, and to a guardian in the child's week, at the day's lunch or above the day. A week without a menu draws nothing; a failed read is said and the schedule is still shown.
 
-The app shows it at the same place to a pupil and a guardian, and to staff as the first row under each day of their schedule, on a day without lessons too. To a screen reader a day's dishes are one unit, marked Swedish where the platform has such a mark (iOS); in an English app the words before the dishes are then read with the same voice.
+In the app a pupil and a guardian see it at the day's lunch or above the day, and staff as the first row under each day of their schedule, on a day without lessons too. To a screen reader a day's dishes are one unit, marked Swedish where the platform has such a mark (iOS); in an English app the words before the dishes are then read with the same voice.
 
 ### 88.2 Order and rollback
 
