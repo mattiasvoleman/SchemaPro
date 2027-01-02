@@ -987,6 +987,22 @@ describe('CoverService', () => {
       expect(tx.teacherAbsenceCover.deleteMany).not.toHaveBeenCalled();
     });
 
+    it('UNDO that puts a vikarie back on a pass that kept nothing asks what it keeps before the vikarie’s row is written', async () => {
+      // Decided before passes kept their teachers: the vikarie was taken off for självstudier and nothing was kept (held-passes.ts).
+      twoDecided({ [LESSON]: { teachers: [], note: SUPERVISED_STUDY_NOTE } }, [
+        decision({ decision: 'SUPERVISED_STUDY', absentTeacherId: S, removedTeachers: [{ teacherId: S, role: 'SUBSTITUTE' }], substituteId: null }),
+      ]);
+      tx.user.findMany.mockResolvedValue([{ id: S }]);
+
+      await cover.bulk({ action: 'UNDO', items: [{ lessonId: LESSON, absenceId: ABSENCE, expected: 'HANDLED' }] }, testUser());
+
+      const asked = tx.$queryRaw.mock.calls.findIndex(([statement]) => ((statement as { sql?: string }).sql ?? '').includes('app.school_publish_mode'));
+      expect(asked).toBeGreaterThanOrEqual(0);
+      expect(tx.calendarLessonTeacher.createMany).toHaveBeenCalledTimes(1);
+      // The question is of a pass without a vikarie's row: asked after it, no pass would answer.
+      expect(tx.$queryRaw.mock.invocationCallOrder[asked]!).toBeLessThan(tx.calendarLessonTeacher.createMany.mock.invocationCallOrder[0]!);
+    });
+
     it('locks every lesson, then every person an UNDO could restore, each in id order, before the first item', async () => {
       world({ teachers: [{ teacherId: S, role: 'SUBSTITUTE' }] }, [
         decision({ removedTeachers: [{ teacherId: B, role: 'ASSISTANT' }, { teacherId: A, role: 'LEAD' }] }),

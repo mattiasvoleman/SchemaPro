@@ -1407,6 +1407,8 @@ async function main(): Promise<void> {
           const pupil = await owner.user.findFirst({ where: { schoolId: S, role: 'STUDENT', studentGroupId: lesson.studentGroupId }, orderBy: { email: 'asc' } });
           if (pupil) await owner.attendanceRecord.create({ data: { schoolId: S, calendarLessonId: lesson.id, studentId: pupil.id, status: 'PRESENT' } }).catch(() => undefined);
         }
+        // A pass decided before passes kept their teachers (publication/held-passes.ts): an Ångra that puts a vikarie back writes what it keeps before the teachers' rows.
+        if (r.chance(0.25)) await owner.$executeRaw`UPDATE "CalendarLessons" SET "teachersWhenLeft" = NULL, "updatedAt" = now() WHERE "id" = ${lesson.id}::uuid`;
         const removed = (decision.removedTeachers as Array<{ teacherId: string }>)[0];
         if (removed && r.chance(0.05)) {
           const other = await owner.calendarLesson.create({
