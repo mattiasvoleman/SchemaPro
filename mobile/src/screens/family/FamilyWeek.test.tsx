@@ -327,6 +327,19 @@ describe('the school’s menu beside the week', () => {
     await act(async () => tree.unmount());
   });
 
+  it('keeps no spinner waiting on a pull: the week is read, and the menu never answers', async () => {
+    const tree = await drawn();
+    read.mockImplementation(async (id) => weekOf(id, 'Engelska'));
+    menu.mockImplementation(() => new Promise(() => undefined));
+    await act(async () => {
+      void tree.root.findByType(RefreshControl).props.onRefresh();
+    });
+    await settle();
+    expect(texts(tree)).toContain('Engelska');
+    expect(tree.root.findByType(RefreshControl).props.refreshing).toBe(false);
+    await act(async () => tree.unmount());
+  });
+
   it('is asked for the week stepped to, and the week left is not shown there', async () => {
     menu.mockResolvedValue({ days: [MONDAY] });
     const tree = await drawn();

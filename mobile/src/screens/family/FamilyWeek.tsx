@@ -143,9 +143,12 @@ export function FamilyWeek({ studentId, own, title, subtitle, selector, reload, 
     await reload?.();
     // Another child or week chosen meanwhile has been asked for already: reading the one left would take its place.
     if (onScreen.current === loadWeek) {
-      // The menu of the week that stood there; another week reads its own.
-      if (view !== 'coming') await Promise.all([loadWeek(), menu.reload()]);
-      else if (!ofAgeName) await coming.reload();
+      if (view !== 'coming') {
+        // The menu of the week that stood there (another week reads its own), beside the week and never in its way:
+        // not awaited, so a menu that does not answer keeps no spinner.
+        void menu.reload();
+        await loadWeek();
+      } else if (!ofAgeName) await coming.reload();
     }
     setIsRefreshing(false);
   }, [reload, loadWeek, menu.reload, view, ofAgeName, coming.reload]);
