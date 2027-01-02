@@ -95,6 +95,7 @@ export function StudentAbsenceScreen(): React.JSX.Element {
   }, [pupilId]);
 
   const todayFor = useCallback((): string => schoolDate(schoolToday), [schoolToday]);
+  const toLeave = useCallback(() => router.push('/(student)/leave'), [router]);
 
   // A failure is said, not only shown. iOS has no live regions: it is told. Android reads the region the words appear in.
   useEffect(() => {
@@ -133,6 +134,7 @@ export function StudentAbsenceScreen(): React.JSX.Element {
                       own
                       studentId={pupilId}
                       today={todayFor()}
+                      applyLeave={toLeave}
                       onPastDay={readToday}
                       onReported={load}
                     />

@@ -293,6 +293,13 @@ describe('PupilChangesService', () => {
     expect(tx.user!.update).not.toHaveBeenCalled();
   });
 
+  it('plans on the läsår’s last day, and not on the day after it', async () => {
+    const { service } = world();
+    const move = (date: string) => service.plan(PUPIL, { kind: 'MOVE', date, studentGroupId: TO }, admin);
+    await expect(move('2027-06-11')).resolves.toEqual(view);
+    await expect(move('2027-06-12')).rejects.toMatchObject({ status: 400, response: { code: 'PUPIL_CHANGE_DATE_OUTSIDE' } });
+  });
+
   describe('a start', () => {
     const start = (date: string): PlanPupilChangeDto => ({ kind: 'START', date, studentGroupId: TO });
     const classless = { role: 'STUDENT', isActive: true, studentGroupId: null };
@@ -317,12 +324,12 @@ describe('PupilChangesService', () => {
       expect(placed.tx.pupilChange!.create).not.toHaveBeenCalled();
     });
 
-    it('is not planned for a pupil who is in teaching groups of the läsår, and says how many', async () => {
+    it.each([1, 2])('is not planned for a pupil who is in %s teaching groups of the läsår, and says how many', async (count) => {
       const { tx, service } = world({ pupil: classless });
-      tx.studentGroupMember!.count!.mockResolvedValue(2);
+      tx.studentGroupMember!.count!.mockResolvedValue(count);
       await expect(service.plan(PUPIL, start('2027-01-13'), admin)).rejects.toMatchObject({
         status: 409,
-        response: { code: 'PUPIL_CHANGE_START_IN_TEACHING_GROUPS', params: { count: 2 } },
+        response: { code: 'PUPIL_CHANGE_START_IN_TEACHING_GROUPS', params: { count } },
       });
       expect(tx.studentGroupMember!.count).toHaveBeenCalledWith({ where: { studentId: PUPIL, studentGroup: { academicYearId: YEAR } } });
       expect(tx.pupilChange!.create).not.toHaveBeenCalled();
@@ -333,17 +340,34 @@ describe('PupilChangesService', () => {
     const OTHER = '55555555-5555-4555-8555-555555555555';
     const HERE = '66666666-6666-4666-8666-666666666666';
     const ids = [PUPIL, OTHER, HERE].sort();
-    const run = (rows: unknown[], options: { dryRun?: boolean; ending?: string[]; waiting?: string[] } = {}) => {
+    const run = (
+      rows: unknown[],
+      options: {
+        dryRun?: boolean;
+        ending?: string[];
+        /** A waiting last day by pupil, where the day matters: `ending` is well before the move. */
+        ends?: Record<string, string>;
+        waiting?: string[];
+        homes?: Array<{ id: string; academicYearId: string }>;
+      } = {},
+    ) => {
       const built = world();
       const { tx } = built;
       tx.$queryRaw = jest.fn(async () => rows);
-      tx.studentGroup!.findMany!.mockResolvedValue([
-        { id: FROM, academicYearId: YEAR },
-        { id: TO, academicYearId: YEAR },
-      ]);
-      tx.pupilChange!.findMany!.mockImplementation(async ({ where }: { where: { kind: unknown } }) =>
-        ((where.kind === 'END' ? options.ending : options.waiting) ?? []).map((studentId) => ({ studentId })),
+      tx.studentGroup!.findMany!.mockResolvedValue(
+        options.homes ?? [
+          { id: FROM, academicYearId: YEAR },
+          { id: TO, academicYearId: YEAR },
+        ],
       );
+      const ends = { ...Object.fromEntries((options.ending ?? []).map((studentId) => [studentId, '2027-01-29'])), ...options.ends };
+      tx.pupilChange!.findMany!.mockImplementation(async ({ where }: { where: { kind: unknown; date?: { lt?: Date; lte?: Date } } }) => {
+        if (where.kind !== 'END') return (options.waiting ?? []).map((studentId) => ({ studentId }));
+        const { lt, lte } = where.date!;
+        return Object.entries(ends)
+          .filter(([, last]) => (lt ? day(last) < lt : day(last) <= lte!))
+          .map(([studentId]) => ({ studentId }));
+      });
       tx.pupilChange!.createMany!.mockResolvedValue({ count: 0 });
       return { ...built, answer: built.service.planMoves({ ids, studentGroupId: TO, date: '2027-02-01', dryRun: options.dryRun === true }, admin) };
     };
@@ -381,6 +405,31 @@ describe('PupilChangesService', () => {
       );
       expect(tx.pupilChange!.createMany).not.toHaveBeenCalled();
       expect(tx.pupilChange!.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('refuses a pupil whose class is another läsår’s', async () => {
+      const NEXT = '77777777-7777-4777-8777-777777777777';
+      const { tx, answer } = run([pupil(PUPIL, { studentGroupId: NEXT }), pupil(OTHER), pupil(HERE)], {
+        homes: [
+          { id: FROM, academicYearId: YEAR },
+          { id: TO, academicYearId: YEAR },
+          { id: NEXT, academicYearId: 'next' },
+        ],
+      });
+      const result = await answer;
+      expect(result.refused.map((refusal) => [refusal.id, refusal.code])).toEqual([[PUPIL, 'PUPIL_CHANGE_NEEDS_A_CLASS_NOW']]);
+      expect(tx.pupilChange!.createMany).not.toHaveBeenCalled();
+    });
+
+    it('refuses a pupil whose last day is before the move, not one whose last day is the day of it', async () => {
+      const { answer } = run([pupil(PUPIL), pupil(OTHER), pupil(HERE)], { ends: { [PUPIL]: '2027-01-31', [OTHER]: '2027-02-01' } });
+      const result = await answer;
+      expect(result.refused.map((refusal) => [refusal.id, refusal.code])).toEqual([[PUPIL, 'PUPIL_CHANGE_ENDS_BEFORE_IT_STARTS']]);
+    });
+
+    it('does not refuse one who is in the class already for leaving before the day', async () => {
+      const { answer } = run([pupil(PUPIL), pupil(OTHER), pupil(HERE, { studentGroupId: TO })], { ending: [HERE] });
+      await expect(answer).resolves.toMatchObject({ applied: true, done: ids, refused: [] });
     });
 
     it('is a dry run that writes nothing, and says how many waiting changes it would take the place of', async () => {

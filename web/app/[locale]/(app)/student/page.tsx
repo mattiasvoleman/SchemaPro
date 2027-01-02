@@ -85,6 +85,14 @@ const OwnAbsence = lazy<React.ComponentType<OwnAbsenceProps>>(() =>
   ),
 );
 
+/* The menu of the week shown (Matsedel). Lazy, and nothing where its chunk does not arrive: the week never depends on it. */
+const WeekMenu = lazy<React.ComponentType<{ from: string }>>(() =>
+  import("@/components/school-menu/week-menu").then(
+    (module) => ({ default: module.WeekMenu }),
+    () => ({ default: () => null }),
+  ),
+);
+
 export default function StudentSchedulePage() {
   const t = useTranslations("schedule");
   const tLunch = useTranslations("lunch");
@@ -156,6 +164,9 @@ export default function StudentSchedulePage() {
           })
         }
       />
+      <Suspense fallback={null}>
+        <WeekMenu from={fromDate} />
+      </Suspense>
       <Suspense fallback={null}>
         <FamilyComing childList={[{ id: profile.id, name: profile.firstName }]} />
       </Suspense>

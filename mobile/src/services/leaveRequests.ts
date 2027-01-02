@@ -35,9 +35,9 @@ import type { LeaveContactMode, LeavePolicy, LeaveRequestRow, LeaveRequestStatus
  * guardian's consent with POST .../consent (answerLeaveConsent); the answer
  * cannot be changed, so it is sent live and never queued.
  *
- * Whoever filed a request that still waits takes it back with POST
- * .../withdraw. Only the filer may: the gateway refuses anybody else, and a
- * request that has been decided or ended in the meantime (withdrawErrorText).
+ * Whoever filed a request that still waits, or the pupil of age it is about,
+ * takes it back with POST .../withdraw. The gateway refuses anybody else, and
+ * a request that has been decided or ended in the meantime (withdrawErrorText).
  */
 
 const LEAVES_SHOWN = 50;
@@ -244,6 +244,9 @@ export function filingErrorText(error: unknown, t: Translate, fallbackDays: numb
         return t('leave.error.contactRequired');
       case 'LEAVE_CONTACT_INCOMPLETE':
         return t('leave.error.contactIncomplete');
+      // A pupil's own form: the day of age has been taken away or moved since the profile was read.
+      case 'LEAVE_PUPIL_NOT_OF_AGE':
+        return t('studentLeave.notOfAge');
     }
   }
   return isNetworkError(error) ? t('leave.error.offline') : t('leave.submitFailed');

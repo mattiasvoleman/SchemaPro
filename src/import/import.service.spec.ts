@@ -1096,6 +1096,8 @@ describe('ImportService', () => {
       ['refuses the row of a pupil who has not started, naming the day', { id: YEAR_ID }, 0],
       ['adds them to a group of another läsår', null, 1],
     ])('%s', async (_name, activeYear, created) => {
+      // Half an hour past midnight in Sweden: the 16th there, which is the day a start must not be before.
+      jest.useFakeTimers({ now: new Date('2027-01-15T23:30:00Z'), doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] });
       tx.user.findMany.mockResolvedValue([{ id: STUDENT_ID, email: 'alma@example.com', studentGroupId: null }]);
       tx.pupilChange.findMany.mockResolvedValue([{ studentId: STUDENT_ID, date: new Date('2027-02-01T00:00:00Z') }]);
       tx.academicYear.findFirst.mockResolvedValue(activeYear);
@@ -1104,6 +1106,7 @@ describe('ImportService', () => {
         { academicYearId: YEAR_ID, rows: [{ groupName: 'Ma71', email: 'alma@example.com' }] },
         testUser(),
       );
+      jest.useRealTimers();
 
       expect(report.created).toBe(created);
       expect(report.errors).toEqual(
@@ -1113,7 +1116,15 @@ describe('ImportService', () => {
       );
       expect(tx.studentGroupMember.createMany).toHaveBeenCalledTimes(created);
       expect(tx.pupilChange.findMany).toHaveBeenCalledWith({
-        where: { schoolId: testUser().schoolId, studentId: { in: [STUDENT_ID] }, kind: 'START', doneAt: null, refusedAt: null, studentGroupId: { not: null } },
+        where: {
+          schoolId: testUser().schoolId,
+          studentId: { in: [STUDENT_ID] },
+          kind: 'START',
+          doneAt: null,
+          refusedAt: null,
+          studentGroupId: { not: null },
+          date: { gte: new Date('2027-01-16T00:00:00Z') },
+        },
         select: { studentId: true, date: true },
       });
       expect(tx.academicYear.findFirst).toHaveBeenCalledWith({ where: { id: YEAR_ID, schoolId: testUser().schoolId, isActive: true }, select: { id: true } });
