@@ -1300,6 +1300,23 @@ async function main(): Promise<void> {
 
   type BoardItemRef = { lessonId: string; absenceId: string; expected: 'OPEN' | 'COVERED' | 'CANCELLED' | 'HANDLED' };
 
+  /**
+   * Three lists of the effects come in the order a pass's teacher rows were read: `takenOff`, `restored` and a class notice's `teacherIds`. One press at a time reads them from the table,
+   * which has no order, and the bulk holds them in memory, with the ones it put back last. All three are read as sets (whom a later step took off, who is asked about, who is told), so
+   * they are compared as sets; the order of everything else stands.
+   */
+  const teachersAsSets = (given: unknown): unknown => {
+    if (given === null) return null;
+    const effects = given as { takenOff: string[]; restored: Array<{ lessonId: string; teacherId: string }>; classNotices: Array<{ teacherIds: string[] }> };
+    const pair = (row: { lessonId: string; teacherId: string }) => `${row.lessonId} ${row.teacherId}`;
+    return {
+      ...effects,
+      takenOff: [...effects.takenOff].sort(),
+      restored: [...effects.restored].sort((a, b) => pair(a).localeCompare(pair(b))),
+      classNotices: effects.classNotices.map((notice) => ({ ...notice, teacherIds: [...notice.teacherIds].sort() })),
+    };
+  };
+
   /** One bulk of the board, with the effects it hands to its notices, or the refusal it gives instead. */
   async function bulked(on: Services, user: AuthenticatedUser, action: 'CANCELLED' | 'SUPERVISED_STUDY' | 'UNDO', items: BoardItemRef[]) {
     let effects: unknown = null;
@@ -1309,7 +1326,8 @@ async function main(): Promise<void> {
       return tell(tx, who, given);
     }) as typeof on.cover.tellWithin;
     try {
-      return { outcome: { answer: await on.cover.bulk({ action, items } as never, user) }, effects };
+      const answer = await on.cover.bulk({ action, items } as never, user);
+      return { outcome: { answer }, effects: teachersAsSets(effects) };
     } catch (error) {
       const refusal = error as { getStatus?: () => number; getResponse?: () => unknown };
       if (!refusal.getStatus) throw error;
