@@ -25,6 +25,35 @@ import type { RankReason } from './cover-rank';
  *   5. what is left is NO_FEASIBLE_CANDIDATE (nobody could ever) or CONSUMED
  *      (somebody could, but was given another lesson).
  *
+ * FÖRTUR FOR WHO ALREADY HAS THE GROUP. A group is better served by one
+ * vikarie through the week than by a new one each time, so in step 3 whoever
+ * stands as vikarie on other lessons of the same group that week (written, or
+ * picked here) goes first, whatever the score, whoever is away. Never past a
+ * better behörighet for the lesson, nor past a tier (a pool the school uses
+ * last stays last), and not for who has asked to be free then, would go over
+ * their target with it, may be out with their class at an activity or cannot
+ * make it between the buildings: they stand where their score puts them. Of
+ * several, the one with the most of the group's lessons, then the ranking.
+ * Step 4 asks for the moved lesson in the same order. It can still take from
+ * somebody a lesson that gave them the förtur on another, which then stands
+ * without its ground: rare, and nothing is written wrong.
+ *
+ * A WEEK'S GROUPS ARE COUNTED AHEAD. The förtur binds a group to whoever gets
+ * its first lesson, and a day alone weighs only that one: filling the gaps of
+ * a day then gives one person most of the classes, which they keep all week.
+ * So in a proposal for a week (`later` given) the ranking's week counter also
+ * counts, for each candidate, the lessons not yet given out, today's and the
+ * later days', of the groups they already have a lesson of: each lesson once,
+ * the ones they stand on and the lesson at hand not among them. Only the order
+ * is moved by it: the reasons of a row say the counter as it is. As a lesson is
+ * given out, it does not move it to a lesser behörighet than would have had it,
+ * nor past a wish, the target, an activity or the walk between sites: the first
+ * by the counter as it is sets what whoever passes them must have, and among
+ * those the counter with the lessons to come decides. That holds for each
+ * choice, not for the proposal as a whole: somebody else taking one lesson can
+ * leave the behörig one busy at another. "Fördela dagen" reads no later day and
+ * is not moved.
+ *
  * Deterministic: every tie breaks by id, so the same input is the same
  * proposal.
  *
@@ -39,12 +68,15 @@ import type { RankReason } from './cover-rank';
  * "FÖRDELA VECKAN" is this, once per day in date order, with the picks of the
  * days before standing as lessons of theirs (`already`): they count in the
  * rest over the night, the teaching days of a week and the ranking's counters,
- * and no swap moves them.
+ * and no swap moves them. What a day does not see, the rows still to come, is
+ * given to it as `later`.
  */
 
 export interface ProposalLesson {
   lessonId: string;
   absenceId: string;
+  /** The lesson's group: the förtur is counted per group, whoever is away. */
+  studentGroupId: string;
   target: CoverTarget;
   /** Who may be asked at all (active teachers, the excluded left out). */
   candidates: readonly string[];
@@ -56,15 +88,21 @@ export interface ProposalDeps {
   already?(userId: string): readonly PersonLesson[];
   /** Lessons they may still say yes to (a question is out to them): lessons of theirs to the hard rules, and to nothing the ranking reads. */
   busy?(userId: string): readonly PersonLesson[];
+  /** The lessons of the group that `userId` stands on as vikarie that week outside this day's picks: written, or picked on an earlier day. */
+  held?(studentGroupId: string, userId: string): Iterable<string>;
+  /** The open rows of the days after this one, in a proposal that decides them too; not given for a day alone. Given, the week counter counts ahead. */
+  later?: readonly { lessonId: string; studentGroupId: string }[];
   /**
    * The score of `userId` for `lesson`, given the lessons already given to
-   * them in this proposal (`picked`): their presence and counter move.
+   * them in this proposal (`picked`): their presence and counter move. `ahead`
+   * are lessons still to come that the week counter counts as well.
    */
   score(
     lesson: ProposalLesson,
     userId: string,
     picked: readonly PersonLesson[],
-  ): { score: number; reasons: RankReason[]; week: number; tier?: number };
+    ahead?: number,
+  ): { score: number; reasons: RankReason[]; week: number; tier?: number; level?: number };
 }
 
 export interface ProposalItem {
@@ -97,6 +135,23 @@ const asPick = (lesson: ProposalLesson): PersonLesson => ({
   roomId: lesson.target.roomId ?? null,
 });
 
+/** What the ranking says of somebody who gets no förtur: a wish to be free then, a target the lesson would take them over, maybe out with their class, or not there in time. */
+const NO_FORTUR: ReadonlySet<RankReason['code']> = new Set(['PREFERS_FREE', 'FREE_DAY_WISH', 'OVER_TARGET', 'AT_EVENT', 'TRAVEL_TOO_SHORT']);
+const refused = (reasons: readonly RankReason[]) => reasons.some((reason) => NO_FORTUR.has(reason.code));
+
+/**
+ * `reasons` with how many of the group's other lessons the person has that week. First, so that it is among the reasons a proposal's row shows; after them
+ * when one of them says why no förtur was given, which has to be seen.
+ */
+export function withGroupCount(reasons: readonly RankReason[], count: number): RankReason[] {
+  const rest = reasons.filter((reason) => reason.code !== 'HAS_GROUP_LESSONS');
+  if (count === 0) return rest;
+  const counted: RankReason = { code: 'HAS_GROUP_LESSONS', params: { count }, points: 0 };
+  // Why no förtur was given goes first, then the count: a row shows its first three.
+  const why = rest.filter((reason) => NO_FORTUR.has(reason.code));
+  return [...why, counted, ...rest.filter((reason) => !NO_FORTUR.has(reason.code))];
+}
+
 /** The pair's key: a lesson with two absent teachers is two pairs. */
 const keyOf = (lesson: { lessonId: string; absenceId: string }): string => `${lesson.lessonId}:${lesson.absenceId}`;
 
@@ -128,14 +183,7 @@ export function proposeDay(lessons: readonly ProposalLesson[], deps: ProposalDep
   const unassigned: ProposalUnassigned[] = [];
 
   for (const lesson of order) {
-    const options = [...lesson.candidates]
-      .sort()
-      .filter((userId) => feasible(lesson, userId, pickedOf(userId)))
-      .map((userId) => ({ userId, ...deps.score(lesson, userId, pickedOf(userId)) }))
-      // The ranking's own order: tier (a pool the school uses last), score,
-      // fewer covers this week, id.
-      .sort((a, b) => (a.tier ?? 0) - (b.tier ?? 0) || b.score - a.score || a.week - b.week || a.userId.localeCompare(b.userId));
-    const best = options[0];
+    const best = preferred(lesson)[0];
     if (best) {
       give(best.userId, lesson);
       continue;
@@ -146,6 +194,71 @@ export function proposeDay(lessons: readonly ProposalLesson[], deps: ProposalDep
       absenceId: lesson.absenceId,
       why: initial.get(keyOf(lesson))! === 0 ? 'NO_FEASIBLE_CANDIDATE' : 'CONSUMED',
     });
+  }
+
+  /** How many of the group's lessons besides this one `userId` has: outside the proposal, and picked in it. */
+  function holds(lesson: ProposalLesson, userId: string): number {
+    const ids = new Set(deps.held?.(lesson.studentGroupId, userId) ?? []);
+    for (const entry of picks.get(userId) ?? []) if (entry.studentGroupId === lesson.studentGroupId) ids.add(entry.lessonId);
+    ids.delete(lesson.lessonId);
+    return ids.size;
+  }
+
+  /** The lessons not yet given out, per group, those of `without` not among them; empty for a day alone, which counts nothing ahead. */
+  function stillOpen(...without: string[]): Map<string, Set<string>> {
+    const open = new Map<string, Set<string>>();
+    if (!deps.later) return open;
+    const passed = new Set(unassigned.map(keyOf));
+    const today = lessons.filter((row) => !assigned.has(keyOf(row)) && !passed.has(keyOf(row)));
+    for (const row of [...today, ...deps.later]) {
+      if (!without.includes(row.lessonId)) open.set(row.studentGroupId, (open.get(row.studentGroupId) ?? new Set<string>()).add(row.lessonId));
+    }
+    return open;
+  }
+
+  /** Of `open`, how many are of a group `userId` already has a lesson of: outside the proposal, or picked in it. */
+  function aheadOf(open: ReadonlyMap<string, ReadonlySet<string>>, userId: string): number {
+    let count = 0;
+    for (const [studentGroupId, ids] of open) {
+      // The ones they are on already are in their counter, and they cannot have them twice.
+      const theirs = new Set(deps.held?.(studentGroupId, userId) ?? []);
+      for (const entry of picks.get(userId) ?? []) if (entry.studentGroupId === studentGroupId) theirs.add(entry.lessonId);
+      if (theirs.size > 0) count += [...ids].filter((id) => !theirs.has(id)).length;
+    }
+    return count;
+  }
+
+  /**
+   * Who can take the lesson against the evolving day: the förtur first if there is one, then the ranking's own order with the lessons to come counted, except that
+   * the first is never of a lesser behörighet than the ranking's first without them, nor has a reason against them that theirs has not. In step 4, `rescued` is the lesson the move makes room for.
+   */
+  function preferred(lesson: ProposalLesson, rescued?: ProposalLesson) {
+    const open = stillOpen(lesson.lessonId, ...(rescued ? [rescued.lessonId] : []));
+    const options = [...lesson.candidates]
+      .sort()
+      .filter((userId) => feasible(lesson, userId, pickedOf(userId)))
+      .map((userId) => {
+        const picked = pickedOf(userId);
+        const ahead = aheadOf(open, userId);
+        const counted = deps.score(lesson, userId, picked, ahead);
+        return { userId, ...counted, asItIs: ahead > 0 ? deps.score(lesson, userId, picked) : counted };
+      });
+    // The ranking's own order: tier (a pool the school uses last), score, fewer covers this week, id.
+    const ranked = (by: (option: (typeof options)[number]) => { score: number; week: number; tier?: number }) =>
+      [...options].sort((a, b) => (by(a).tier ?? 0) - (by(b).tier ?? 0) || by(b).score - by(a).score || by(a).week - by(b).week || a.userId.localeCompare(b.userId));
+    const counted = ranked((option) => option);
+    const first = counted.filter((option) => (option.tier ?? 0) === (counted[0]?.tier ?? 0));
+    const best = Math.max(0, ...first.map((option) => option.level ?? 0));
+    const keeper = first
+      .filter((option) => (option.level ?? 0) === best && !refused(option.reasons) && holds(lesson, option.userId) > 0)
+      // A stable sort: equals stay in the ranking's order.
+      .sort((a, b) => holds(lesson, b.userId) - holds(lesson, a.userId))[0];
+    if (keeper) return [keeper, ...counted.filter((option) => option !== keeper)];
+    // Who would have had it with nothing counted ahead: nobody of a lesser behörighet passes them for what is still to come. Nor does a later tier: both orders are by tier first.
+    const plain = ranked((option) => option.asItIs)[0];
+    // Nor does a wish, a target, an activity or the walk between sites give way to what is still to come: where theirs stands free of those, so must whoever passes them.
+    const head = counted.find((option) => (option.level ?? 0) >= (plain?.level ?? 0) && (refused(plain!.reasons) || !refused(option.reasons)));
+    return head ? [head, ...counted.filter((option) => option !== head)] : counted;
   }
 
   function give(userId: string, lesson: ProposalLesson): void {
@@ -166,9 +279,8 @@ export function proposeDay(lessons: readonly ProposalLesson[], deps: ProposalDep
       for (const earlier of [...(picks.get(c) ?? [])].sort((a, b) => keyOf(a).localeCompare(keyOf(b)))) {
         const without = [...alreadyOf(c), ...(picks.get(c) ?? []).filter((entry) => keyOf(entry) !== keyOf(earlier)).map(asPick)];
         if (!feasible(lesson, c, without)) continue;
-        for (const other of [...earlier.candidates].sort()) {
+        for (const { userId: other } of preferred(earlier, lesson)) {
           if (other === c) continue;
-          if (!feasible(earlier, other, pickedOf(other))) continue;
           // The swap, then both checked against the state after it.
           take(c, earlier);
           give(other, earlier);
@@ -191,7 +303,7 @@ export function proposeDay(lessons: readonly ProposalLesson[], deps: ProposalDep
     if (!userId) continue;
     const others = pickedOf(userId).filter((pick) => pick.id !== lesson.target.id);
     const scored = deps.score(lesson, userId, others);
-    items.push({ lessonId: lesson.lessonId, absenceId: lesson.absenceId, userId, score: scored.score, reasons: scored.reasons });
+    items.push({ lessonId: lesson.lessonId, absenceId: lesson.absenceId, userId, score: scored.score, reasons: withGroupCount(scored.reasons, holds(lesson, userId)) });
   }
   items.sort((a, b) => keyOf(a).localeCompare(keyOf(b)));
   unassigned.sort((a, b) => keyOf(a).localeCompare(keyOf(b)));
