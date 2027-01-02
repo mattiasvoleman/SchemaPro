@@ -10840,8 +10840,6 @@ Merge. The web and the app read the new fields and the new text where the API gi
 
 `src/resources/school-break-opening.spec.ts`, `school-break-notices.spec.ts` and `school-breaks.service.spec.ts`, the web's specs of Lov & studiedagar and of the notice text, and the app's `notificationText.test.ts`. On a real database: `scripts/test/probe-skolans-kalender.ts`, (km)–(ks) and (ku)–(kw).
 
-`src/resources/school-break-closing.spec.ts` and `school-breaks.service.spec.ts`, and the web's `components/schedule/removed-lessons.test.tsx` and the specs of Lov & studiedagar. On a real database: `scripts/test/probe-skolans-kalender.ts`, with each profile that may save a lov against the row rules (kh, ki), a publication at the same time in both orders (kj), a locked recipient (kk) and a register saved at the same moment (kl).
-
 ## 96. A consent question does not ask about a pupil who is of age
 
 Migration `20270515090000_en_samtyckesfraga_gar_inte_till_en_myndig_elevs_vardnadshavare`.
