@@ -325,6 +325,29 @@ describe('a pupil of age', () => {
     expect(takeBackButtons()).toEqual([]);
   });
 
+  it('is told from the list read again that a request whose answer was lost did arrive, and the form is emptied', async () => {
+    jest.mocked(requestLeave).mockRejectedValue(new TypeError('Network request failed'));
+    await render();
+    await writeReason('Familjeresa');
+    jest.mocked(fetchLeaveRequests).mockResolvedValue([
+      leave('r9', { startDate: '2099-01-01T00:00:00.000Z', endDate: '2099-01-01T00:00:00.000Z' }),
+    ]);
+    await press(t('leave.submit'));
+    expect(Alert.alert).toHaveBeenLastCalledWith(t('leave.alertTitle'), t('leave.filing.arrived'));
+    expect(tree.root.find((n) => isHostOf(n, 'TextInput') && n.props.accessibilityLabel === t('leave.reason')).props.value).toBe('');
+    expect(texts(tree)).toContain('2099-01-01 – 2099-01-01');
+  });
+
+  it('is told to look in the list where neither the request nor the list is answered', async () => {
+    jest.mocked(requestLeave).mockRejectedValue(new TypeError('Network request failed'));
+    await render();
+    await writeReason('Familjeresa');
+    jest.mocked(fetchLeaveRequests).mockRejectedValue(new TypeError('Network request failed'));
+    await press(t('leave.submit'));
+    expect(texts(tree)).toContain(t('leave.filing.noAnswer'));
+    expect(texts(tree)).not.toContain(t('leave.filing.notListed'));
+  });
+
   it('is told when the school no longer has them as of age', async () => {
     jest.mocked(requestLeave).mockRejectedValue(new ApiError(403, 'refused', 'LEAVE_PUPIL_NOT_OF_AGE'));
     await render();

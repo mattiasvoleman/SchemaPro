@@ -27,6 +27,7 @@ const state = vi.hoisted(() => ({
   reports: [] as Record<string, unknown>[],
   leaves: [] as Record<string, unknown>[],
   requestLeave: vi.fn(),
+  refetchLeaves: vi.fn(),
   reportAbsence: vi.fn(),
   /** The children read again; the page asks when the gateway says a day has passed. */
   refetchChildren: vi.fn(),
@@ -77,7 +78,8 @@ vi.mock("@/lib/guardian-queries", () => ({
     state.reportsAsked += 1;
     return { data: state.reports };
   },
-  useLeaveRequests: () => ({ data: state.leaves }),
+  useLeaveRequests: () => ({ data: state.leaves, refetch: state.refetchLeaves }),
+  useRereadLeaveRequests: () => (refetch: () => unknown) => refetch(),
   useAbsenceReportActions: () => ({ report: { isPending: false, mutateAsync: state.reportAbsence }, remove: { isPending: false } }),
   useLeaveRequestActions: () => ({ request: { isPending: false, mutateAsync: state.requestLeave } }),
 }));
@@ -231,6 +233,54 @@ describe("the guardian's leave requests", () => {
     await user.click(screen.getByRole("button", { name: /guardian.leaveSubmit/ }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(said));
     expect(toast.error).not.toHaveBeenCalledWith(error.message);
+  });
+
+  it.each([
+    ["arrived", true, "guardian.leaveArrived"],
+    ["notListed", false, "guardian.leaveNotListed"],
+  ])("reads the list before it speaks where a request got no answer (%s)", async (_what, listed, said) => {
+    state.requestLeave.mockRejectedValue(new ApiError(0, "Failed to fetch", "CLIENT_NETWORK_FAILURE"));
+    state.refetchLeaves.mockImplementation(async () => {
+      const sent = state.requestLeave.mock.calls.at(-1)![0] as Record<string, string>;
+      return { data: listed ? [{ ...sent, id: "l-new", status: "PENDING" }] : [], isError: false };
+    });
+    const user = userEvent.setup();
+    render(<GuardianPage />);
+    const reason = screen.getByRole("textbox", { name: "guardian.reason" });
+    await user.type(reason, "Familjeresa");
+    await user.click(screen.getByRole("button", { name: /guardian.leaveSubmit/ }));
+    await waitFor(() => expect(listed ? toast.success : toast.error).toHaveBeenCalledWith(said));
+    expect(reason).toHaveValue(listed ? "" : "Familjeresa");
+    expect(state.refetchLeaves).toHaveBeenCalledTimes(1);
+  });
+
+  const sendOne = async () => {
+    const user = userEvent.setup();
+    render(<GuardianPage />);
+    await user.type(screen.getByRole("textbox", { name: "guardian.reason" }), "Familjeresa");
+    await user.click(screen.getByRole("button", { name: /guardian.leaveSubmit/ }));
+  };
+
+  it.each([
+    ["the list does not have it", { data: [], isError: false }, "guardian.leaveNotListed"],
+    ["the list cannot be read either", { data: [], isError: true }, "guardian.leaveNoAnswer"],
+  ])("says one thing and no more where %s", async (_what, read, said) => {
+    state.requestLeave.mockRejectedValue(new ApiError(0, "Failed to fetch", "CLIENT_NETWORK_FAILURE"));
+    state.refetchLeaves.mockResolvedValue(read);
+    await sendOne();
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(said));
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("textbox", { name: "guardian.reason" })).toHaveValue("Familjeresa");
+  });
+
+  it("keeps the button busy until the list has been read", async () => {
+    let answer!: (read: { data: unknown[]; isError: boolean }) => void;
+    state.requestLeave.mockRejectedValue(new ApiError(0, "Failed to fetch", "CLIENT_NETWORK_FAILURE"));
+    state.refetchLeaves.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    await sendOne();
+    expect(await screen.findByRole("button", { name: /guardian.sending/ })).toBeDisabled();
+    answer({ data: [], isError: false });
+    await waitFor(() => expect(screen.getByRole("button", { name: /guardian.leaveSubmit/ })).toBeEnabled());
   });
 
   it("offers no last day before the first, or more than a year after it", () => {

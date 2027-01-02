@@ -133,6 +133,18 @@ export function useLeaveRequests(status?: LeaveRequestStatus) {
   });
 }
 
+/**
+ * Reads a family's requests anew, for a filing whose answer was lost. A read already on its way set out before the request
+ * did, and react-query hands that one back while there is no list yet, so it is stopped first.
+ */
+export function useRereadLeaveRequests() {
+  const queryClient = useQueryClient();
+  return async <T,>(refetch: () => Promise<T>): Promise<T> => {
+    await queryClient.cancelQueries({ queryKey: GUARDIAN_KEYS.leaveRequests });
+    return refetch();
+  };
+}
+
 export function useLeaveRequestActions() {
   const queryClient = useQueryClient();
   const invalidate = () => {

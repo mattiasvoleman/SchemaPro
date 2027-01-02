@@ -57,6 +57,7 @@ jest.mock('../../services/leaveRequests', () => ({
   withdrawLeaveRequest: jest.fn(),
 }));
 
+import { ANSWER_WITHIN_MS } from '../../services/answerLimit';
 import { fetchChildren } from '../../services/children';
 import {
   DEFAULT_LEAVE_POLICY,
@@ -542,16 +543,13 @@ describe('what the form says of a refusal', () => {
     expect(fieldOf(tree, REASON).props.value).toBe('Familjeresa');
   });
 
-  it('says the generic sentence for a refusal it has no words for, and that the connection failed for a phone with none', async () => {
-    jest.mocked(requestLeave).mockRejectedValueOnce(new ApiError(500, 'HTTP 500'));
+  it('says the generic sentence for a refusal it has no words for, and reads no list for it', async () => {
+    jest.mocked(requestLeave).mockRejectedValueOnce(new ApiError(418, 'HTTP 418'));
     tree = await render();
     await type(tree, REASON, 'Familjeresa');
     await press(pressable(tree, SUBMIT));
     expect(hasText(tree, sv('leave.submitFailed'))).toBe(true);
-    jest.mocked(requestLeave).mockRejectedValueOnce(new TypeError('Network request failed'));
-    await press(pressable(tree, SUBMIT));
-    expect(hasText(tree, sv('leave.submitFailed'))).toBe(false);
-    expect(hasText(tree, sv('leave.error.offline'))).toBe(true);
+    expect(fetchLeaveRequests).toHaveBeenCalledTimes(1);
   });
 
   it('clears the sentence at the next try, and keeps the form filled in so it can be mended', async () => {
@@ -572,6 +570,204 @@ describe('what the form says of a refusal', () => {
     await press(pressable(tree, SUBMIT));
     expect(requestLeave).not.toHaveBeenCalled();
     expect(Alert.alert).toHaveBeenCalledWith('Ledighet', sv('leave.pickChildAndReason'));
+  });
+});
+
+describe('a filing that got no answer', () => {
+  const ARRIVED = sv('leave.filing.arrived');
+  const NOT_LISTED = sv('leave.filing.notListed');
+  const NO_ANSWER = sv('leave.filing.noAnswer');
+  /** The request the form sends in these tests, as the gateway lists it. */
+  const sentRow = (over: Partial<LeaveRequestRow> = {}) =>
+    leave('new', { startDate: '2026-10-19T00:00:00.000Z', endDate: '2026-10-19T00:00:00.000Z', ...over });
+  const unanswered: ReadonlyArray<[string, Error]> = [
+    ['nothing at all', new TypeError('Network request failed')],
+    ['none in time', new Error('No answer in time.')],
+    ['a 500', new ApiError(500, 'HTTP 500')],
+    ['a 502 from a server on the way', new ApiError(502, 'HTTP 502')],
+  ];
+
+  const fileAfter = async (rows: LeaveRequestRow[] | Error, failure: Error): Promise<void> => {
+    jest.mocked(requestLeave).mockRejectedValue(failure);
+    tree = await render();
+    await type(tree, REASON, '  Familjeresa ');
+    if (rows instanceof Error) jest.mocked(fetchLeaveRequests).mockRejectedValue(rows);
+    else read(rows);
+    await press(pressable(tree!, SUBMIT));
+  };
+
+  it.each(unanswered)('says the request arrived where the list has it after %s, and empties the form', async (_what, failure) => {
+    await fileAfter([sentRow()], failure);
+    expect(fetchLeaveRequests).toHaveBeenCalledTimes(2);
+    expect(Alert.alert).toHaveBeenLastCalledWith(sv('leave.alertTitle'), ARRIVED);
+    expect(fieldOf(tree!, REASON).props.value).toBe('');
+    expect(requestLeave).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([unanswered[0]!, unanswered[2]!])('says the list does not have it after %s, and keeps what was written', async (_what, failure) => {
+    await fileAfter([], failure);
+    expect(hasText(tree!, NOT_LISTED)).toBe(true);
+    expect(fieldOf(tree!, REASON).props.value).toBe('  Familjeresa ');
+    expect(Alert.alert).not.toHaveBeenCalled();
+  });
+
+  // The gateway may still be at work on these two, so a list without the request is not taken to settle it.
+  it.each([unanswered[1]!, unanswered[3]!])('does not ask for another try after %s where the list does not have it yet', async (_what, failure) => {
+    await fileAfter([], failure);
+    expect(hasText(tree!, NO_ANSWER)).toBe(true);
+    expect(hasText(tree!, NOT_LISTED)).toBe(false);
+    expect(fieldOf(tree!, REASON).props.value).toBe('  Familjeresa ');
+  });
+
+  it.each([
+    ['another reason', { reason: 'Tandläkare' }],
+    ['other days', { endDate: '2026-10-20T00:00:00.000Z' }],
+    ['another first day', { startDate: '2026-10-18T00:00:00.000Z' }],
+    ['another child', { studentId: 'c2' }],
+    ['the other guardian’s with the same words', { requestedById: 'g2' }],
+    ['a request already decided', { status: 'REJECTED' as const }],
+  ])('does not take %s in the list for the one that was sent', async (_what, over) => {
+    await fileAfter([sentRow(over)], new TypeError('Network request failed'));
+    expect(hasText(tree!, NOT_LISTED)).toBe(true);
+    expect(Alert.alert).not.toHaveBeenCalled();
+  });
+
+  it('says to look in the list where it cannot be read either, and keeps what was written', async () => {
+    await fileAfter(new TypeError('Network request failed'), new TypeError('Network request failed'));
+    expect(hasText(tree!, NO_ANSWER)).toBe(true);
+    expect(fieldOf(tree!, REASON).props.value).toBe('  Familjeresa ');
+  });
+
+  it('is busy until the list has been read, so a second tap sends nothing', async () => {
+    const held = deferred<LeaveRequestRow[]>();
+    jest.mocked(requestLeave).mockRejectedValue(new TypeError('Network request failed'));
+    tree = await render();
+    await type(tree, REASON, 'Familjeresa');
+    const button = pressable(tree, SUBMIT);
+    jest.mocked(fetchLeaveRequests).mockReturnValue(held.promise);
+    await press(button);
+    expect(button.props.disabled).toBe(true);
+    await act(async () => held.resolve([]));
+    await settle();
+    expect(pressable(tree, SUBMIT).props.disabled).toBe(false);
+  });
+
+  it('is busy after a sent request too, until the list that has it is read', async () => {
+    const held = deferred<LeaveRequestRow[]>();
+    jest.mocked(requestLeave).mockResolvedValue({ id: 'new', studentId: 'c1', status: 'PENDING' });
+    tree = await render();
+    await type(tree, REASON, 'Familjeresa');
+    const button = pressable(tree, SUBMIT);
+    jest.mocked(fetchLeaveRequests).mockReturnValue(held.promise);
+    await press(button);
+    expect(button.props.disabled).toBe(true);
+    await act(async () => held.resolve([sentRow()]));
+    await settle();
+    expect(pressable(tree, SUBMIT).props.disabled).toBe(false);
+  });
+
+  it('is not busy for ever where the list never comes', async () => {
+    jest.mocked(requestLeave).mockRejectedValue(new TypeError('Network request failed'));
+    tree = await render();
+    await type(tree, REASON, 'Familjeresa');
+    const button = pressable(tree, SUBMIT);
+    jest.mocked(fetchLeaveRequests).mockReturnValue(new Promise(() => undefined));
+    jest.useFakeTimers();
+    try {
+      await act(async () => button.props.onPress());
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(ANSWER_WITHIN_MS - 1);
+      });
+      expect(button.props.disabled).toBe(true);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1);
+      });
+      expect(pressable(tree, SUBMIT).props.disabled).toBe(false);
+      expect(hasText(tree, NO_ANSWER)).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('frees the button of a request being taken back too, where the list never comes', async () => {
+    jest.mocked(withdrawLeaveRequest).mockRejectedValue(new TypeError('Network request failed'));
+    read([sentRow({ requestedById: 'g1' })]);
+    tree = await render();
+    const name = { name: 'Ella Svensson', from: '2026-10-19', to: '2026-10-19' };
+    const take = buttonsLabelled(tree, sv('leave.withdraw.a11y', name))[0]!;
+    await act(async () => take.props.onPress());
+    const yes = jest.mocked(Alert.alert).mock.lastCall![2]!.find((choice) => choice.text === sv('leave.withdraw.confirm'))!;
+    jest.mocked(fetchLeaveRequests).mockReturnValue(new Promise(() => undefined));
+    jest.useFakeTimers();
+    try {
+      await act(async () => yes.onPress!());
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(ANSWER_WITHIN_MS);
+      });
+      expect(Alert.alert).toHaveBeenLastCalledWith(sv('leave.alertTitle'), sv('leave.withdraw.noAnswer'));
+      expect(buttonsLabelled(tree, sv('leave.withdraw.a11y', name))[0]!.props.disabled).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
+describe('a list that cannot be read', () => {
+  it('says so at the list, as a live region and aloud on iOS, until a read succeeds', async () => {
+    jest.mocked(fetchLeaveRequests).mockRejectedValue(new Error('No answer in time.'));
+    tree = await render();
+    const words = sv('common.loadError');
+    const node = tree.root.find((n) => isHostOf(n, 'Text') && textOf(n) === words);
+    expect(ancestorWhere(node, (n) => n.props.accessibilityLiveRegion === 'polite')).not.toBeNull();
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith(words);
+    read([leave('l1')]);
+    await act(async () => {
+      mockFocusEffect!();
+    });
+    await settle();
+    expect(hasText(tree, words)).toBe(false);
+  });
+
+  const noNetwork = (): void => {
+    const offline = new TypeError('Network request failed');
+    jest.mocked(fetchChildren).mockRejectedValue(offline);
+    jest.mocked(fetchLeaveRequests).mockRejectedValue(offline);
+    jest.mocked(fetchLeavePolicy).mockRejectedValue(offline);
+  };
+
+  it('says so when nothing at all can be read the first time the screen is opened', async () => {
+    noNetwork();
+    tree = await render();
+    expect(hasText(tree, sv('common.loadError'))).toBe(true);
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith(sv('common.loadError'));
+  });
+
+  it('says so when nothing at all can be read after a read, and keeps the children and the requests that stood there', async () => {
+    read([leave('l1')]);
+    tree = await render();
+    expect(hasText(tree, sv('common.loadError'))).toBe(false);
+    noNetwork();
+    await act(async () => {
+      mockFocusEffect!();
+    });
+    await settle();
+    expect(hasText(tree, sv('common.loadError'))).toBe(true);
+    expect(hasText(tree, 'Ella')).toBe(true);
+    expect(hasText(tree, 'Familjeresa')).toBe(true);
+  });
+
+  it('says nothing of it when the list is read and holds nothing', async () => {
+    tree = await render();
+    expect(hasText(tree, sv('common.loadError'))).toBe(false);
+  });
+
+  it('still gives the form its children, so that a request can be sent', async () => {
+    jest.mocked(fetchLeaveRequests).mockRejectedValue(new Error('No answer in time.'));
+    tree = await render();
+    expect(hasText(tree, 'Ella')).toBe(true);
+    await type(tree, REASON, 'Familjeresa');
+    await press(pressable(tree, SUBMIT));
+    expect(requestLeave).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1076,5 +1272,89 @@ describe('reading again', () => {
     });
     await settle();
     expect(fieldOf(tree, REASON).props.value).toBe('Familjeresa');
+  });
+});
+
+describe('a consent that got no answer', () => {
+  const asked = leave('l1', { consent: consent('WAITING', 'WAITING') });
+  const NO_ANSWER_OF_IT = sv('leave.consent.noAnswer');
+  const lost = new TypeError('Network request failed');
+
+  /** The guardian taps yes (or no, and confirms it), the answer is lost, and the list says `rows` when it is read for it. */
+  const answerAfter = async (rows: LeaveRequestRow[] | Error, failure: Error = lost, yes = true): Promise<void> => {
+    read([asked]);
+    tree = await render();
+    jest.mocked(answerLeaveConsent).mockRejectedValue(failure);
+    if (rows instanceof Error) jest.mocked(fetchLeaveRequests).mockRejectedValue(rows);
+    else read(rows);
+    await press(buttonsLabelled(tree, yes ? AGREE : DECLINE)[0]!);
+    if (!yes) {
+      const confirm = jest.mocked(Alert.alert).mock.lastCall![2]!.find((choice) => choice.text === sv('leave.consent.confirmDecline'))!;
+      await act(async () => confirm.onPress!());
+      await settle();
+    }
+  };
+
+  it.each([
+    ['a yes', true, leave('l1', { consent: consent('WAITING', 'GIVEN') }), 'Du har samtyckt', sv('leave.consent.announceGiven')],
+    ['a no', false, leave('l1', { status: 'GUARDIAN_DECLINED', consent: consent('REFUSED', 'REFUSED') }), 'Du har inte samtyckt', sv('leave.consent.announceRefused')],
+  ])('says %s arrived where the list has it, and writes no failure', async (_what, yes, row, shown, said) => {
+    await answerAfter([row], lost, yes);
+    expect(fetchLeaveRequests).toHaveBeenCalledTimes(2);
+    expect(hasText(tree!, shown)).toBe(true);
+    expect(hasText(tree!, sv('leave.consent.errorOffline'))).toBe(false);
+    // Said aloud, and written nowhere: the row itself shows it.
+    expect(hasText(tree!, said)).toBe(false);
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenLastCalledWith(said);
+  });
+
+  it.each([
+    ['nothing at all', lost, sv('leave.consent.errorOffline')],
+    ['a 500', new ApiError(500, 'HTTP 500'), sv('leave.consent.errorFailed')],
+    // The gateway may still be at work on these three: the guardian is told to look, not to answer again.
+    ['none in time', new Error('No answer in time.'), sv('leave.consent.noAnswer')],
+    ['a 502 from a server on the way', new ApiError(502, 'HTTP 502'), sv('leave.consent.noAnswer')],
+    ['a 504 from a server on the way', new ApiError(504, 'HTTP 504'), sv('leave.consent.noAnswer')],
+  ])('says so where the question still stands after %s, and leaves the buttons', async (_what, failure, said) => {
+    await answerAfter([asked], failure);
+    expect(hasText(tree!, said)).toBe(true);
+    expect(buttonsLabelled(tree!, AGREE)[0]!.props.disabled).toBeFalsy();
+  });
+
+  it.each([
+    ['ended', leave('l1', { status: 'GUARDIAN_DECLINED', consent: consent('REFUSED', 'WAITING') }), sv('leave.consent.errorEnded')],
+    ['answered the other way', leave('l1', { consent: consent('WAITING', 'REFUSED') }), sv('leave.consent.errorAnswered')],
+    ['past the guardian’s custody', leave('l1', { consent: consent('WAITING', 'ENDED') }), sv('leave.consent.errorCustodyEnded')],
+  ])('says what the list says where the request has %s', async (_what, row, said) => {
+    await answerAfter([row]);
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenLastCalledWith(said);
+  });
+
+  it('says to look at the request where the list cannot be read either', async () => {
+    await answerAfter(new TypeError('Network request failed'));
+    expect(hasText(tree!, NO_ANSWER_OF_IT)).toBe(true);
+  });
+
+  it('is busy until the list has been read, and not for ever where it never comes', async () => {
+    read([asked]);
+    tree = await render();
+    jest.mocked(answerLeaveConsent).mockRejectedValue(lost);
+    jest.mocked(fetchLeaveRequests).mockReturnValue(new Promise(() => undefined));
+    const button = buttonsLabelled(tree, AGREE)[0]!;
+    jest.useFakeTimers();
+    try {
+      await act(async () => button.props.onPress());
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(ANSWER_WITHIN_MS - 1);
+      });
+      expect(buttonsLabelled(tree, AGREE)[0]!.props.disabled).toBe(true);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1);
+      });
+      expect(buttonsLabelled(tree, AGREE)[0]!.props.disabled).toBeFalsy();
+      expect(hasText(tree, NO_ANSWER_OF_IT)).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

@@ -214,6 +214,8 @@ const STAFF_SHELL = [
   'src/services/notificationPreferences.ts',
   'src/services/pushRegistration.ts',
   'src/services/schoolContact.ts',
+  // Schema: the school's menu beside the week, which every shell reads.
+  'src/services/schoolMenu.ts',
 ];
 const VIKARIE_TAB = ['src/services/coverRequests.ts'];
 const FAMILY_SHELLS = [
@@ -277,6 +279,7 @@ describe('every call the staff shell makes admits an administrator who teaches (
         'GET /api/v1/crisis/alarms/:x',
         'GET /api/v1/crisis/mine',
         'GET /api/v1/lesson-logs/lessons/:x',
+        'GET /api/v1/menu',
         'GET /api/v1/notification-preferences',
         'GET /api/v1/push/config',
         'GET /api/v1/school-contact',

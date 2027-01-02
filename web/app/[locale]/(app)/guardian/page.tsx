@@ -8,10 +8,11 @@ import { useProfile } from "@/components/profile-context";
 import {
   useLeaveRequestActions,
   useLeaveRequests,
+  useRereadLeaveRequests,
   useMyChildren,
   type GuardianChild,
 } from "@/lib/guardian-queries";
-import { lastLeaveDay, leaveRequestError } from "@/lib/leave-errors";
+import { lastLeaveDay, leaveRequestError, lostLeaveAnswer } from "@/lib/leave-errors";
 import { EMPTY_CONTACT, contactFields, contactProblem, hasLeaveExtras, policyAsks } from "@/lib/leave-policy";
 import { useLeavePolicy } from "@/lib/leave-policy-queries";
 import { LEAVE_STATUS_VARIANT } from "@/lib/status-variants";
@@ -138,6 +139,7 @@ export default function GuardianPage() {
   // Here and not in the cards: it outlives the skeleton and the load error below, and the reports are asked for at once.
   const absenceForm = useAbsenceForm();
   const leavesQuery = useLeaveRequests();
+  const rereadLeaves = useRereadLeaveRequests();
   const policyQuery = useLeavePolicy();
   const leaveActions = useLeaveRequestActions();
   const leaves = leavesQuery.data ?? [];
@@ -147,6 +149,8 @@ export default function GuardianPage() {
   const [leaveEnd, setLeaveEnd] = useState<string | null>(null);
   const [leaveReason, setLeaveReason] = useState("");
   const [leaveContact, setLeaveContact] = useState<LeaveContact>(EMPTY_CONTACT);
+  // The list is being read to say what became of a request that got no answer: the button stays busy until it has.
+  const [leaveChecking, setLeaveChecking] = useState(false);
 
   const childById = useMemo(
     () => new Map((children ?? []).map((child) => [child.id, child])),
@@ -195,18 +199,34 @@ export default function GuardianPage() {
 
   const doRequestLeave = async () => {
     if (!selectedLeaveChildId || leaveReason.trim().length < 3 || contactIssue !== null) return;
-    try {
-      const sent = await leaveActions.request.mutateAsync({
-        studentId: selectedLeaveChildId,
-        startDate: leaveFrom,
-        endDate: leaveTo,
-        reason: leaveReason.trim(),
-        ...contactFields(contactAsk, leaveContact),
-      });
-      toast.success(t(sent?.consentRequired ? "leaveSubmittedConsent" : "leaveSubmitted"));
+    const body = {
+      studentId: selectedLeaveChildId,
+      startDate: leaveFrom,
+      endDate: leaveTo,
+      reason: leaveReason.trim(),
+      ...contactFields(contactAsk, leaveContact),
+    };
+    const empty = () => {
       setLeaveReason("");
       setLeaveContact(EMPTY_CONTACT);
+    };
+    try {
+      const sent = await leaveActions.request.mutateAsync(body);
+      toast.success(t(sent?.consentRequired ? "leaveSubmittedConsent" : "leaveSubmitted"));
+      empty();
     } catch (error) {
+      setLeaveChecking(true);
+      const lost = await lostLeaveAnswer(error, body, profile.id, () => rereadLeaves(() => leavesQuery.refetch()));
+      setLeaveChecking(false);
+      if (lost === "arrived") {
+        toast.success(t("leaveArrived"));
+        empty();
+        return;
+      }
+      if (lost !== null) {
+        toast.error(t(lost === "notListed" ? "leaveNotListed" : "leaveNoAnswer"));
+        return;
+      }
       toast.error(
         leaveRequestError(error, {
           tooLong: (days) => t("leaveTooLong", { days }),
@@ -371,12 +391,13 @@ export default function GuardianPage() {
                 onClick={doRequestLeave}
                 disabled={
                   leaveActions.request.isPending ||
+                  leaveChecking ||
                   !selectedLeaveChildId ||
                   leaveReason.trim().length < 3 ||
                   contactIssue !== null
                 }
               >
-                {leaveActions.request.isPending ? (
+                {leaveActions.request.isPending || leaveChecking ? (
                   <>
                     <Loader2 className="animate-spin" aria-hidden="true" />
                     {t("sending")}
