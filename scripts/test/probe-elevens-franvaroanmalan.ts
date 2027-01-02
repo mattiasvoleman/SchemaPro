@@ -15,7 +15,11 @@
  *   ea5  a classmate's reports are neither written, read nor taken back;
  *   ea6  a pupil who is not of age writes nothing;
  *   ea7  the guardian of the pupil of age reads none of their reports, reports
- *        nothing and takes nothing back, and reports for a child not of age.
+ *        nothing and takes nothing back, and reports for a child not of age;
+ *   ea8  the school writes a report, is told of a saved absent mark, and the
+ *        guardian reads the report as not theirs to take back;
+ *   ea9  the school is told of the siblings of the pupil a call is about, never
+ *        one of age or one with a protected identity.
  *
  * Imported by prisma-adapter-probe.ts, which hands in its `check`.
  */
@@ -257,6 +261,41 @@ export async function ownAbsenceChecks(owner: Client, api: PrismaService, marker
       const theirs = (await reads.absenceReports({ date: day } as never, as(guardian)))[0];
       assert.deepEqual([theirs?.removable, theirs?.byOther, theirs?.pupil, theirs?.reporter], [false, true, undefined, undefined]);
       await assert.rejects(service.removeAbsenceReport(written.id, as(guardian)), (error: unknown) => codeOf(error) === 'ABSENCE_ONLY_REPORTER');
+    });
+
+    await check('(ea9) the school is told of the siblings of the pupil a call is about, never one of age or one with a protected identity', async () => {
+      const sibling = await person('STUDENT', 'Syskon');
+      const hidden = await person('STUDENT', 'Skyddat');
+      await owner.query(`INSERT INTO "PersonProtections" ("userId", "schoolId", source) VALUES ($1, $2, 'MANUAL')`, [hidden.id, s]);
+      // classmate is of age too: linked here, they are as little a suggestion as grown, who was linked from the start.
+      await owner.query(`INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES ($1, $2, $3), ($1, $2, $4), ($1, $2, $5)`, [
+        s,
+        guardian.id,
+        sibling.id,
+        hidden.id,
+        classmate.id,
+      ]);
+      const adminAuth = randomUUID();
+      const adminId = await id(
+        `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt")
+         VALUES ($1, $2, 'Syskon', 'Expedition', 'SCHOOL_ADMIN', 'EXPEDITION', $3, true, now()) RETURNING id`,
+        [s, `${marker}-egen-anmalan-syskon@example.invalid`, adminAuth],
+      );
+      const office: AuthenticatedUser = { schoolId: s, channel: 'WEB', authId: adminAuth, userId: adminId, role: Role.SCHOOL_ADMIN, adminProfile: 'EXPEDITION' };
+
+      assert.deepEqual(await reads.siblings({ studentId: young.id }, office), {
+        ofAge: false,
+        siblings: [{ id: sibling.id, firstName: 'Syskon', lastName: 'Probe', className: '9C' }],
+      });
+      assert.deepEqual(await reads.siblings({ studentId: grown.id }, office), { ofAge: true, siblings: [] });
+      // young has a protected identity since ea8.
+      assert.deepEqual(await reads.siblings({ studentId: sibling.id }, office), { ofAge: false, siblings: [] });
+      const recorded = await owner.query<{ ids: string[] }>(
+        `SELECT ARRAY(SELECT x::text FROM unnest("subjectIds") x ORDER BY x) AS ids FROM "PersonalDataAccess"
+          WHERE "schoolId" = $1 AND "actorId" = $2 AND kind = 'GUARDIANS'`,
+        [s, adminId],
+      );
+      assert.deepEqual(recorded.rows.map((row) => row.ids), [[young.id, sibling.id, guardian.id].sort()]);
     });
   } finally {
     await sweepOwnAbsenceSchool(owner, marker);
