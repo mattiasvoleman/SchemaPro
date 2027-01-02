@@ -1449,6 +1449,38 @@ describe('CoverService', () => {
       expect(piecesOf({ ...twice, lessonIds: [...twice.lessonIds, ...twice.lessonIds] })[0]!.lessonIds).toEqual(twice.lessonIds);
     });
 
+    // An Ångra's notices (D9): lessons L0…, in weeks of `perWeek` lessons, each taken from S.
+    const undone = (count: number, perWeek: number, who: (index: number) => string = () => S): CoverEffects => ({
+      ...emptyEffects(),
+      lessonIds: Array.from({ length: count }, (_, index) => `L${index}`),
+      notices: Array.from({ length: count }, (_, index) => ({ kind: 'WITHDRAWN' as const, lessonId: `L${index}`, userId: who(index) })),
+      undoneWeeks: Object.fromEntries(Array.from({ length: count }, (_, index) => [`L${index}`, `W${Math.floor(index / perWeek)}`])),
+    });
+
+    it('cuts an Ångra between the people’s weeks (D9), filling each piece to NOTICE_PIECE_LESSONS, and keeps the weeks on each piece', () => {
+      const pieces = piecesOf(undone(48, 8));
+      expect(pieces.map((piece) => piece.lessonIds.length)).toEqual([24, 24]);
+      expect(pieces.map((piece) => piece.notices.length)).toEqual([24, 24]);
+      expect(pieces.every((piece) => piece.undoneWeeks !== undefined)).toBe(true);
+    });
+
+    it('keeps a week of more than NOTICE_PIECE_LESSONS lessons in one piece of its own', () => {
+      expect(piecesOf(undone(70, 35)).map((piece) => piece.lessonIds.length)).toEqual([35, 35]);
+    });
+
+    it('keeps together the lessons of a week that share a person, also when they were not met together, and also through a second person', () => {
+      // Every other lesson is taken from S, the rest from A; L1 also gives the pass back to S, which binds A’s week to S’s.
+      const both = undone(40, 40, (index) => (index % 2 === 0 ? S : A));
+      const apart = piecesOf(both);
+      expect(apart.map((piece) => [...new Set(piece.notices.map((notice) => notice.userId))])).toEqual([[S], [A]]);
+      const bound = piecesOf({ ...both, notices: [...both.notices, { kind: 'COVER' as const, lessonId: 'L1', userId: S }] });
+      expect(bound).toHaveLength(1);
+    });
+
+    it('lets the same person’s two weeks go in two pieces', () => {
+      expect(piecesOf(undone(60, 20)).map((piece) => piece.lessonIds.length)).toEqual([20, 20, 20]);
+    });
+
     it('writes the notices of as many lessons as one write decides in its own transaction, and of one more after the commit, in pieces of their own with the answer\'s report', async () => {
       world();
       const many = (count: number) => ({ ...effectsOf(count), notices: [], closedRequests: [] });
