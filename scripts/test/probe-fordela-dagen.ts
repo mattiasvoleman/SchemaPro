@@ -1112,7 +1112,7 @@ async function main(): Promise<void> {
       assert.deepEqual(week.asked, []);
       const row = (x: { lessonId: string; absenceId: string }) => `${x.lessonId} ${x.absenceId}`;
       // The count apart: a day proposed alone does not know the later days' picks, so the week's count is held to the calendar below.
-      const reasonsOf = (x: { reasons: ReadonlyArray<{ code: string }> }) => x.reasons.map((reason) => reason.code).filter((code) => code !== 'HAS_GROUP_LESSONS').join();
+      const reasonsOf = (x: { reasons: ReadonlyArray<{ code: string }> }) => x.reasons.map((reason) => reason.code).filter((code) => code !== 'HAS_GROUP_LESSONS').sort().join();
       const count = (x: { reasons: ReadonlyArray<{ code: string; params: Record<string, unknown> }> }) =>
         Number(x.reasons.find((reason) => reason.code === 'HAS_GROUP_LESSONS')?.params['count'] ?? 0);
       for (const day of WEEK) {

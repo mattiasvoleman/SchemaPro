@@ -95,8 +95,9 @@ export function ActivationDialog({ year, onOpenChange }: ActivationDialogProps) 
           unplaced: result.unplaced,
         }),
       );
-      // The activation's own count, and the ids the admin was shown, under the läsår the activated one was rolled from.
-      const ended = plan.chain[0];
+      // The activation's own count, and the ids the admin was shown, under the läsår that was the active one: where a
+      // läsår between them was skipped, the nearest before the activated one is not the one the pupils went out of.
+      const ended = plan.chain.find((previous) => previous.id === plan.currentlyActive?.id) ?? plan.chain[0];
       if (result.graduated > 0 && ended) setGraduates({ studentIds: plan.graduates.studentIds, ended });
       else onOpenChange(false);
     } catch (error) {

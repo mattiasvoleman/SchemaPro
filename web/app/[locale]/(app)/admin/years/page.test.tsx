@@ -266,6 +266,26 @@ describe("YearsPage", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("ends them with the last day of the läsår that was active, where the one after it was skipped (D5)", async () => {
+    signedIn.adminProfile = "FULL";
+    const skipped = plan({
+      chain: [
+        { id: "y-skipped", name: "2026/27 B", endDate: "2027-08-01" },
+        { id: "y26", name: "2026/27", endDate: "2027-06-11" },
+      ],
+    });
+    post.mockImplementation(async (path: string, body?: { dryRun?: boolean; ids?: string[] }) => {
+      if (path.endsWith("/preview")) return skipped;
+      if (path === "/api/v1/users/students/bulk-update") return { applied: !body!.dryRun, dryRun: body!.dryRun, done: body!.ids, refused: [] };
+      return graduatedResult;
+    });
+    const step = await activate(userEvent.setup());
+    expect(await within(step).findByText(/Förifylld med sista dagen i läsåret 2026\/27\./)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith("/api/v1/users/students/bulk-update", expect.objectContaining({ changes: { isActive: false, leftOn: "2027-06-11" } })),
+    );
+  });
+
   it("closes after an activation that graduated nobody, with no step (D5)", async () => {
     signedIn.adminProfile = "FULL";
     post.mockImplementation(async (path: string) => (path.endsWith("/preview") ? plan() : { ...graduatedResult, graduated: 0 }));

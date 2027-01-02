@@ -121,7 +121,7 @@ describe("LeftSchoolSelection", () => {
     await waitFor(() => expect(refused).toBeDisabled());
     expect(refused).not.toBeChecked();
     expect(refused).toHaveAccessibleDescription(/Lades till i Rastra 2026-07-01, efter den valda dagen\./);
-    expect(within(dialog).getByRole("status")).toHaveTextContent("1 elev kan inte avslutas med den dagen.");
+    expect(within(dialog).getByRole("status")).toHaveTextContent("1 elev kan inte avslutas. Skälet står vid namnet.");
     expect(within(dialog).getByText(/Vårdnadshavarnas konton ändras inte/)).toBeInTheDocument();
     expect(within(dialog).getByText(/Elever från elevregistret/)).toBeInTheDocument();
     expect(post).toHaveBeenCalledWith(UPDATE, { ids: ["a", "b"], changes: { isActive: false, leftOn: END }, onlyStillLeft: true, dryRun: true });

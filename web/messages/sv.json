@@ -1507,7 +1507,7 @@
     "dayMissing": "Fyll i en dag (ÅÅÅÅ-MM-DD) för att kunna avsluta.",
     "checking": "Kontrollerar dagen…",
     "chosen": "{chosen} av {count} valda.",
-    "cannot": "{count, plural, one {# elev kan inte avslutas med den dagen.} other {# elever kan inte avslutas med den dagen.}}",
+    "cannot": "{count, plural, one {# elev kan inte avslutas. Skälet står vid namnet.} other {# elever kan inte avslutas. Skälen står vid namnen.}}",
     "pupils": "Elever som gick ut {name}",
     "addedAfter": "Lades till i Rastra {date}, efter den valda dagen.",
     "returnedAfter": "Aktiverades igen {date}, efter den valda dagen.",

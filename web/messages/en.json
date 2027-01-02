@@ -1507,7 +1507,7 @@
     "dayMissing": "Enter a day (YYYY-MM-DD) to end them.",
     "checking": "Checking the day…",
     "chosen": "{chosen} of {count} selected.",
-    "cannot": "{count, plural, one {# pupil cannot be ended with that day.} other {# pupils cannot be ended with that day.}}",
+    "cannot": "{count, plural, one {# pupil cannot be ended. The reason is by the name.} other {# pupils cannot be ended. The reasons are by the names.}}",
     "pupils": "Pupils who left in {name}",
     "addedAfter": "Added to Rastra on {date}, after the chosen day.",
     "returnedAfter": "Made active again on {date}, after the chosen day.",
