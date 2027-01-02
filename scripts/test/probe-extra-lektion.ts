@@ -11,6 +11,10 @@
 //   xl-f  Ta bort vägras för en grundschemalektion, en som börjat, närvaro, lektionslogg, anteckning till vikarien och en väntande vikarieförfrågan; en inställd tas bort utan besked
 //   xl-g  vad som sedan står emot en extra lektion sägs av dagsplaneringens fråga, och timplanens publicerade spann räknar den inte
 //   xl-h  en annan skolas administratör ser och tar inte bort raden
+//   xl-i  ett register som sparas medan Ta bort går igenom försvinner inte
+//   xl-j  en elev som bytt bort från den extra lektionen får inget besked när den tas bort
+//   xl-k  Ta bort flyttar tillbaka den som bytt dit, så att märket på den egna lektionen kommer tillbaka, också när den egna har börjat
+//   xl-l  ett byte dit mellan Ta borts första läsning och dess lås ger LESSON_CHANGED, inget tas bort, och nästa tryck går
 //
 // Körs som de andra: DATABASE_URL (app_authenticated) och PROBE_OWNER_URL (ägaren). Skapar egna skolor (probe-extra-*) och tar bort dem.
 import { strict as assert } from 'node:assert';
@@ -27,6 +31,7 @@ import { ExtraLessonService } from '../../src/calendar/extra-lesson.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { createPgAdapter } from '../../src/database/pool-config';
+import { LessonMovesService } from '../../src/lesson-moves/lesson-moves.service';
 import { PrismaService } from '../../src/database/prisma.service';
 import type { OutboxEntry } from '../../src/notifications/notification-outbox';
 import { NotificationsService } from '../../src/notifications/notifications.service';
@@ -68,6 +73,7 @@ interface Services {
   api: PrismaService;
   extras: ExtraLessonService;
   moves: DayMoveService;
+  pupilMoves: LessonMovesService;
   publications: PublicationsService;
   reach: DirectReachService;
   sent: OutboxEntry[];
@@ -130,8 +136,8 @@ async function smallSchool(services: Services, key: string) {
   const ask = async (over: Partial<ExtraLessonDto> = {}) => (await extras.preview(wanted(over), admin)).stops.map((stop) => stop.kind).sort();
   const add = (over: Partial<ExtraLessonDto> = {}) => extras.add(wanted(over), admin);
   const row = (lessonId: string) => owner.calendarLesson.findUniqueOrThrow({ where: { id: lessonId }, include: { teachers: true } });
-  const told = async () =>
-    (await owner.notification.findMany({ where: { schoolId: S, type: 'SCHEDULE_CHANGED' }, select: { userId: true, meta: true } }))
+  const told = async (type: 'SCHEDULE_CHANGED' | 'LESSON_PUPIL_MOVED' = 'SCHEDULE_CHANGED') =>
+    (await owner.notification.findMany({ where: { schoolId: S, type }, select: { userId: true, meta: true } }))
       .map((notice) => ({ who: names.get(notice.userId) ?? '?', meta: notice.meta as Record<string, unknown> }))
       .sort((a, b) => a.who.localeCompare(b.who));
   return { S, admin, id, names, rooms, groups, year, subject, pupil, guardian, masters, wanted, ask, add, row, told, group };
@@ -212,6 +218,8 @@ async function scenarios(services: Services): Promise<void> {
     assert.equal(await refusedWith(s.ask({ teacherId: other.id['A']! })), 'TEACHER_NOT_FOUND');
     assert.equal(await refusedWith(s.ask({ coTeacherId: s.pupil.id })), 'TEACHER_NOT_FOUND');
     assert.equal(await refusedWith(s.ask({ roomId: other.rooms['R1']! })), 'ROOM_NOT_FOUND');
+    await owner.user.update({ where: { id: s.id['B']! }, data: { isActive: false } });
+    assert.equal(await refusedWith(s.ask({ teacherId: s.id['B']! })), 'TEACHER_NOT_FOUND');
     assert.equal(await owner.calendarLesson.count({ where: { schoolId: s.S, addedAt: { not: null } } }), 0);
     assert.deepEqual(await s.told(), []);
   });
@@ -310,6 +318,101 @@ async function scenarios(services: Services): Promise<void> {
     assert.equal(await refusedWith(extras.remove(added.id, other.admin)), 'LESSON_NOT_FOUND');
     assert.equal(await owner.calendarLesson.count({ where: { id: added.id } }), 1);
   });
+
+  await check('xl-i: ett register som sparas medan Ta bort går igenom försvinner inte', async () => {
+    const s = await smallSchool(services, 'i');
+    const added = await s.add();
+    // Ta bort stannar vid sitt besked (tabellen hålls): raden är då prövad och inte raderad.
+    let release!: () => void;
+    let held!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const locked = new Promise<void>((resolve) => (held = resolve));
+    const holder = owner.$transaction(
+      async (tx) => {
+        await tx.$executeRawUnsafe('LOCK TABLE "Notifications" IN SHARE MODE');
+        held();
+        await gate;
+      },
+      { timeout: 30_000 },
+    );
+    await locked;
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 700));
+    const removing = extras.remove(added.id, s.admin).then(() => 'removed', () => 'refused');
+    await pause();
+    const saving = owner.attendanceRecord.create({ data: { schoolId: s.S, calendarLessonId: added.id, studentId: s.pupil.id, status: 'PRESENT' } }).then(() => 'saved', () => 'refused');
+    await pause();
+    release();
+    await holder;
+    const [removed, saved] = await Promise.all([removing, saving]);
+    assert.ok(!(removed === 'removed' && saved === 'saved'), `ett sparat register följde med raden: ${removed} / ${saved}`);
+  });
+
+  await check('xl-j: en elev som bytt bort från den extra lektionen får inget besked när den tas bort', async () => {
+    const s = await smallSchool(services, 'j');
+    const added = await s.add();
+    const parallel = await s.add({ studentGroupId: s.groups['7B']!, teacherId: s.id['C']!, roomId: s.rooms['R1']! });
+    await services.pupilMoves.move(s.pupil.id, added.id, parallel.id, s.admin);
+    await owner.notification.deleteMany({ where: { schoolId: s.S } });
+    await extras.remove(added.id, s.admin);
+    assert.deepEqual((await s.told()).map((notice) => notice.who), ['A']);
+  });
+
+  await check('xl-k: Ta bort flyttar tillbaka den som bytt dit, och märket på den egna lektionen kommer tillbaka', async () => {
+    const s = await smallSchool(services, 'k');
+    await owner.schoolDaySettings.upsert({ where: { schoolId: s.S }, create: { schoolId: s.S, guardianNoticeOnMove: true }, update: { guardianNoticeOnMove: true } });
+    // Vecka 1: den egna lektionen har inte börjat. Vecka 2: den egna har börjat, den extra inte.
+    for (const week of [1, 2]) {
+      const own = await s.add({ date: dateOf(4, week) });
+      const added = await s.add({ date: dateOf(4, week), studentGroupId: s.groups['7B']!, teacherId: s.id['C']!, roomId: s.rooms['R1']! });
+      const mark = { status: 'ABSENT' as const, note: 'Tandläkare', recordedById: s.id['A']!, recordedAt: new Date('2096-08-13T06:00:00.000Z') };
+      await owner.attendanceRecord.create({ data: { schoolId: s.S, calendarLessonId: own.id, studentId: s.pupil.id, ...mark } });
+      const onOwn = () => owner.attendanceRecord.findFirstOrThrow({ where: { calendarLessonId: own.id, studentId: s.pupil.id }, select: { status: true, note: true, recordedById: true, recordedAt: true } });
+      await services.pupilMoves.move(s.pupil.id, own.id, added.id, s.admin);
+      assert.equal((await onOwn()).status, 'UNKNOWN', `week ${week}`);
+      if (week === 2) await owner.calendarLesson.update({ where: { id: own.id }, data: { startsAt: new Date('2020-01-01T10:00:00Z') } });
+      await owner.notification.deleteMany({ where: { schoolId: s.S } });
+
+      assert.deepEqual(await extras.remove(added.id, s.admin), { id: added.id }, `week ${week}`);
+      assert.deepEqual(await onOwn(), mark, `week ${week}`);
+      assert.equal(await owner.lessonPupilMove.count({ where: { schoolId: s.S } }), 0);
+      assert.equal(await owner.calendarLessonStudent.count({ where: { schoolId: s.S } }), 0);
+      assert.equal(await owner.calendarLesson.count({ where: { id: added.id } }), 0);
+      const moved = await s.told('LESSON_PUPIL_MOVED');
+      assert.deepEqual(moved.map((notice) => notice.who), ['A', 'C', 'Vard'], `week ${week}`);
+      assert.ok(moved.every((notice) => notice.meta['undone'] === true));
+      assert.deepEqual((await s.told()).map((notice) => notice.who), ['C', 'Elev', 'Vard'], `week ${week}`);
+    }
+  });
+
+  await check('xl-l: ett byte dit mellan Ta borts första läsning och dess lås ger LESSON_CHANGED, och nästa tryck går', async () => {
+    const s = await smallSchool(services, 'l');
+    const own = await s.add();
+    const added = await s.add({ studentGroupId: s.groups['7B']!, teacherId: s.id['C']!, roomId: s.rooms['R1']! });
+    // Ta bort stannar vid lärarens lås: raden är då läst en gång och ingen rad hålls ännu.
+    let release!: () => void;
+    let held!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const locked = new Promise<void>((resolve) => (held = resolve));
+    const holder = owner.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('cover-teacher:' || ${s.id['C']!}, 0))`;
+        held();
+        await gate;
+      },
+      { timeout: 30_000 },
+    );
+    await locked;
+    const removing = refusedWith(extras.remove(added.id, s.admin));
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    await services.pupilMoves.move(s.pupil.id, own.id, added.id, s.admin);
+    release();
+    await holder;
+    assert.equal(await removing, 'LESSON_CHANGED');
+    assert.equal(await owner.calendarLesson.count({ where: { id: added.id } }), 1);
+    assert.equal(await owner.lessonPupilMove.count({ where: { schoolId: s.S } }), 1);
+    await extras.remove(added.id, s.admin);
+    assert.equal(await owner.lessonPupilMove.count({ where: { schoolId: s.S } }), 0);
+  });
 }
 
 async function main(): Promise<void> {
@@ -327,8 +430,9 @@ async function main(): Promise<void> {
   const services: Services = {
     owner,
     api,
-    extras: new ExtraLessonService(api, masters, notifications, realtime as never),
+    extras: new ExtraLessonService(api, masters, notifications, realtime as never, new LessonMovesService(api, realtime as never, notifications)),
     moves: new DayMoveService(api, masters, calendarLessons, notifications, realtime as never),
+    pupilMoves: new LessonMovesService(api, realtime as never, notifications),
     publications: new PublicationsService(api, calendar, new TimplanCoverageService(api), new StaffingLoadService(api), notifications, realtime as never, versions),
     reach: new DirectReachService(api),
     sent,

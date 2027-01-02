@@ -1717,7 +1717,7 @@ describe('Scheduling surface (e2e)', () => {
       harness.tx['calendarLesson']!['findUnique']!.mockResolvedValue(null);
       await request(http()).delete(`${path}/${LESSON_ID}`).set('x-test-user', admin()).expect(404);
       harness.tx['calendarLesson']!['delete']!.mockClear();
-      harness.tx['calendarLesson']!['findUnique']!.mockResolvedValue({ ...lessonRow(), addedAt: null, movesFrom: [], lessonLogs: [], _count: { attendanceRecords: 0 } });
+      harness.tx['calendarLesson']!['findUnique']!.mockResolvedValue({ ...lessonRow(), addedAt: null, movesFrom: [], movesTo: [], lessonLogs: [], _count: { attendanceRecords: 0 } });
       const answer = await request(http()).delete(`${path}/${LESSON_ID}`).set('x-test-user', admin()).expect(409);
       expect(answer.body).toMatchObject({ code: 'EXTRA_LESSON_NOT_ADDED' });
       expect(harness.tx['calendarLesson']!['delete']).not.toHaveBeenCalled();

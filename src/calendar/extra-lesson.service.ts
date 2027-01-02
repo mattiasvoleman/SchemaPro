@@ -26,6 +26,7 @@ import { schoolTimezone } from '../cover/cover-context';
 import { lockLessons, lockTeachersTogether } from '../cover/cover-decisions';
 import { PrismaService } from '../database/prisma.service';
 import { substituteNotedLessons } from '../lesson-log/substitute-noted';
+import { LessonMovesService } from '../lesson-moves/lesson-moves.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -34,6 +35,7 @@ import type { LessonActionResult } from './calendar-lessons.service';
 import { lockDayMoves } from './day-lock';
 import { judgeDayMove, targetSpan, unacceptedRules, type DayMoveTarget, type DayMoveVerdict, type MovingLesson } from './day-move-rules';
 import type { ExtraLessonDto, ExtraLessonPreviewDto } from './dto/extra-lesson.dto';
+import { LESSON_CHANGED } from './lesson-expectation';
 import { extraLessonEmail } from './lesson-notices';
 import { scopeOf } from './lesson-roster';
 import { MasterLessonsService } from './master-lessons.service';
@@ -83,6 +85,7 @@ export class ExtraLessonService {
     private readonly masters: MasterLessonsService,
     private readonly notifications: NotificationsService,
     private readonly realtime: RealtimeService,
+    private readonly pupilMoves: LessonMovesService,
   ) {}
 
   /** What stands against the lesson. Writes and locks nothing. */
@@ -141,17 +144,20 @@ export class ExtraLessonService {
 
   /**
    * Ta bort: only a lesson that was added this way, that has not begun and that nothing has been written about. A lesson with a register, a log, a note to the substitute or a
-   * request waiting for an answer is cancelled instead (Ställ in), which keeps the row. Decisions of the cover and pupils moved for the day go with the row.
+   * request waiting for an answer is cancelled instead (Ställ in), which keeps the row. Decisions of the cover go with the row. A pupil moved onto it is moved back first, as
+   * Ångra flytten does, so that their mark on the lesson they came from is put back; one moved off it goes with the row.
    */
   async remove(id: string, user: AuthenticatedUser): Promise<{ id: string }> {
     const schoolId = requireSchoolId(user);
     const removed = await this.prisma.withRls(user, async (tx) => {
       await enterGrundschemaWrite(tx, schoolId);
-      // The teachers before the row, as the cover writers take them (day-move.service.ts).
-      const standing = await tx.calendarLesson.findUnique({ where: { id }, select: { teachers: { select: { teacherId: true } } } });
+      // The teachers before the rows, as the cover writers take them (day-move.service.ts). Then this lesson and those pupils were moved here from, together and in id order, as
+      // Ångra flytten locks the two: it runs under these locks.
+      const standing = await tx.calendarLesson.findUnique({ where: { id }, select: { teachers: { select: { teacherId: true } }, movesTo: { select: { fromLessonId: true } } } });
       if (!standing) throw lessonGone();
       await lockTeachersTogether(tx, standing.teachers.map((row) => row.teacherId));
-      await lockLessons(tx, [id]);
+      const held = [id, ...standing.movesTo.map((move) => move.fromLessonId)];
+      await lockLessons(tx, held);
       const lesson = await tx.calendarLesson.findUnique({
         where: { id },
         select: {
@@ -166,11 +172,16 @@ export class ExtraLessonService {
           teachers: { select: { teacherId: true } },
           participants: { select: { studentId: true } },
           movesFrom: { select: { studentId: true } },
+          movesTo: { select: { id: true, fromLessonId: true } },
           lessonLogs: { select: { id: true } },
           _count: { select: { attendanceRecords: true } },
         },
       });
       if (!lesson || lesson.schoolId !== schoolId) throw lessonGone();
+      // A pupil moved here between the first read and the locks comes from a lesson that is not held.
+      if (lesson.movesTo.some((move) => !held.includes(move.fromLessonId))) {
+        throw new ConflictException({ message: 'The lesson has been changed since it was read.', code: LESSON_CHANGED });
+      }
       const now = new Date();
       if (lesson.addedAt === null) throw new ConflictException({ message: 'Only a lesson that was added for its day is removed.', code: EXTRA_LESSON_NOT_ADDED });
       if (lesson.startsAt <= now) throw new ConflictException({ message: 'A lesson that has begun is not removed.', code: EXTRA_LESSON_BEGUN });
@@ -192,6 +203,8 @@ export class ExtraLessonService {
           await schoolTimezone(tx, schoolId),
         );
       }
+      // After the notice, so that those moved here are told that the lesson is not held too.
+      for (const move of lesson.movesTo) await this.pupilMoves.undoIn(tx, move.id, user);
       await tx.calendarLesson.delete({ where: { id } });
       return { date: day(lesson.date) };
     });

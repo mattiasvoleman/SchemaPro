@@ -10,5 +10,7 @@ import { LessonMovesService } from './lesson-moves.service';
 @Module({
   controllers: [LessonMovesController],
   providers: [LessonMovesService],
+  // Ta bort of an extra lesson takes the pupils' moves onto it back (CalendarModule).
+  exports: [LessonMovesService],
 })
 export class LessonMovesModule {}
