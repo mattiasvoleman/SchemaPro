@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import * as ts from 'typescript';
+import { pristine } from '../test/utils/pristine-source';
 
 /*
  * AN EMBED OF A TABLE THAT MORE THAN ONE KEY REACHES NAMES ITS KEY.
@@ -15,7 +16,7 @@ import * as ts from 'typescript';
  * It reads files and imports nothing from src/, so no slice of Stryker runs it.
  */
 
-const ROOT = join(__dirname, '..');
+const ROOT = pristine(join(__dirname, '..'));
 
 interface Key {
   /** The constraint's name, as Prisma writes it (or as `map:` says). */
