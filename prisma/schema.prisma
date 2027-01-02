@@ -409,6 +409,7 @@ model School {
   guardianAttendanceSettings GuardianAttendanceSettings?
   pupilChanges               PupilChange[]
   contact                 SchoolContact?
+  menuDays                SchoolMenuDay[]
 
   @@map("Schools")
 }
@@ -618,6 +619,7 @@ model User {
   comingTasksUpdated ComingTask[] @relation("ComingTaskUpdater")
   guardianAttendanceUpdated GuardianAttendanceSettings[] @relation("GuardianAttendanceUpdater")
   schoolContactUpdated      SchoolContact[]              @relation("SchoolContactUpdater")
+  menuDaysUpdated           SchoolMenuDay[]              @relation("SchoolMenuDayUpdater")
 
   @@unique([schoolId, email])
   @@unique([authId, schoolId])
@@ -3398,6 +3400,26 @@ model SchoolContact {
 
   @@index([updatedById, schoolId])
   @@map("SchoolContacts")
+}
+
+/// Matsedeln (20270510090000): what is served, one text per school and day. About the food, never about a person. Everybody
+/// signed in at the school reads it, an administrator with Drift writes it.
+model SchoolMenuDay {
+  schoolId    String   @db.Uuid
+  date        DateTime @db.Date
+  /// One dish per line; the dto's rule and the table's CHECK.
+  text        String
+  /// Stamped by the database when the text is changed.
+  updatedById String?  @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime @default(now()) @db.Timestamptz(6)
+  school      School   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  /// ON DELETE SET NULL ("updatedById"), which the migration does.
+  updatedBy   User?    @relation("SchoolMenuDayUpdater", fields: [updatedById, schoolId], references: [id, schoolId], onDelete: SetNull, onUpdate: NoAction)
+
+  @@id([schoolId, date])
+  @@index([updatedById, schoolId])
+  @@map("SchoolMenuDays")
 }
 
 /// A note to the substitute from the lesson's own teacher: read by the
