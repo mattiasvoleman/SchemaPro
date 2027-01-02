@@ -188,6 +188,8 @@ export const OVERRIDE_TWICE = 'OVERRIDE_TWICE';
 export const OVERRIDE_WITHOUT_POST = 'OVERRIDE_WITHOUT_POST';
 export const OWN_DISTRIBUTION_REQUIRED = 'OWN_DISTRIBUTION_REQUIRED';
 export const PERIOD_ENDS_BEFORE_START = 'PERIOD_ENDS_BEFORE_START';
+/** A change of role away from guardian for a person who is linked to children, by a request that does not say the links go (`removeGuardianLinks`). 409 with `links`. */
+export const PERSON_HAS_GUARDIAN_LINKS = 'PERSON_HAS_GUARDIAN_LINKS';
 /** An invitation is asked for a person who has no address to send it to. 409: the person is as they are, and an address is what changes it. */
 export const PERSON_HAS_NO_ADDRESS = 'PERSON_HAS_NO_ADDRESS';
 export const PERSON_HAS_STAFF_ROWS = 'PERSON_HAS_STAFF_ROWS';

@@ -846,7 +846,12 @@ export class Ss12000Service {
             },
             select: { id: true },
           });
-          if (!guardian) {
+          // Held to the commit and asked again in the same statement: a change of role away from guardian
+          // (UsersService.update) waits for this link and counts it, or this waits and reads the new role.
+          const [held] = guardian
+            ? await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Users" WHERE "id" = ${guardian.id}::uuid AND "role" = 'GUARDIAN' FOR SHARE`
+            : [];
+          if (!guardian || !held) {
             needsProvisioning.push(guardianEmail.trim().toLowerCase());
             continue;
           }

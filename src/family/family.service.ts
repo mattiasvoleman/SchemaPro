@@ -63,6 +63,9 @@ export class FamilyService {
 
   async createLink(dto: CreateGuardianLinkDto, user: AuthenticatedUser) {
     return this.prisma.withRls(user, async (tx) => {
+      // The guardian's row is held to the commit. A change of role away from guardian (UsersService.update) holds it while
+      // it counts and removes the links: it waits for this link and counts it, or this waits and reads the new role.
+      await tx.$queryRaw`SELECT 1 FROM "Users" WHERE "id" = ${dto.guardianId}::uuid FOR SHARE`;
       const [guardian, student] = await Promise.all([
         tx.user.findUnique({
           where: { id: dto.guardianId },

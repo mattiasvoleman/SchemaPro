@@ -51,7 +51,7 @@ import type { BulkUpdateStudentsDto, CreateUserDto, UpdateUserDto } from './dto/
 import { moveRefusal, PLANNED_START, plannedStartFrom, readPlacementYears, startedBy, yearRefusal } from './placement';
 import { insertInPieces } from '../common/insert-pieces';
 import { followReleasedPasses, forgetPersonInPasses, passesHeldByVikaries } from '../publication/held-passes';
-import { INVITATIONS_NOT_CONFIGURED, INVITATION_EMAIL_FAILED, PERSON_HAS_STAFF_ROWS, PERSON_RECORDED_TIMPLAN_DECISION, REQUEST_NOT_VALID, STUDENT_GROUP_NOT_FOUND } from '../common/problems';
+import { INVITATIONS_NOT_CONFIGURED, INVITATION_EMAIL_FAILED, PERSON_HAS_GUARDIAN_LINKS, PERSON_HAS_STAFF_ROWS, PERSON_RECORDED_TIMPLAN_DECISION, REQUEST_NOT_VALID, STUDENT_GROUP_NOT_FOUND } from '../common/problems';
 import { ADMIN_PROFILE_ADMIN_ONLY, HR_READ_ADMIN_ROLES, HR_READ_ROLES, STUDENTS_ONLY_IN_GROUPS } from '../common/kept-sentences';
 import { ADDRESS_CHANGED_WHILE_INVITING, ADDRESS_OF_AN_INVITED_PERSON, ADDRESS_REQUIRED, ADULT_DATE_OUT_OF_RANGE, INVITATION_RATE_LIMITED, PERSON_HAS_NO_ADDRESS } from '../common/problems';
 
@@ -970,6 +970,24 @@ export class UsersService {
               code: PERSON_HAS_STAFF_ROWS,
               params: { role, employments, qualifications, duties, shifts, where: underPeople ? (shifts > 0 ? 'BOTH' : 'PEOPLE') : 'WATCH' },
             });
+          }
+        }
+
+        // A guardian is linked to children, and a person of another role is not: a change of role away from guardian takes
+        // the links with it, and only when the request says so; until then it answers how many there are and writes
+        // nothing. They are removed as DELETE /guardian-links/:id removes one, so the database records each and revokes
+        // the calendar feed that showed the child. The person's row is held (above), as createLink holds it.
+        if (current.role === 'GUARDIAN' && role !== 'GUARDIAN') {
+          const links = await tx.guardianStudent.count({ where: { guardianId: id } });
+          if (links > 0) {
+            if (dto.removeGuardianLinks !== true) {
+              throw new ConflictException({
+                message: `Personen är vårdnadshavare för ${links === 1 ? 'ett barn' : `${links} barn`}. Rollen kan bara bytas om kopplingarna tas bort.`,
+                code: PERSON_HAS_GUARDIAN_LINKS,
+                params: { links },
+              });
+            }
+            await tx.guardianStudent.deleteMany({ where: { guardianId: id } });
           }
         }
 

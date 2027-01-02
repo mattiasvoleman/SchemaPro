@@ -26,6 +26,8 @@
  *          Each ends in a state that holds, never a mark with no post, and each
  *          side is seen to WAIT on the other (pg_blocking_pids), so a lock taken
  *          out is a failure and not a lucky ordering.
+ *   (ar-k) a guardian's role change (PERSON_HAS_GUARDIAN_LINKS): rektor's yes removes the links as an unlink does, and
+ *          createLink and UsersService.update wait for each other, in both orders; the two imports that link wait too.
  *
  * Its school is its own (`<marker>-roller`), created and removed as the owner.
  */
@@ -38,6 +40,9 @@ import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-
 import { areaRefusal } from '../../src/common/utils/prisma-errors';
 import type { PrismaService } from '../../src/database/prisma.service';
 import { CoverSettingsService } from '../../src/cover/cover-settings.service';
+import { FamilyService } from '../../src/family/family.service';
+import { ImportService } from '../../src/import/import.service';
+import { Ss12000Service } from '../../src/integration/ss12000.service';
 import { TeacherEmploymentsService } from '../../src/staffing/teacher-employments.service';
 import type { SupabaseAdminService } from '../../src/users/supabase-admin.service';
 import { UsersService } from '../../src/users/users.service';
@@ -142,6 +147,58 @@ export async function adminAreaChecks(
     `INSERT INTO "Rooms" ("schoolId", name, "updatedAt") VALUES ($1, 'Probe sal', now()) RETURNING id`,
     [s],
   );
+
+  /**
+   * `held` runs on one connection and parks before it commits; `rival` runs on the other and must be seen waiting on it
+   * (a lock the database reports, not a clock) before the holder is released. A rival that settles before it has waited
+   * is a lock that is not there: it fails here, and says so, instead of ending in a state that happened to hold.
+   */
+  const meet = async (label: string, held: (tx: PrismaClient) => Promise<unknown>, rival: () => Promise<unknown>) => {
+    const touched = deferred<number>();
+    const release = deferred<void>();
+    const holder = api.withRls(rektor.principal, async (tx) => {
+      await held(tx);
+      const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      touched.resolve(pid);
+      await release.promise;
+    });
+    const holderSettled = holder.then(() => null, (error: unknown) => error);
+    const pid = await Promise.race([
+      touched.promise,
+      holderSettled.then((error) => {
+        throw error ?? new Error(`${label}: the holder committed before it parked`);
+      }),
+    ]);
+    let early = false;
+    const rivalSettled = rival().then(
+      () => {
+        early = true;
+        return null;
+      },
+      (error: unknown) => {
+        early = true;
+        return error;
+      },
+    );
+    for (let tries = 0; ; tries++) {
+      const { rows } = await owner.query<{ n: number }>(
+        'SELECT count(*)::int AS n FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))',
+        [pid],
+      );
+      if (rows[0]!.n > 0) break;
+      // Thirty seconds (3 000 tries of 10 ms): a successful run pays nothing for the wait, only a failure waits it out, and on a host
+      // under load the second connection can need more than the five seconds this had to reach its statement.
+      if (early || tries > 3000) {
+        release.resolve();
+        await holderSettled;
+        const error = await rivalSettled;
+        assert.fail(`${label}: the second connection did not wait for the first (${early ? 'it was answered at once' : 'it never waited'}: ${error === null ? 'and it went through' : String(error)})`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    release.resolve();
+    return Promise.all([holderSettled, rivalSettled]);
+  };
 
   try {
     await check('(ar-a) an insert outside the profile is refused by row security, and read as AREA_NOT_YOURS', async () => {
@@ -315,58 +372,6 @@ export async function adminAreaChecks(
           tx.teacherEmployment.delete({ where: { schoolId_userId_academicYearId: { schoolId: s, userId, academicYearId } } }),
         );
 
-      /**
-       * `held` runs on one connection and parks before it commits; `rival` runs on the other and must be seen waiting on it
-       * (a lock the database reports, not a clock) before the holder is released. A rival that settles before it has waited
-       * is a lock that is not there: it fails here, and says so, instead of ending in a state that happened to hold.
-       */
-      const meet = async (label: string, held: (tx: PrismaClient) => Promise<unknown>, rival: () => Promise<unknown>) => {
-        const touched = deferred<number>();
-        const release = deferred<void>();
-        const holder = api.withRls(rektor.principal, async (tx) => {
-          await held(tx);
-          const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
-          touched.resolve(pid);
-          await release.promise;
-        });
-        const holderSettled = holder.then(() => null, (error: unknown) => error);
-        const pid = await Promise.race([
-          touched.promise,
-          holderSettled.then((error) => {
-            throw error ?? new Error(`${label}: the holder committed before it parked`);
-          }),
-        ]);
-        let early = false;
-        const rivalSettled = rival().then(
-          () => {
-            early = true;
-            return null;
-          },
-          (error: unknown) => {
-            early = true;
-            return error;
-          },
-        );
-        for (let tries = 0; ; tries++) {
-          const { rows } = await owner.query<{ n: number }>(
-            'SELECT count(*)::int AS n FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))',
-            [pid],
-          );
-          if (rows[0]!.n > 0) break;
-          // Thirty seconds (3 000 tries of 10 ms): a successful run pays nothing for the wait, only a failure waits it out, and on a host
-          // under load the second connection can need more than the five seconds this had to reach its statement.
-          if (early || tries > 3000) {
-            release.resolve();
-            await holderSettled;
-            const error = await rivalSettled;
-            assert.fail(`${label}: the second connection did not wait for the first (${early ? 'it was answered at once' : 'it never waited'}: ${error === null ? 'and it went through' : String(error)})`);
-          }
-          await new Promise((resolve) => setTimeout(resolve, 10));
-        }
-        release.resolve();
-        return Promise.all([holderSettled, rivalSettled]);
-      };
-
       // 1. The mark is set and held; the last post is deleted on the other connection: it waits for the mark, and is then refused.
       const first = await person('race1', 'SCHOOL_ADMIN', 'FULL');
       await post(first.id, year.id);
@@ -398,6 +403,81 @@ export async function adminAreaChecks(
       assert.equal(firstGone, null, `the first delete failed: ${summarise(firstGone)}`);
       assert.equal(sqlstateOf(secondRefused), 'TE410', `the second delete was not refused: ${summarise(secondRefused)}`);
       assert.deepEqual(await standing(third.id), { teaches: true, posts: 1 });
+    });
+
+    await check('(ar-k) a guardian’s role changes only with the links, which go as one unlinked goes, and a link being made and a role change wait for each other (Rollbyte från vårdnadshavare)', async () => {
+      const users = (service: PrismaService) => new UsersService(service, { isConfigured: false } as unknown as SupabaseAdminService);
+      /** The service over a transaction somebody else holds open, so that what it did is not committed until `meet` says. */
+      const within = (tx: PrismaClient) => ({ withRls: (_user: AuthenticatedUser, fn: (held: PrismaClient) => Promise<unknown>) => fn(tx) }) as unknown as PrismaService;
+      const child = await person('child', 'STUDENT');
+      const linksOf = async (guardianId: string) =>
+        (await one<{ n: number }>(`SELECT count(*)::int AS n FROM "GuardianStudents" WHERE "guardianId" = $1`, [guardianId])).n;
+      const roleOf = async (userId: string) => (await one<{ role: string }>(`SELECT role FROM "Users" WHERE id = $1`, [userId])).role;
+      const codeOf = (error: unknown) => (error as { getResponse?: () => { code?: string; params?: unknown } } | null)?.getResponse?.();
+
+      // The expedition, who writes people and decides no role, links; rektor changes the role.
+      const guardian = await person('guardian1', 'GUARDIAN');
+      await new FamilyService(api).createLink({ guardianId: guardian.id, studentId: child.id }, expedition.principal);
+      const asked = codeOf(await refusalOf(users(api).update(guardian.id, { role: 'TEACHER' }, rektor.principal)));
+      assert.deepEqual([asked?.code, asked?.params], ['PERSON_HAS_GUARDIAN_LINKS', { links: 1 }]);
+      assert.deepEqual([await roleOf(guardian.id), await linksOf(guardian.id)], ['GUARDIAN', 1]);
+      await users(api).update(guardian.id, { role: 'TEACHER', removeGuardianLinks: true }, rektor.principal);
+      assert.deepEqual([await roleOf(guardian.id), await linksOf(guardian.id)], ['TEACHER', 0]);
+      assert.deepEqual(
+        (await owner.query(`SELECT "studentId"::text AS child, "unlinkedById"::text AS by FROM "GuardianStudentHistory" WHERE "guardianId" = $1`, [guardian.id])).rows,
+        [{ child: child.id, by: rektor.id }],
+      );
+
+      // 1. A link is being made: the role change waits for it, and then counts it.
+      const linking = await person('guardian2', 'GUARDIAN');
+      const [linked, counted] = await meet(
+        'a link, then the role change',
+        (tx) => new FamilyService(within(tx)).createLink({ guardianId: linking.id, studentId: child.id }, rektor.principal),
+        () => users(second).update(linking.id, { role: 'TEACHER' }, rektor.principal),
+      );
+      assert.equal(linked, null, `the link failed: ${summarise(linked)}`);
+      assert.equal(codeOf(counted)?.code, 'PERSON_HAS_GUARDIAN_LINKS', `the link was not counted: ${summarise(counted)}`);
+      assert.deepEqual([await roleOf(linking.id), await linksOf(linking.id)], ['GUARDIAN', 1]);
+
+      // 2. The role is being changed: the link waits, reads the new role and is refused.
+      const leaving = await person('guardian3', 'GUARDIAN');
+      const [changed, refused] = await meet(
+        'the role change, then a link',
+        (tx) => users(within(tx)).update(leaving.id, { role: 'TEACHER' }, rektor.principal),
+        () => new FamilyService(second).createLink({ guardianId: leaving.id, studentId: child.id }, expedition.principal),
+      );
+      assert.equal(changed, null, `the role change failed: ${summarise(changed)}`);
+      assert.equal((refused as { status?: number } | null)?.status, 400, `the link was made: ${summarise(refused)}`);
+      assert.deepEqual([await roleOf(leaving.id), await linksOf(leaving.id)], ['TEACHER', 0]);
+
+      // 3 and 4. The same of the two imports that link by address: the file of guardians, and the roster an integration sends.
+      const address = (label: string) => `${marker}-roller-${label}@example.invalid`;
+      const inFile = await person('guardian4', 'GUARDIAN');
+      const [changedFirst, notRead] = await meet(
+        'the role change, then the file of guardians',
+        (tx) => users(within(tx)).update(inFile.id, { role: 'TEACHER' }, rektor.principal),
+        async () => {
+          const report = await new ImportService(second, users(second)).importGuardians(
+            { rows: [{ firstName: 'guardian4', lastName: 'Probe', email: address('guardian4'), studentEmail: address('child') }] },
+            expedition.principal,
+          );
+          assert.deepEqual([report.linked, report.errors.length], [0, 1]);
+        },
+      );
+      assert.deepEqual([changedFirst, notRead], [null, null], `${summarise(changedFirst)} / ${summarise(notRead)}`);
+      assert.deepEqual([await roleOf(inFile.id), await linksOf(inFile.id)], ['TEACHER', 0]);
+
+      const inRoster = await person('guardian5', 'GUARDIAN');
+      const [changedToo, notLinked] = await meet(
+        'the role change, then the roster',
+        (tx) => users(within(tx)).update(inRoster.id, { role: 'TEACHER' }, rektor.principal),
+        async () => {
+          const report = await new Ss12000Service(second).importPersons(s, [{ email: address('child'), responsibleEmails: [address('guardian5')] }]);
+          assert.deepEqual([report.guardianLinks, report.needsProvisioning], [0, [address('guardian5')]]);
+        },
+      );
+      assert.deepEqual([changedToo, notLinked], [null, null], `${summarise(changedToo)} / ${summarise(notLinked)}`);
+      assert.deepEqual([await roleOf(inRoster.id), await linksOf(inRoster.id)], ['TEACHER', 0]);
     });
   } finally {
     await sweepRollerSchool(owner, marker);

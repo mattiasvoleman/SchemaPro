@@ -83,6 +83,7 @@ const SENT: Record<string, Record<string, string | number>> = {
   OVERRIDE_TWICE: { row: 4 },
   OVERRIDE_WITHOUT_POST: { count: 2 },
   PERIOD_ENDS_BEFORE_START: { to: "2026-09-01", from: "2026-10-01" },
+  PERSON_HAS_GUARDIAN_LINKS: { links: 2 },
   PERSON_HAS_STAFF_ROWS: { role: "STUDENT", employments: 1, qualifications: 2, duties: 0, shifts: 0, where: "PEOPLE" },
   PERSON_RECORDED_TIMPLAN_DECISION: { what: "DECISION", plans: "ONE", names: '"Grundskolan 2024"' },
   QUALIFICATION_ENDS_BEFORE_START: { row: 2, to: "2026-01-01", from: "2026-08-01" },
@@ -193,7 +194,7 @@ const SELECTING = new Set(["MASTER_LESSON_REFUSED", "LESSON_LOG_TOO_LONG", "SWAP
   // K2c: said branch by branch in "K2c and K2d, the sentences that choose" below.
   "ACADEMIC_YEAR_STRANDS_ROWS", "BLOCK_POSTS_UNKNOWN", "CLOCK_OFF_GRID", "CLOCK_WHOLE_MINUTES", "CONSTRAINT_RESOURCE_MISMATCH", "DATE_OUTSIDE_ACADEMIC_YEAR",
   "DATE_INVALID", "DUTY_DATE_OUTSIDE_YEAR", "DUTY_SLOTS_OVERLAP", "IMPORT_NUL_CHARACTER", "IMPORT_PERSONAL_NUMBER", "LOCAL_TIMPLAN_NAME_TAKEN", "LUNCH_CLOCK_OUT_OF_DAY",
-  "OVERRIDE_WITHOUT_POST", "PERSON_HAS_STAFF_ROWS", "PERSON_RECORDED_TIMPLAN_DECISION", "RESOURCE_TYPE_IN_USE", "ROOM_HAS_PLACEMENTS", "ROOM_MOVE_LESSON_HELD",
+  "OVERRIDE_WITHOUT_POST", "PERSON_HAS_GUARDIAN_LINKS", "PERSON_HAS_STAFF_ROWS", "PERSON_RECORDED_TIMPLAN_DECISION", "RESOURCE_TYPE_IN_USE", "ROOM_HAS_PLACEMENTS", "ROOM_MOVE_LESSON_HELD",
   "ROOM_SOLE_LOCK", "SHIFT_DATE_OUTSIDE_YEAR", "SHIFT_NO_SUCH_WEEKDAY", "STAFF_RECORD_NEEDS_TEACHER", "STUDENTS_NOT_ACTIVE", "TIMPLAN_VERSION_OTHER_SCHOOL_FORM",
   // F1c: every reason of *Ångra allt* in the same table.
   "FIRST_SCHEDULE_NOT_UNDOABLE",
@@ -670,6 +671,8 @@ describe("K2c and K2d, the sentences that choose", () => {
     ["OVERRIDE_WITHOUT_POST", { count: 2 }, "2 rader gäller en klass och ett ämne som timplanen inte ger någon post i det här läsåret.", "2 rows are for a class and a subject that the timplan gives no post in this school year."],
     ["LOCAL_TIMPLAN_NAME_TAKEN", { known: "YES", name: "Grundskolan 2026" }, "Det finns redan en lokal timplan som heter ”Grundskolan 2026”. Välj ett annat namn.", "There is already a local timplan called “Grundskolan 2026”. Choose another name."],
     ["LOCAL_TIMPLAN_NAME_TAKEN", { known: "NO", name: "" }, "Det finns redan en lokal timplan med det namnet. Välj ett annat namn.", "There is already a local timplan with that name. Choose another name."],
+    ["PERSON_HAS_GUARDIAN_LINKS", { links: 1 }, "Personen är vårdnadshavare för ett barn. Rollen kan bara bytas om kopplingarna tas bort.", "The person is a guardian of one child. The role can only be changed if the links are removed."],
+    ["PERSON_HAS_GUARDIAN_LINKS", { links: 3 }, "Personen är vårdnadshavare för 3 barn. Rollen kan bara bytas om kopplingarna tas bort.", "The person is a guardian of 3 children. The role can only be changed if the links are removed."],
     ["PERSON_HAS_STAFF_ROWS", { role: "STUDENT", employments: 1, qualifications: 3, duties: 0, shifts: 0, where: "PEOPLE" }, "Personen kan inte bli elev medan det här finns registrerat: 1 tjänst. 3 behörigheter. Ta bort dem under Personer först.", "The person cannot become a student while this is registered: 1 employment. 3 qualifications. Remove them under People first."],
     ["PERSON_HAS_STAFF_ROWS", { role: "GUARDIAN", employments: 0, qualifications: 0, duties: 2, shifts: 1, where: "BOTH" }, "Personen kan inte bli vårdnadshavare medan det här finns registrerat: 2 uppdrag. 1 rastvaktspass. Ta bort dem under Personer och Rastvaktsschema först.", "The person cannot become a guardian while this is registered: 2 duties. 1 break supervision shift. Remove them under People and Break supervision first."],
     ["PERSON_HAS_STAFF_ROWS", { role: "STUDENT", employments: 0, qualifications: 0, duties: 0, shifts: 2, where: "WATCH" }, "Personen kan inte bli elev medan det här finns registrerat: 2 rastvaktspass. Ta bort dem under Rastvaktsschema först.", "The person cannot become a student while this is registered: 2 break supervision shifts. Remove them under Break supervision first."],

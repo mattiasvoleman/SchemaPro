@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Link, useRouter } from "@/i18n/navigation";
@@ -613,6 +613,12 @@ export default function PeoplePage() {
   const [newGuardianId, setNewGuardianId] = useState("");
   /** The guardian link a click asked to remove, held until the admin confirms it. */
   const [unlinking, setUnlinking] = useState<{ id: string; name: string } | null>(null);
+  /** A change of role away from guardian that the gateway holds until the links to this many children may go. */
+  const [linksInTheWay, setLinksInTheWay] = useState<number | null>(null);
+  /** The save after the yes is on its way: the person, and whatever the same save writes after them. */
+  const [removingLinks, setRemovingLinks] = useState(false);
+  /** The person the edit dialog stands open on, for an answer that comes after it was left. */
+  const openPerson = useRef<string | null>(null);
   const mutations = useCrudMutations<{
     firstName: string;
     lastName: string;
@@ -630,13 +636,15 @@ export default function PeoplePage() {
     adultFrom?: string | null;
     /** Opt-in only; see the toggle in the create dialog. */
     sendInvitation?: boolean;
+    /** Said with a role change away from guardian, once the dialog has asked. */
+    removeGuardianLinks?: boolean;
   }>(
     "/api/v1/users",
     // A pupil moved to another class leaves the old class's halves
     // (Halvklasser), which the database does as the class is written: the
     // memberships and the rosters drawn from them are stale with the people.
     // And a class changed by hand removes a waiting class change (the database does it).
-    [["people"], ["groupMemberships"], ["groupMembers"], ["lessonRoster"], ["pupilChanges"]],
+    [["people"], ["groupMemberships"], ["groupMembers"], ["lessonRoster"], ["pupilChanges"], ["studentGuardians"]],
   );
 
   const [filter, setFilter] = useState<"ALL" | UserRole>("ALL");
@@ -895,7 +903,11 @@ export default function PeoplePage() {
     !waitingQuery.data &&
     (form.role !== "STUDENT" || form.studentGroupId !== (editing?.studentGroupId ?? NO_GROUP));
 
-  const submit = async () => {
+  useEffect(() => {
+    openPerson.current = dialogOpen ? (editing?.id ?? null) : null;
+  }, [dialogOpen, editing]);
+
+  const submit = async (removeGuardianLinks = false) => {
     const body = {
       firstName: form.firstName.trim(),
       lastName: form.lastName.trim(),
@@ -960,7 +972,12 @@ export default function PeoplePage() {
         // An address given to a person who has none, or corrected on one who was never invited (the gateway refuses it for an
         // invited person, whose login has the address it has); the dialog leaves the field alone for those.
         const addressChanged = address !== "" && address !== (editing.email ?? "");
-        await mutations.update.mutateAsync({ id: editing.id, ...changed, ...(addressChanged ? { email: address } : {}) });
+        await mutations.update.mutateAsync({
+          id: editing.id,
+          ...changed,
+          ...(addressChanged ? { email: address } : {}),
+          ...(removeGuardianLinks ? { removeGuardianLinks: true } : {}),
+        });
         if (invite && editing.invitedAt === null) {
           await invitations.inviteOne.mutateAsync(editing.id);
           said(t("addressGivenAndInvited"));
@@ -1025,6 +1042,12 @@ export default function PeoplePage() {
       }
       setDialogOpen(false);
     } catch (error) {
+      // Nothing is written: the gateway asks before a guardian's links go.
+      // A dialog that was left or turned to somebody else meanwhile is not asked: the sentence is said instead.
+      if (error instanceof ApiError && error.code === "PERSON_HAS_GUARDIAN_LINKS" && openPerson.current === editing?.id) {
+        setLinksInTheWay(Number(error.params?.links));
+        return;
+      }
       // The post failed after the person was saved: the held message is still true, and is said before the error.
       if (saved) toast.success(saved);
       toast.error(apiErrorText(error, tCommon));
@@ -1801,7 +1824,7 @@ export default function PeoplePage() {
               {tCommon("cancel")}
             </Button>
             <Button
-              onClick={submit}
+              onClick={() => void submit()}
               disabled={
                 form.firstName.trim().length === 0 ||
                 form.lastName.trim().length === 0 ||
@@ -1992,6 +2015,26 @@ export default function PeoplePage() {
         confirmLabel={t("unlinkConfirm")}
         loading={guardianLinks.unlink.isPending}
         onConfirm={() => void confirmUnlink()}
+      />
+
+      <ConfirmDialog
+        open={linksInTheWay !== null}
+        onOpenChange={(open) => !open && setLinksInTheWay(null)}
+        title={t("roleLinksTitle", { name: editing ? `${editing.firstName} ${editing.lastName}` : "" })}
+        description={t("roleLinksBody", {
+          name: editing ? `${editing.firstName} ${editing.lastName}` : "",
+          count: linksInTheWay ?? 0,
+        })}
+        confirmLabel={t("roleLinksConfirm", { count: linksInTheWay ?? 0 })}
+        // Not only the PATCH: the tjänst and the invitation follow it, and a second press then would send both again.
+        loading={removingLinks}
+        onConfirm={() => {
+          setRemovingLinks(true);
+          void submit(true).finally(() => {
+            setRemovingLinks(false);
+            setLinksInTheWay(null);
+          });
+        }}
       />
     </Page>
   );
