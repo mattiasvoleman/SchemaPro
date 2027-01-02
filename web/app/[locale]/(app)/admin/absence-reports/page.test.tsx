@@ -85,6 +85,8 @@ beforeEach(() => {
   toasts.success.mockClear();
   toasts.error.mockClear();
   vi.spyOn(api, "get").mockImplementation(answerGet);
+  // The box offers times from the clock (timesFor): a quarter past eight here, whenever the tests run.
+  vi.spyOn(Date.prototype, "toTimeString").mockReturnValue("08:15:00 GMT+0100");
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -676,7 +678,6 @@ describe("Frånvaroanmälda", () => {
   });
 
   it("starts each part of the day at its own times", async () => {
-    vi.spyOn(Date.prototype, "toTimeString").mockReturnValue("08:15:00 GMT+0100");
     vi.spyOn(api, "post").mockResolvedValue(HITS as never);
     renderPage();
     const { user, box } = await findPupil();
