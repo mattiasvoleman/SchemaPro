@@ -198,7 +198,7 @@ export async function pupilDayChecks(owner: Client, api: PrismaService, marker: 
       );
     });
 
-    await check('(ed7) after a change of class the lesson of the class left is off the list, as the register’s write has it', async () => {
+    await check('(ed7) after a change of class the lesson of the class left is off the list: the register’s write takes a correction of the mark held there, and writes no new one', async () => {
       await owner.query(`UPDATE "AttendanceRecords" SET status = 'ABSENT' WHERE "calendarLessonId" = $1 AND "studentId" = $2`, [reported, pupil.id]);
       await owner.query(`UPDATE "Users" SET "studentGroupId" = $1 WHERE id = $2`, [elsewhere, pupil.id]);
       const answer = await register.pupilDay(pupil.id, day, office);
@@ -212,8 +212,18 @@ export async function pupilDayChecks(owner: Client, api: PrismaService, marker: 
         ],
       );
       assert.equal(answer.classSince, (await one<{ d: string }>(`SELECT (now() AT TIME ZONE 'Europe/Stockholm')::date::text AS d`)).d);
+      // The mark held is corrected under row security, and its note stands though none is sent.
+      assert.deepEqual(await register.reportAttendance({ calendarLessonId: reported, records: [{ studentId: pupil.id, status: 'EXCUSED' }] } as never, office), {
+        created: 0,
+        updated: 1,
+      });
+      assert.deepEqual((await marksOf()).sort((a, b) => a.status.localeCompare(b.status)), [
+        { studentId: pupil.id, status: 'EXCUSED', note: 'kom inte' },
+        { studentId: mate.id, status: 'PRESENT', note: null },
+      ]);
+      // A lesson of the class left with no mark of the pupil's.
       await assert.rejects(
-        register.reportAttendance({ calendarLessonId: reported, records: [{ studentId: pupil.id, status: 'EXCUSED' }] } as never, office),
+        register.reportAttendance({ calendarLessonId: unregistered, records: [{ studentId: pupil.id, status: 'EXCUSED' }] } as never, office),
         (error: unknown) => (error as { getResponse?: () => { code?: string } }).getResponse?.().code === 'ATTENDANCE_NOT_ON_ROSTER',
       );
       await register.reportAttendance({ calendarLessonId: left, records: [{ studentId: pupil.id, status: 'LATE' }] } as never, office);

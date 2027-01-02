@@ -265,12 +265,6 @@ export class AttendanceService {
       // transaction as the writes, so a membership removed concurrently cannot
       // let a row slip through between the check and the upsert.
       const studentIds = [...new Set(records.map((entry) => entry.studentId))];
-      await this.assertStudentsAreOnRoster(tx, lesson, studentIds);
-
-      let created = 0;
-      let updated = 0;
-      let kept = 0;
-
       /**
        * What the register said before this batch.
        *
@@ -291,6 +285,13 @@ export class AttendanceService {
         ).map((row) => [row.studentId, { status: row.status as string, note: row.note ?? null }]),
       );
       const priorStatus = new Map([...prior].map(([studentId, mark]) => [studentId, mark.status]));
+
+      /** Of the pupils sent, those who have left the lesson: their mark is corrected and never written anew. */
+      const left = await this.assertStudentsMayBeMarked(tx, lesson, studentIds, priorStatus);
+
+      let created = 0;
+      let updated = 0;
+      let kept = 0;
 
       /**
        * The order the rows are written in: by pupil, whatever order the batch
@@ -340,6 +341,10 @@ export class AttendanceService {
        * conditional update once more. Written again with the same values, a
        * mark sent twice is still idempotent.
        *
+       * A pupil who has left the lesson keeps their note unless one is sent,
+       * the sender's list not being the one they are on, and is only ever
+       * updated: a mark that is gone by now is not written again.
+       *
        * A pupil the register already holds as this entry says, sent without
        * a time of its own, is no new mark and is not written: the web saves
        * every pupil it lists, and stamping the ones nobody touched with the
@@ -352,13 +357,15 @@ export class AttendanceService {
       let unchanged = 0;
       for (const entry of inWriteOrder) {
         const held = holds.get(entry.studentId);
-        if (!entry.recordedAt && held && held.status === entry.status && held.note === (entry.note ?? null)) {
+        const gone = left.has(entry.studentId);
+        const note = gone && entry.note === undefined ? (held?.note ?? null) : (entry.note ?? null);
+        if (!entry.recordedAt && held && held.status === entry.status && held.note === note) {
           unchanged++;
           continue;
         }
         const recordedAt = recordedAtOf(entry.recordedAt);
         const key = { calendarLessonId: dto.calendarLessonId, studentId: entry.studentId };
-        const values = { status: entry.status, recordedById, recordedAt, note: entry.note ?? null };
+        const values = { status: entry.status, recordedById, recordedAt, note };
         const overAnOlderMark = async () =>
           (
             await tx.attendanceRecord.updateMany({
@@ -376,6 +383,9 @@ export class AttendanceService {
 
         if (priorStatus.has(entry.studentId) && (await overAnOlderMark())) {
           updated++;
+        } else if (gone) {
+          kept++;
+          continue;
         } else if (await asANewRecord()) {
           created++;
         } else if (await overAnOlderMark()) {
@@ -385,7 +395,7 @@ export class AttendanceService {
           continue;
         }
         written.set(entry.studentId, entry.status);
-        holds.set(entry.studentId, { status: entry.status, note: entry.note ?? null });
+        holds.set(entry.studentId, { status: entry.status, note });
       }
 
       this.logger.log(
@@ -506,7 +516,7 @@ export class AttendanceService {
    * four reads of their own, until they asked here; now a change to who
    * attends a lesson reaches both lists and the check that accepts the
    * register (RECORDED, a superset of this list: see
-   * assertStudentsAreOnRoster) at once.
+   * assertStudentsMayBeMarked) at once.
    *
    * Names only, no contact details: the list shows a name and takes a
    * status. A teacher must be assigned to the lesson, as for the report the
@@ -631,7 +641,7 @@ export class AttendanceService {
       const classSince = await this.classSince(tx, schoolId, pupil, day);
       if (rows.length === 0) return { lessons: [], classSince };
 
-      // The write's own question (assertStudentsAreOnRoster), so that nothing is offered that it would refuse.
+      // The write's own question (assertStudentsMayBeMarked): a pupil off this roster is written for only where a mark is held.
       const rosters = await calendarLessonRosters(tx, rows, { pupils: 'RECORDED', among: [pupil.id] });
       const now = Date.now();
 
@@ -814,7 +824,10 @@ export class AttendanceService {
   }
 
   /**
-   * Rejects the batch unless every student on it belongs to the lesson.
+   * Rejects the batch unless every student on it belongs to the lesson, or
+   * already has a mark on it (`marked`): a mark can still be corrected for a
+   * pupil who has left the lesson, and none is written for one who never was
+   * on it. Answers those of them who are on the roster no longer.
    *
    * The roster is the union of four membership sources: the lesson's own
    * class, any extra classes joined to it, teaching-group membership of any of
@@ -834,13 +847,15 @@ export class AttendanceService {
    * the caller's RLS transaction, so a student from another school is simply
    * absent from all three results and lands in `strangers`.
    */
-  private async assertStudentsAreOnRoster(
+  private async assertStudentsMayBeMarked(
     tx: Prisma.TransactionClient,
     lesson: CalendarRosterLesson,
     studentIds: string[],
-  ): Promise<void> {
+    marked: ReadonlyMap<string, string>,
+  ): Promise<Set<string>> {
     const roster = await this.rosterAmong(tx, lesson, studentIds);
-    const strangers = studentIds.filter((studentId) => !roster.has(studentId));
+    const off = studentIds.filter((studentId) => !roster.has(studentId));
+    const strangers = off.filter((studentId) => !marked.has(studentId));
     if (strangers.length > 0) {
       // The ids are what an admin needs: they are what the mobile client sent
       // and what the group membership must be corrected against.
@@ -854,6 +869,7 @@ export class AttendanceService {
         code: ATTENDANCE_NOT_ON_ROSTER,
       });
     }
+    return new Set(off);
   }
 
   /**

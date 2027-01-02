@@ -386,49 +386,160 @@ describe("Gör giltiga", () => {
   });
 });
 
-const LEFT = "Eleven står inte längre på lektionens klasslista. Frånvaron går inte att ändra.";
+const LEFT = "Eleven står inte längre på lektionens klasslista, så registret visar inte eleven. Märket ändras här.";
 const readsOfWeek = () => get.mock.calls.filter(([path]) => String(path).startsWith("/api/v1/family/schedule?")).length;
 
 describe("what the day cannot offer or no longer holds", () => {
   const gone = held("l-old", "Historia", "12", { status: "ABSENT", covered: true, onRoster: false });
+  const changeButton = () => screen.findByRole("button", { name: "Ändra märket för Historia 13:10" });
+  const chooseMark = async (name: string) => {
+    await userEvent.click(await changeButton());
+    const dialog = await screen.findByRole("dialog", { name: "Ändra märket?" });
+    await userEvent.click(within(dialog).getByRole("combobox", { name: "Nytt märke" }));
+    await userEvent.click(await screen.findByRole("option", { name }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Spara" }));
+    return dialog;
+  };
+  const report = (record: Record<string, unknown>) => ["/api/v1/attendance/report", { calendarLessonId: "l-old", records: [{ studentId: PUPIL, ...record }] }];
 
-  it("offers no change for reported absence on a lesson the pupil has left, and says why to one who writes", async () => {
+  it("offers to change the mark on a lesson the pupil has left, in place of its register, and says why to one who writes", async () => {
     state.register = [{ lessons: [gone] }];
     state.week = weekOf([]);
     show();
-    expect((await screen.findByText("Historia")).closest("li")).toHaveTextContent(LEFT);
-    expect(screen.queryByRole("button", { name: "Gör giltiga" })).toBeNull();
+    const row = (await screen.findByText("Historia")).closest("li")!;
+    expect(row).toHaveTextContent(LEFT);
+    expect(within(row).queryByRole("link")).toBeNull();
+    expect(await changeButton()).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Gör giltiga" })).toBeInTheDocument();
   });
 
-  it("says nothing of the list to one who does not write, and nothing where the mark is another", async () => {
-    state.register = [{ lessons: [gone, { ...gone, lessonId: "l-late", subject: "Fysik", status: "LATE" }] }];
+  it("says nothing of the list and offers no change to one who does not write, nor where there is no mark or the lesson is cancelled", async () => {
+    const unmarked = { ...gone, lessonId: "l-none", subject: "Fysik", status: null };
+    const off = { ...gone, lessonId: "l-off", subject: "Kemi", cancelled: true };
+    state.register = [{ lessons: [gone, unmarked, off] }];
     state.week = weekOf([]);
     const first = show(false);
     await screen.findByText("Historia");
     expect(screen.queryByText(LEFT)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Ändra märket/ })).toBeNull();
     first.unmount();
 
     show();
     await screen.findByText("Historia");
     expect(screen.getAllByText(LEFT)).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^Ändra märket/ })).toHaveLength(1);
     expect(screen.getByText("Fysik").closest("li")).not.toHaveTextContent(LEFT);
   });
 
-  it("names in the question only the lessons whose list the pupil is on", async () => {
-    state.register = [{ lessons: [gone, SWEDISH] }];
+  it("makes invalid, reported absence authorised also on a lesson the pupil has left", async () => {
+    const done = (lesson: PupilDayLesson): PupilDayLesson => ({ ...lesson, status: "EXCUSED" });
+    state.register = [{ lessons: [gone, SWEDISH] }, { lessons: [gone, SWEDISH] }, { lessons: [done(gone), done(SWEDISH)] }];
     show();
     await userEvent.click(await screen.findByRole("button", { name: "Gör giltiga" }));
-    expect(await screen.findByRole("dialog", { name: "Gör frånvaron giltig?" })).toHaveTextContent("Registret ändras för: 09:10 Svenska.");
+    const dialog = await screen.findByRole("dialog", { name: "Gör frånvaron giltig?" });
+    expect(dialog).toHaveTextContent("Registret ändras för: 09:10 Svenska, 13:10 Historia.");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Gör giltiga" }));
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("2 lektioner har nu giltig frånvaro."));
+    expect(post.mock.calls).toContainEqual(report({ status: "EXCUSED" }));
   });
 
-  it("writes nothing for a lesson the pupil left while the question stood", async () => {
-    state.register = [{ lessons: [SWEDISH] }, { lessons: [{ ...SWEDISH, onRoster: false }] }];
+  it("changes the mark to the one chosen, sending the note it holds, and reads the register again", async () => {
+    const noted = { ...gone, note: "gick hem" };
+    state.register = [{ lessons: [noted] }, { lessons: [noted] }, { lessons: [{ ...noted, status: "PRESENT" }] }];
+    state.week = weekOf([]);
+    show();
+    await chooseMark("Närvarande");
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Märket är ändrat."));
+    expect(post.mock.calls).toEqual([report({ status: "PRESENT", note: "gick hem" })]);
+    await waitFor(() => expect(screen.getByText("Historia").closest("li")).toHaveTextContent("Närvarande"));
+  });
+
+  it("names the lesson and its mark in the question, which starts at that mark, and writes nothing when it is kept", async () => {
+    state.register = [{ lessons: [gone] }];
+    state.week = weekOf([]);
+    show();
+    await userEvent.click(await changeButton());
+    const dialog = await screen.findByRole("dialog", { name: "Ändra märket?" });
+    expect(dialog).toHaveTextContent("13:10 Historia, som nu har märket ogiltig frånvaro.");
+    expect(within(dialog).getByRole("combobox", { name: "Nytt märke" })).toHaveTextContent("Ogiltig frånvaro");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Spara" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("writes nothing over a mark that has changed since the page was read", async () => {
+    state.register = [{ lessons: [gone] }, { lessons: [{ ...gone, status: "LATE" }] }];
+    state.week = weekOf([]);
+    show();
+    await chooseMark("Närvarande");
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Märket ändrades inte: registret har ändrats sedan sidan lästes. Försök igen."));
+    expect(post).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("sends the note as it reads when the change is made, not as the page was read", async () => {
+    state.register = [{ lessons: [{ ...gone, note: "gick hem" }] }, { lessons: [{ ...gone, note: "hämtades 13.20" }] }];
+    state.week = weekOf([]);
+    show();
+    await chooseMark("Närvarande");
+
+    await waitFor(() => expect(post.mock.calls).toEqual([report({ status: "PRESENT", note: "hämtades 13.20" })]));
+  });
+
+  it("sends one change, and cannot be left, while it is being saved", async () => {
+    let answer!: (value: unknown) => void;
+    post.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    state.register = [{ lessons: [gone] }];
+    state.week = weekOf([]);
+    show();
+    await userEvent.click(await changeButton());
+    const dialog = await screen.findByRole("dialog", { name: "Ändra märket?" });
+    await userEvent.click(within(dialog).getByRole("combobox", { name: "Nytt märke" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Närvarande" }));
+    await userEvent.dblClick(within(dialog).getByRole("button", { name: "Spara" }));
+
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(within(dialog).getByRole("button", { name: "Avbryt" })).toBeDisabled();
+    await act(async () => answer({ created: 0, updated: 1 }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("claims no change the register did not make", async () => {
+    post.mockResolvedValue({ created: 0, updated: 0 });
+    state.register = [{ lessons: [gone] }];
+    state.week = weekOf([]);
+    show();
+    await chooseMark("Sen");
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Märket ändrades inte: registret har ändrats sedan sidan lästes. Försök igen."));
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("says why a refused change was refused", async () => {
+    post.mockRejectedValue(new ApiError(409, "Registret kunde inte sparas just nu.", "ATTENDANCE_REGISTER_BUSY"));
+    state.register = [{ lessons: [gone] }];
+    state.week = weekOf([]);
+    show();
+    await chooseMark("Sen");
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(sv.common.codes.ATTENDANCE_REGISTER_BUSY));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("excuses a lesson the pupil left while the question stood, its mark being held", async () => {
+    const left = { ...SWEDISH, onRoster: false };
+    state.register = [{ lessons: [SWEDISH] }, { lessons: [left] }, { lessons: [{ ...left, status: "EXCUSED" }] }];
     show();
     await userEvent.click(await screen.findByRole("button", { name: "Gör giltiga" }));
     await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Gör giltiga" }));
 
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Ändrades under tiden och rördes inte: 09:10 Svenska."));
-    expect(post).not.toHaveBeenCalled();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("En lektion har nu giltig frånvaro."));
+    expect(post).toHaveBeenCalledTimes(1);
   });
 
   it("says of an ended lesson with no mark that it has none, and of no other lesson", async () => {
