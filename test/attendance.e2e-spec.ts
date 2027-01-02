@@ -453,6 +453,8 @@ describe('GET /api/v1/attendance/pupils/:studentId (e2e)', () => {
     ]);
     harness.tx['attendanceRecord']!['findMany']!.mockResolvedValue([{ calendarLessonId: LESSON_ID, status: 'LATE', note: null }]);
     harness.tx['school']!['findUnique']!.mockResolvedValue({ timezone: 'Europe/Stockholm' });
+    // The lesson's class list, as the register's write reads it.
+    harness.tx['user']!['findMany']!.mockResolvedValue([{ id: STUDENT_A, studentGroupId: LESSON.studentGroupId }]);
   });
 
   // The class of the controller lists TEACHER: only the handler's own @Roles keeps a teacher out.
@@ -495,8 +497,11 @@ describe('GET /api/v1/attendance/pupils/:studentId (e2e)', () => {
           note: null,
           covered: false,
           registerMissing: false,
+          ended: true,
+          onRoster: true,
         },
       ],
+      classSince: null,
     });
   });
 

@@ -58,10 +58,16 @@ export interface PupilDayLesson {
   covered: boolean;
   /** The lesson has ended and no register of it is saved (app.lessons_without_attendance). */
   registerMissing: boolean;
+  /** The lesson has ended, by the server's clock: a lesson with no mark that is not among the missing registers says so. */
+  ended: boolean;
+  /** The pupil is on the lesson's class list now, as the register's write asks it: that write refuses every other. */
+  onRoster: boolean;
 }
 
 export interface PupilDayResult {
   lessons: PupilDayLesson[];
+  /** YYYY-MM-DD: the day the pupil's present class began, where that is after the day asked about; else null. */
+  classSince: string | null;
 }
 
 /** The pupils of a lesson whose absence was reported before it. */
@@ -610,10 +616,24 @@ export class AttendanceService {
           ? []
           : await tx.calendarLesson.findMany({
               where: { schoolId, id: { in: left } },
-              select: { id: true, startsAt: true, endsAt: true, status: true, subject: { select: { name: true } } },
+              select: {
+                id: true,
+                startsAt: true,
+                endsAt: true,
+                status: true,
+                subjectId: true,
+                studentGroupId: true,
+                subject: { select: { name: true } },
+                extraGroups: { select: { studentGroupId: true } },
+              },
             });
       const rows = [...own, ...others].sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime() || (a.id < b.id ? -1 : 1));
-      if (rows.length === 0) return { lessons: [] };
+      const classSince = await this.classSince(tx, schoolId, pupil, day);
+      if (rows.length === 0) return { lessons: [], classSince };
+
+      // The write's own question (assertStudentsAreOnRoster), so that nothing is offered that it would refuse.
+      const rosters = await calendarLessonRosters(tx, rows, { pupils: 'RECORDED', among: [pupil.id] });
+      const now = Date.now();
 
       const timezone = await schoolTimezone(tx, schoolId);
       const reports = await tx.absenceReport.findMany({
@@ -626,6 +646,7 @@ export class AttendanceService {
       if (reports.length > 0) await recordRead(tx, 'ABSENCE_REPORTS', [pupil.id], user.channel);
 
       return {
+        classSince,
         lessons: rows.map((lesson) => {
           const cancelled = lesson.status === 'CANCELLED';
           const mark = markOf.get(lesson.id);
@@ -639,10 +660,32 @@ export class AttendanceService {
             note: mark?.note ?? null,
             covered: !cancelled && coveredBy(reports, { date, startsAt: lesson.startsAt, endsAt: lesson.endsAt, school: { timezone } }).has(pupil.id),
             registerMissing: missing.has(lesson.id),
+            ended: lesson.endsAt.getTime() <= now,
+            onRoster: rosters.get(lesson.id)?.has(pupil.id) ?? false,
           };
         }),
       };
     });
+  }
+
+  /**
+   * The day the pupil's present class began, where that is after `day` and no earlier time in the same class holds the day:
+   * the lessons of the class are then not theirs that day (childLessonsAmong reads the same periods).
+   */
+  private async classSince(
+    tx: Prisma.TransactionClient,
+    schoolId: string,
+    pupil: { id: string; studentGroupId: string | null },
+    day: string,
+  ): Promise<string | null> {
+    if (!pupil.studentGroupId) return null;
+    const periods = await tx.studentEnrollment.findMany({
+      where: { schoolId, studentId: pupil.id, studentGroupId: pupil.studentGroupId },
+      select: { validFrom: true, validTo: true },
+    });
+    if (periods.some((period) => toDateString(period.validFrom) <= day && (period.validTo === null || day < toDateString(period.validTo)))) return null;
+    const since = periods.find((period) => period.validTo === null);
+    return since && toDateString(since.validFrom) > day ? toDateString(since.validFrom) : null;
   }
 
   /**
