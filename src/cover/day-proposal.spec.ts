@@ -125,8 +125,8 @@ describe('förtur for who has the group’s other lessons', () => {
     expect(assignment(proposeDay(one, holding(scores, { B: 1 }, {}, { A: 1, B: 1, C: 1 })))).toEqual({ L1: 'B' });
   });
 
-  it('is not given to who has asked to be free then, or would go over their target: they stand where the score puts them', () => {
-    for (const code of ['PREFERS_FREE', 'FREE_DAY_WISH', 'OVER_TARGET'] as const) {
+  it('is not given to who has asked to be free then, would go over their target, may be out with their class or is not there in time: they stand where the score puts them', () => {
+    for (const code of ['PREFERS_FREE', 'FREE_DAY_WISH', 'OVER_TARGET', 'AT_EVENT', 'TRAVEL_TOO_SHORT'] as const) {
       const base = holding(scores, { B: 2, C: 1 });
       const saying: ProposalDeps = {
         ...base,
@@ -167,12 +167,11 @@ describe('förtur for who has the group’s other lessons', () => {
 });
 
 describe('Fördela veckan: a week’s groups are counted ahead', () => {
-  /** What the week counter was asked to count ahead, per lesson and person, as the order was decided; `final` counts the calls that ask for a row’s reasons. */
+  /** What the week counter was asked to count ahead, per lesson and person, as the order was decided. A score with anything counted ahead says so among its reasons. */
   const run = (later?: ProposalDeps['later']) => {
     const people = [person('A'), person('B'), person('C')];
     const ranked = deps(people, { L1: { A: 9 }, L2: { A: 9 }, L3: { A: 9 } });
     const asked: Record<string, number> = {};
-    let final = 0;
     const proposal = proposeDay(
       [
         // Nobody can take the first, so it is passed over before the others are given out.
@@ -187,18 +186,17 @@ describe('Fördela veckan: a week’s groups are counted ahead', () => {
         held: (studentGroupId, userId) => (studentGroupId === 'g8' && userId === 'C' ? ['w0'] : []),
         later,
         score: (entry, userId, picked, ahead) => {
-          if (ahead === undefined) final += 1;
-          else asked[`${entry.lessonId} ${userId}`] = ahead;
-          return ranked.score(entry, userId, picked);
+          if (ahead !== undefined) asked[`${entry.lessonId} ${userId}`] = ahead;
+          return { ...ranked.score(entry, userId, picked), reasons: ahead ? [{ code: 'COUNTER_WEEK' as const, params: { count: ahead }, points: 0 }] : [] };
         },
       },
     );
-    return { proposal, asked, final };
+    return { proposal, asked };
   };
   const row = (lessonId: string, studentGroupId: string) => ({ lessonId, studentGroupId });
 
   it('counts the rows still to give out, today’s and the later days’, of the groups somebody already has, the lesson at hand not among them', () => {
-    const { proposal, asked, final } = run([row('R1', 'g7'), row('R2', 'g7'), row('R3', 'g8')]);
+    const { proposal, asked } = run([row('R1', 'g7'), row('R2', 'g7'), row('R3', 'g8')]);
     expect(assignment(proposal)).toEqual({ L1: 'A', L2: 'C', L3: 'A' });
     expect(asked).toEqual({
       'L0 A': undefined,
@@ -215,7 +213,117 @@ describe('Fördela veckan: a week’s groups are counted ahead', () => {
       'L3 C': 1,
     });
     // A row’s own reasons count nothing ahead.
-    expect(final).toBe(proposal.items.length);
+    expect(proposal.items.flatMap((item) => item.reasons).filter((reason) => reason.code === 'COUNTER_WEEK')).toEqual([]);
+  });
+
+  it('does not count the other absent teacher’s row of the lesson at hand: nobody can take both', () => {
+    const asked: Record<string, number> = {};
+    const ranked = deps([person('A'), person('B')], { L1: { A: 9 } });
+    const first = lesson('L1', 8, 9, ['A', 'B']);
+    proposeDay([first, { ...first, absenceId: 'abs-other' }], {
+      ...ranked,
+      held: (_, userId) => (userId === 'B' ? ['w0'] : []),
+      later: [],
+      score: (entry, userId, picked, ahead) => {
+        if (ahead !== undefined && entry.absenceId === 'abs-L1') asked[userId] = ahead;
+        return ranked.score(entry, userId, picked);
+      },
+    });
+    expect(asked).toEqual({ A: 0, B: 0 });
+  });
+
+  /** What was counted ahead for each person when `lessonId` was ranked. */
+  const aheadAt = (lessonId: string, lessons: ProposalLesson[], extra: Partial<ProposalDeps>) => {
+    const asked: Record<string, number> = {};
+    const ranked = deps([person('A'), person('B')], {});
+    proposeDay(lessons, {
+      ...ranked,
+      ...extra,
+      score: (entry, userId, picked, ahead) => {
+        if (ahead !== undefined && entry.lessonId === lessonId) asked[userId] = ahead;
+        return ranked.score(entry, userId, picked);
+      },
+    });
+    return asked;
+  };
+
+  it('F1: a lesson to come with two absent teachers is one lesson for whoever has the group', () => {
+    expect(
+      aheadAt('L1', [lesson('L1', 8, 9, ['A', 'B'])], {
+        held: (studentGroupId, userId) => (studentGroupId === 'g8' && userId === 'A' ? ['w0'] : []),
+        later: [row('C', 'g8'), row('C', 'g8')],
+      }),
+    ).toEqual({ A: 1, B: 0 });
+  });
+
+  it('F2: a lesson the person already stands on, its other teacher’s row still open, is not to come for them', () => {
+    expect(
+      aheadAt('L1', [lesson('L1', 8, 9, ['A', 'B'])], {
+        held: (studentGroupId, userId) => (studentGroupId === 'g8' && userId === 'A' ? ['C'] : []),
+        later: [row('C', 'g8')],
+      }),
+    ).toEqual({ A: 0, B: 0 });
+  });
+
+  it('F5: in step 4 the lesson being rescued is not to come for who takes the moved one', () => {
+    const lessons = [
+      { ...lesson('L1', 8, 9, ['A', 'B', 'C']), studentGroupId: 'g-1' },
+      { ...lesson('L3', 8, 9, ['A', 'E', 'F']), studentGroupId: 'g-3' },
+      { ...lesson('L4', 8, 9, ['E']), studentGroupId: 'g-4' },
+      { ...lesson('L5', 8, 9, ['F']), studentGroupId: 'g-5' },
+    ];
+    // B has L3’s group already. B is 2 points ahead of C for L1; one more counted vikariepass puts B behind.
+    const ranked = deps(['A', 'B', 'C', 'E', 'F'].map((id) => person(id)), { L1: { A: 50, B: 12, C: 10 } }, 5);
+    const proposal = proposeDay(lessons, {
+      ...ranked,
+      held: (studentGroupId, userId) => (studentGroupId === 'g-3' && userId === 'B' ? ['w0'] : []),
+      later: [],
+      score: (entry, userId, picked, ahead = 0) => {
+        const scored = ranked.score(entry, userId, picked);
+        return { ...scored, score: scored.score - 5 * ahead };
+      },
+    });
+    expect(assignment(proposal)).toMatchObject({ L3: 'A', L1: 'B' });
+  });
+
+  /** A is behörig and B allowed, both free: 7a at 08 and 8b at 09 on the Monday, 7a again four more days. Every counted cover costs five points. */
+  const behorig = (levels: Record<string, number>, base: Record<string, number>) => {
+    const ranked = deps([person('A'), person('B')], {});
+    return proposeDay([lesson('L1', 8, 9, ['A', 'B']), { ...lesson('L2', 9, 10, ['A', 'B']), studentGroupId: 'g8' }], {
+      ...ranked,
+      later: ['R1', 'R2', 'R3', 'R4'].map((id) => row(id, 'g7')),
+      score: (_, userId, picked, ahead = 0) => ({ score: base[userId]! - 5 * (picked.length + ahead), reasons: [], week: picked.length + ahead, level: levels[userId] }),
+    });
+  };
+
+  it('never gives a lesson to a lesser behörighet than would have had it without the lessons to come', () => {
+    expect(assignment(behorig({ A: 30, B: 15 }, { A: 30, B: 15 }))).toEqual({ L1: 'A', L2: 'A' });
+    // Between two of the same behörighet the lessons to come decide, as they do for a better one behind.
+    expect(assignment(behorig({ A: 30, B: 30 }, { A: 30, B: 15 }))).toEqual({ L1: 'A', L2: 'B' });
+    expect(assignment(behorig({ A: 15, B: 30 }, { A: 30, B: 15 }))).toEqual({ L1: 'A', L2: 'B' });
+  });
+
+  it('holds that in step 4 too, among those who can take the moved lesson', () => {
+    // L3 can only be taken by A, E or F, and E and F are needed elsewhere: A goes there, and L1 to somebody else. B has A’s behörighet, C a lesser one.
+    const lessons = [
+      { ...lesson('L1', 8, 9, ['A', 'B', 'C']), studentGroupId: 'g-1' },
+      { ...lesson('L3', 8, 9, ['A', 'E', 'F']), studentGroupId: 'g-3' },
+      { ...lesson('L4', 8, 9, ['E']), studentGroupId: 'g-4' },
+      { ...lesson('L5', 8, 9, ['F']), studentGroupId: 'g-5' },
+    ];
+    const level: Record<string, number> = { A: 30, B: 30, C: 15 };
+    const ranked = deps(['A', 'B', 'C', 'E', 'F'].map((id) => person(id)), { L1: { A: 50, B: 12, C: 10 } });
+    const proposal = proposeDay(lessons, {
+      ...ranked,
+      // B has a group with four lessons to come, so that the counting ahead would put B behind C.
+      held: (studentGroupId, userId) => (studentGroupId === 'g-9' && userId === 'B' ? ['w0'] : []),
+      later: ['R1', 'R2', 'R3', 'R4'].map((id) => row(id, 'g-9')),
+      score: (entry, userId, picked, ahead = 0) => {
+        const scored = ranked.score(entry, userId, picked);
+        return { ...scored, score: scored.score - 5 * ahead, level: level[userId] };
+      },
+    });
+    expect(assignment(proposal)).toMatchObject({ L3: 'A', L1: 'B' });
   });
 
   it('counts nothing ahead for a day alone', () => {

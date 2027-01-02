@@ -1597,7 +1597,7 @@ async function main(): Promise<void> {
       assert.ok(counts[1]! <= 200, `${counts[1]} statements at the cap`);
     });
 
-    await check('(fd-j) Fördela veckan ger samma rader som Fördela dagen skriven en dag i taget', async () => {
+    await check('(fd-j) Fördela veckan ger utan räkningen framåt samma rader som Fördela dagen en dag i taget, och med den går varje rad att skriva', async () => {
       const seen = { worlds: 0, rows: 0, unassigned: 0, carried: 0, away: 0, kept: 0, keptFromBefore: 0, moved: 0 };
       for (let seed = SEED; seed < SEED + Math.max(8, Math.ceil(WORLDS / 2)); seed += 1) await sameAsByDay(seed, seen);
       console.log(`     ${seen.worlds} veckor, ${seen.rows} rader, ${seen.unassigned} utan vikarie, ${seen.carried} rader som en tidigare dag avgjorde, ${seen.away} frånvarande som vikarie en annan dag, ${seen.kept} rader till någon med fler av gruppens lektioner, ${seen.keptFromBefore} av dem från en annan dag, ${seen.moved} rader som räkningen framåt gav någon annan`);

@@ -5,6 +5,7 @@ import type { PrismaService } from '../database/prisma.service';
 import type { CoverService } from './cover.service';
 import { basisOf, CoverSuggestionsService } from './cover-suggestions.service';
 import * as dayStore from './day-apply-store';
+import * as coverRank from './cover-rank';
 import { attendanceSpan } from '../staffing/staffing-enforcement';
 import { yearTargetMinutesPerWeek } from '../staffing/teacher-load';
 
@@ -1534,6 +1535,24 @@ describe('CoverSuggestionsService', () => {
       expect(await ofDay(WED)).toEqual([[LW, S], [L8, S]]);
     });
 
+    it('counts ahead in the week’s counter alone, not in the term’s', async () => {
+      const ranked = jest.spyOn(coverRank, 'rankCandidate');
+      sevenAOnward(2);
+      await week([A, B]);
+      const counters = ranked.mock.calls.filter(([input]) => input.userId === S).map(([input]) => `${input.counter.week}/${input.counter.term}`);
+      // For 8a S has one pick, and the three 7a lessons to come are in the week’s figure only.
+      expect(counters).toContain('4/1');
+      ranked.mockRestore();
+    });
+
+    it('asks only after the active absences of who stands as vikarie', async () => {
+      onMonday(T);
+      await ofDay(WED);
+      expect(tx.teacherAbsence.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ status: 'ACTIVE', userId: { in: [T] } }), select: { userId: true, startsAt: true, endsAt: true } }),
+      );
+    });
+
     it('counts each row to come once: with two of them S is still ahead for the next group', async () => {
       const L8 = sevenAOnward(1);
       expect(who(await week([A, B]), L8)).toBe(S);
@@ -1581,6 +1600,19 @@ describe('CoverSuggestionsService', () => {
         { userId: T, employmentPercent: 100, reductionPercent: 0, contractKind: 'FERIE', teachingTargetMinutesPerWeek: 30, signature: null },
       ]);
       expect(await ofDay(WED)).toEqual([[LW, S]]);
+    });
+
+    it('F3: a row shows the count, and why no förtur was given, among its three reasons', async () => {
+      onMonday(T);
+      tx.teacherEmployment.findMany.mockResolvedValue([
+        { userId: T, employmentPercent: 100, reductionPercent: 0, contractKind: 'FERIE', teachingTargetMinutesPerWeek: 30, signature: null },
+      ]);
+      // T alone: chosen by the score although over the target, and T has 7a on Monday.
+      const [item] = (await service.proposal(WED, [A, B, S], testUser())).items;
+      expect(item!.userId).toBe(T);
+      // proposal-rows.tsx shows reasons.slice(0, 3).
+      const shown = item!.reasons.slice(0, 3).map((reason) => reason.code);
+      expect(shown).toEqual(expect.arrayContaining(['OVER_TARGET', 'HAS_GROUP_LESSONS']));
     });
 
     it('proposes no lesson that has ended', async () => {

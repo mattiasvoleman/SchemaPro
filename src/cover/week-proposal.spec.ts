@@ -147,13 +147,14 @@ describe('who stands as vikarie on each group’s lessons that week', () => {
   });
 
   it('counts nobody on a lesson they are away from, and counts them on the others', () => {
-    const rows = [row('s', 'L1'), row('t', 'L1'), row('s', 'L2', '7a', 9), row('s', 'L3', '7a', 11)];
+    // L4 ends when the second absence starts.
+    const rows = [row('s', 'L1'), row('t', 'L1'), row('s', 'L2', '7a', 9), row('s', 'L3', '7a', 11), row('s', 'L4', '7a', 10)];
     // s is away 08:00–09:00 and from 11:00: an absence that ends when a lesson starts, or starts when it ends, is none of it.
     const held = heldBy(rows, [
       { userId: 's', startsAt: at(8), endsAt: at(9) },
       { userId: 's', startsAt: at(11), endsAt: at(20) },
     ]);
-    expect(shape(held)).toEqual([['7a', 't:L1', 's:L2']]);
+    expect(shape(held)).toEqual([['7a', 't:L1', 's:L2+L4']]);
   });
 });
 
