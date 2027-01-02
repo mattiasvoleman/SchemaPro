@@ -75302,12 +75302,12 @@ BEGIN
   PERFORM pg_temp.vo_expect('810 the pupil is answered nothing', pg_temp.e810_answer(pupil_sub, pupil), '(none)');
   PERFORM pg_temp.vo_expect('810 a guardian is answered nothing', pg_temp.e810_answer(gun_sub, pupil), '(none)');
   PERFORM pg_temp.vo_expect('810 a teacher of another school is answered nothing', pg_temp.e810_answer(elsewhere, pupil), '(none)');
-  -- With a day of age and a number of their own, so that only the role stands between them and an answer.
+  -- With a guardian's link and number to answer with, so that only the role stands between them and an answer.
   PERFORM pg_temp.vo_as(rektor);
-  INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") VALUES (gun, s, DATE '2020-01-01');
-  PERFORM pg_temp.vo_expect('810 nothing about a person who is no pupil', pg_temp.e810_answer(teacher_sub, gun), '(none)');
+  INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES (s, gun, admin);
+  PERFORM pg_temp.vo_expect('810 nothing about a person who is no pupil', pg_temp.e810_answer(teacher_sub, admin), '(none)');
   PERFORM pg_temp.vo_as(rektor);
-  DELETE FROM "PupilAdultDates" WHERE "userId" = gun;
+  DELETE FROM "GuardianStudents" WHERE "studentId" = admin;
 
   PERFORM pg_temp.vo_as(rektor);
   INSERT INTO "PersonProtections" ("userId", "schoolId", source) VALUES (pupil, s, 'MANUAL');
