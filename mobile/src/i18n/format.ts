@@ -53,6 +53,11 @@ function weekdayIndex(date: string): number {
   return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
 }
 
+/** "tisdag" / "Tuesday" — a calendar date's weekday, as it stands inside a sentence. */
+export function weekdayName(date: string, locale: Locale): string {
+  return WEEKDAYS[locale][weekdayIndex(date)]!;
+}
+
 /** "08:05" — an instant on the device's clock, 24-hour. */
 export function formatTime(iso: string): string {
   const at = new Date(iso);

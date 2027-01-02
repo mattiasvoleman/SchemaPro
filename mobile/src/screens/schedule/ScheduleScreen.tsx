@@ -22,6 +22,8 @@ import { fetchSupervisionWeek, passCardsOf, type PassCard } from '../../services
 import { useColumnLayout } from '../../layout/responsive';
 import { reportsOwnAbsence } from '../../services/auth/appGate';
 import { OpenLessonsRow, useOpenLessonCount } from './OpenLessonsRow';
+import { DayMenu } from '../menu/DayMenu';
+import { useSchoolMenu } from '../menu/useSchoolMenu';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Read-only schedule for the signed-in teacher.
@@ -42,6 +44,11 @@ import { OpenLessonsRow, useOpenLessonCount } from './OpenLessonsRow';
 // A teacher, and an administrator who teaches, reports their own absence from
 // the top of it (Jag är sjuk, screens/absence), and sees there how many
 // lessons wait for their register, with the way to them (OpenLessonsRow).
+//
+// The school's menu of the same days (screens/menu) stands first under each
+// day's heading, on a day without lessons too. It is a row of the list and not
+// part of the heading, which iOS holds at the top while the day scrolls by. A
+// menu that cannot be read is said and costs the schedule nothing.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const DAYS_AHEAD = 7;
@@ -79,11 +86,11 @@ interface RawLessonRow {
   } | null;
 }
 
-/** The days the screen shows: today and the seven after it. */
-function scheduleWindow(): { from: string; to: string } {
+/** The days the screen shows: the day of `now` and the seven after it. */
+function scheduleWindow(now: number = Date.now()): { from: string; to: string } {
   return {
-    from: new Date().toISOString().slice(0, 10),
-    to: new Date(Date.now() + DAYS_AHEAD * 86_400_000).toISOString().slice(0, 10),
+    from: new Date(now).toISOString().slice(0, 10),
+    to: new Date(now + DAYS_AHEAD * 86_400_000).toISOString().slice(0, 10),
   };
 }
 
@@ -95,8 +102,16 @@ function laterWeekOf(day: string | null): string | null {
   return dayAfter(day, -((new Date(`${day}T00:00:00.000Z`).getUTCDay() + 6) % 7));
 }
 
-/** A lesson or a pass, as the list draws them. */
-type ScheduleItem = { readonly kind: 'LESSON'; readonly row: ScheduleRow } | { readonly kind: 'PASS'; readonly card: PassCard };
+/** A lesson, a pass or a day's menu, as the list draws them. */
+type ScheduleItem =
+  | { readonly kind: 'LESSON'; readonly row: ScheduleRow }
+  | { readonly kind: 'PASS'; readonly card: PassCard }
+  | { readonly kind: 'MENU'; readonly date: string; readonly text: string };
+
+/** As instants: the lessons' times come from PostgREST (+00:00) and the passes' from the gateway (Z), so the strings do not compare. */
+const startOf = (item: Exclude<ScheduleItem, { kind: 'MENU' }>): number => Date.parse(item.kind === 'LESSON' ? item.row.startsAt : item.card.startsAt);
+
+const keyOf = (item: ScheduleItem): string => (item.kind === 'LESSON' ? item.row.id : item.kind === 'PASS' ? item.card.key : `MENU:${item.date}`);
 
 /**
  * The lessons' classes and groups by name. Read by id rather than embedded: a lesson reaches StudentGroups by more
@@ -187,6 +202,11 @@ export function ScheduleScreen(): React.JSX.Element {
   const { gutter } = useColumnLayout();
   const openLessons = useOpenLessonCount();
   const reloadOpenLessons = openLessons.reload;
+  /** When the schedule was last asked for: the days from today are counted from it, so that the menu keeps to the lessons' days. */
+  const [askedAt, setAskedAt] = useState(() => Date.now());
+  /** The days on the screen: the later week a notice opened, or those from today. The menu is that of the same days. */
+  const shownDays = week === null ? scheduleWindow(askedAt) : { from: week, to: dayAfter(week, 6) };
+  const menu = useSchoolMenu(shownDays.from, shownDays.to, authState.teacherId ?? null);
 
   /** True when the schedule shown is the one just read. */
   const load = useCallback(async (): Promise<boolean> => {
@@ -200,7 +220,9 @@ export function ScheduleScreen(): React.JSX.Element {
       return shown;
     };
     if (!authState.teacherId) return end(false);
-    const { from, to } = week === null ? scheduleWindow() : { from: week, to: dayAfter(week, 6) };
+    const now = Date.now();
+    setAskedAt(now);
+    const { from, to } = week === null ? scheduleWindow(now) : { from: week, to: dayAfter(week, 6) };
     // The passes beside the lessons, and never in their way: not awaited, so
     // a slow gateway keeps neither the spinner nor a refresh waiting.
     void fetchSupervisionWeek(from, to).then(
@@ -234,24 +256,28 @@ export function ScheduleScreen(): React.JSX.Element {
     setIsRefreshing(true);
     reloadOpenLessons();
     void load();
-  }, [load, reloadOpenLessons]);
+    void menu.reload();
+  }, [load, menu.reload, reloadOpenLessons]);
 
   const sections = useMemo(() => {
-    const byDate = new Map<string, ScheduleItem[]>();
-    const add = (date: string, item: ScheduleItem) => byDate.set(date, [...(byDate.get(date) ?? []), item]);
+    const byDate = new Map<string, Exclude<ScheduleItem, { kind: 'MENU' }>[]>();
+    const add = (date: string, item: Exclude<ScheduleItem, { kind: 'MENU' }>) => byDate.set(date, [...(byDate.get(date) ?? []), item]);
     for (const row of rows) add(row.date, { kind: 'LESSON', row });
     for (const card of passes) add(card.date, { kind: 'PASS', card });
-    // As instants: the lessons' times come from PostgREST (+00:00) and the
-    // passes' from the gateway (Z), so the strings do not compare.
-    const startOf = (item: ScheduleItem) => Date.parse(item.kind === 'LESSON' ? item.row.startsAt : item.card.startsAt);
+    // A day with a menu and nothing of the teacher's own has its heading too.
+    for (const date of menu.dishes.keys()) if (!byDate.has(date)) byDate.set(date, []);
     return [...byDate.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([date, data]) => ({
-        key: date,
-        title: formatDayHeading(date, locale),
-        data: [...data].sort((a, b) => startOf(a) - startOf(b)),
-      }));
-  }, [rows, passes, locale]);
+      .map(([date, data]) => {
+        const dishes = menu.dishes.get(date);
+        const held: ScheduleItem[] = [...data].sort((a, b) => startOf(a) - startOf(b));
+        return {
+          key: date,
+          title: formatDayHeading(date, locale),
+          data: dishes ? [{ kind: 'MENU' as const, date, text: dishes }, ...held] : held,
+        };
+      });
+  }, [rows, passes, locale, menu.dishes]);
 
   const openLesson = useCallback(
     async (row: ScheduleRow): Promise<void> => {
@@ -296,6 +322,14 @@ export function ScheduleScreen(): React.JSX.Element {
     );
   }
 
+  const nothing = rows.length === 0 && passes.length === 0;
+  const noLessons = (
+    <>
+      <Text style={styles.emptyTitle}>{t('schedule.emptyTitle')}</Text>
+      <Text style={styles.emptySubtitle}>{week === null ? t('schedule.emptyBody', { count: DAYS_AHEAD }) : t('schedule.emptyWeekBody')}</Text>
+    </>
+  );
+
   return (
     <SafeAreaView style={styles.container} edges={TAB_SCREEN_EDGES}>
       <View style={[styles.header, { paddingHorizontal: gutter }]}>
@@ -323,10 +357,11 @@ export function ScheduleScreen(): React.JSX.Element {
       {passesFailed && error === null && (
         <Text style={[styles.errorText, { paddingHorizontal: gutter }]}>{t('schedule.passesError')}</Text>
       )}
+      {menu.failed && error === null ? <Text style={[styles.menuFailed, { paddingHorizontal: gutter }]}>{t('schoolMenu.loadFailed')}.</Text> : null}
 
       <SectionList
         sections={sections}
-        keyExtractor={(item) => (item.kind === 'LESSON' ? item.row.id : item.card.key)}
+        keyExtractor={keyOf}
         refreshControl={
           <RefreshControl refreshing={isRefreshing} onRefresh={onRefresh} tintColor={colors.primary} colors={[colors.primary]} progressBackgroundColor={colors.surface} />
         }
@@ -334,6 +369,7 @@ export function ScheduleScreen(): React.JSX.Element {
           <Text style={styles.sectionHeader}>{section.title}</Text>
         )}
         renderItem={({ item: entry }) => {
+          if (entry.kind === 'MENU') return <DayMenu date={entry.date} text={entry.text} named />;
           if (entry.kind === 'PASS') {
             // A rastvaktspass: the place and the time, and whose it is that
             // day. Nothing to open: the card is all there is to it.
@@ -418,13 +454,10 @@ export function ScheduleScreen(): React.JSX.Element {
             </TouchableOpacity>
           );
         }}
-        ListEmptyComponent={
-          <View style={styles.center}>
-            <Text style={styles.emptyTitle}>{t('schedule.emptyTitle')}</Text>
-            <Text style={styles.emptySubtitle}>{week === null ? t('schedule.emptyBody', { count: DAYS_AHEAD }) : t('schedule.emptyWeekBody')}</Text>
-          </View>
-        }
-        contentContainerStyle={[rows.length === 0 && passes.length === 0 ? styles.listEmpty : styles.list, { paddingHorizontal: gutter }]}
+        ListEmptyComponent={<View style={styles.center}>{noLessons}</View>}
+        // Days that hold a menu and nothing else are not an empty list to the list: the words stand above them.
+        ListHeaderComponent={nothing && sections.length > 0 ? <View style={styles.above}>{noLessons}</View> : null}
+        contentContainerStyle={[sections.length === 0 ? styles.listEmpty : styles.list, { paddingHorizontal: gutter }]}
       />
     </SafeAreaView>
   );
@@ -487,6 +520,8 @@ const useStyles = makeStyles((c) => ({
   listEmpty: {
     flexGrow: 1,
   },
+  above: { alignItems: 'center', paddingHorizontal: 18, paddingTop: 24 },
+  menuFailed: { fontSize: 13, color: c.textMuted, textAlign: 'center', paddingTop: 10 },
   sectionHeader: {
     fontSize: 12,
     fontWeight: '700',

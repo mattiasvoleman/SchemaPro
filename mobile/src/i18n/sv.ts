@@ -430,6 +430,12 @@ export const sv = {
     study: 'Självstudier',
     otherGroup: 'Bytt lektion',
   },
+  // The web's words (web/messages/sv.json, schoolMenu).
+  schoolMenu: {
+    menu: 'Matsedel',
+    spoken: 'Matsedel {day}:',
+    loadFailed: 'Matsedeln kunde inte hämtas',
+  },
   childSchedule: {
     title: 'Schema för {name}',
     body: 'Veckan som skolan har publicerat, med skolans tider.',

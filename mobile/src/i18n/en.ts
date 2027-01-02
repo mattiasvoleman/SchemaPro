@@ -425,6 +425,11 @@ export const en: Messages = {
     study: 'Supervised study',
     otherGroup: 'Switched lesson',
   },
+  schoolMenu: {
+    menu: 'Lunch menu',
+    spoken: 'Lunch menu {day}:',
+    loadFailed: 'The menu could not be loaded',
+  },
   childSchedule: {
     title: 'Schedule for {name}',
     body: "The week the school has published, in the school's times.",

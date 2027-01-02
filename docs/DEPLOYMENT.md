@@ -10602,17 +10602,19 @@ A pasted menu is split into days by the web and shown before it is saved. The se
 
 The web shows the week's menu to a pupil and a teacher under the week on their start page, and to a guardian in the child's week, at the day's lunch or above the day. A week without a menu draws nothing; a failed read is said and the schedule is still shown.
 
+In the app a pupil and a guardian see it at the day's lunch or above the day, and staff as the first row under each day of their schedule, on a day without lessons too. To a screen reader a day's dishes are one unit, marked Swedish where the platform has such a mark (iOS); in an English app the words before the dishes are then read with the same voice.
+
 ### 88.2 Order and rollback
 
 Apply the migration before merging: the API of the merge reads the table. The running API reads none of it. The migration waits at most 30 s for `Schools` and `Users` without queueing for them; if it gives up, run `prisma migrate resolve --rolled-back 20270510090000_skolans_matsedel` and deploy again. Rollback: revert the merge and leave the table.
 
 ### 88.3 What is not done
 
-- The app does not show the menu yet.
 - No fields for allergies, diets, counts or names, and no way to tie a dish to a person.
 - A table with the weekdays as its column headings is not split: the day stands in the first column.
 - Some pasted forms are read wrong, and the preview is where it is seen: a sentence that begins with a weekday ("Fredag serverar vi dessert") is taken for that day's line, an English date with the month first ("January 21") is not read as a date, and a quotation mark that is never closed in a table's cell takes the rows after it into that cell.
+- A guardian on the web, and a pupil and a guardian in the app, do not see the dishes of a Saturday or Sunday that has nothing else: their week draws no such day.
 
 ### 88.4 Tests
 
-`src/school-menu/school-menu.spec.ts`, `test/school-menu.e2e-spec.ts`, `web/lib/school-menu-paste.test.ts`, `web/lib/school-menu.contract.test.ts`, the card's test beside it (`menu-card.test.tsx`) and `web/components/guardian/child-schedule.test.tsx`. On a real database: section 780 of `scripts/test/rls-owner-checks.sql` (who reads and who writes, the stamp, the rule for a text, PostgREST's roles), with the profile matrix in section 116 of `rls-policies.sql`.
+`src/school-menu/school-menu.spec.ts`, `test/school-menu.e2e-spec.ts`, `web/lib/school-menu-paste.test.ts`, `web/lib/school-menu.contract.test.ts`, the card's test beside it (`menu-card.test.tsx`), `web/components/guardian/child-schedule.test.tsx` and, in the app, `mobile/src/services/schoolMenu.test.ts` and the menu's tests in `FamilyWeek.test.tsx` and `ScheduleScreen.test.tsx`. On a real database: section 780 of `scripts/test/rls-owner-checks.sql` (who reads and who writes, the stamp, the rule for a text, PostgREST's roles), with the profile matrix in section 116 of `rls-policies.sql`.
