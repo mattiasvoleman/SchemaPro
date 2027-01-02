@@ -45,6 +45,10 @@ const CLASSIFIED: Record<string, { basis: Basis; why: string }> = {
     basis: 'CURRENT',
     why: 'Elevens dag: one pupil’s own row as it is, asked onwards through childFacts and childLessonsAmong (family-schedule.service.ts) for the lessons of one day',
   },
+  'src/call-home/call-home.service.ts': {
+    basis: 'CURRENT',
+    why: 'Ring hem: the names and class of the caller’s mentees today; a lesson’s pupils are asked through calendar/lesson-roster.ts',
+  },
   'src/optimization/room-eligibility.ts': {
     basis: 'PROJECTED',
     why: 'loadRosters: generation, room proposals, the load report and attendanceSpan; memberships are read as they are, the activation does not touch them',
