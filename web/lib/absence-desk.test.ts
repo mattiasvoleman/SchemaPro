@@ -153,7 +153,7 @@ describe("the times a part of the day starts with", () => {
 });
 
 describe("the times of a report as they are read", () => {
-  const words = { fullDay: () => "hela", until: (time: string) => `till ${time}`, from: (time: string) => `från ${time}` };
+  const words = { fullDay: () => "hela", until: (time: string) => `till ${time}`, onwards: (time: string) => `från ${time}` };
   it.each([
     [null, null, "hela"],
     ["00:00:00", "10:00:00", "till 10:00"],

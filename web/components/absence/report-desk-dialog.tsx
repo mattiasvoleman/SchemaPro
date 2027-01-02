@@ -257,7 +257,7 @@ export function ReportDeskDialog({
   const whatOf = (report: AbsenceReport) =>
     [
       several ? dayText(report.date) : null,
-      absenceSpan(report, { fullDay: () => t("alreadyWholeDay"), until: (time) => t("until", { time }), from: (time) => t("from", { time }) }),
+      absenceSpan(report, { fullDay: () => t("alreadyWholeDay"), until: (time) => t("until", { time }), onwards: (time) => t("from", { time }) }),
       tGuardian(`type${report.type}`).toLocaleLowerCase(locale),
       t(`alreadyBy${report.reporter?.kind ?? "UNKNOWN"}`, { name: report.reporter?.name ?? "" }),
     ]
