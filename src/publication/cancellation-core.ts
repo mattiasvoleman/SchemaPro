@@ -717,6 +717,8 @@ export async function applyReinstatement(tx: PrismaClient, cause: BatchRow['caus
         startsAt: move.startsAt,
         endsAt: move.endsAt,
         roomId: move.roomId,
+        // On the lesson's room again, so no change of room for the day is left.
+        roomChangedFromId: null,
         status: 'SCHEDULED',
         cancelCause: null,
         note: move.previousNote,

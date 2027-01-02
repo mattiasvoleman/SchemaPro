@@ -29,7 +29,7 @@ import type { Request } from 'express';
 import { AppConfigModule } from '../../src/config/config.module';
 import { DatabaseModule } from '../../src/database/database.module';
 import { HttpExceptionFilter } from '../../src/common/filters/http-exception.filter';
-import { AddressThrottlerGuard } from '../../src/common/address-throttler.guard';
+import { CallerThrottlerGuard } from '../../src/common/caller-throttler.guard';
 import { WindowedThrottlerStorage } from '../../src/common/windowed-throttler-storage';
 import { RolesGuard } from '../../src/auth/roles.guard';
 import { HuvudmanGuard } from '../../src/auth/huvudman.guard';
@@ -279,7 +279,7 @@ export const GLOBAL_PROVIDERS = [
 class TestAppModule {}
 
 /**
- * Same graph plus the global limit per address, the class AppModule provides (AddressThrottlerGuard), configured from the environment
+ * Same graph plus the global limit per caller, the class AppModule provides (CallerThrottlerGuard), configured from the environment
  * exactly as AppModule does. Only a spec that asserts a rate limit boots this.
  */
 @Module({
@@ -298,7 +298,7 @@ class TestAppModule {}
   ],
   providers: [
     ...GLOBAL_PROVIDERS,
-    { provide: APP_GUARD, useClass: AddressThrottlerGuard },
+    { provide: APP_GUARD, useClass: CallerThrottlerGuard },
   ],
 })
 class ThrottledTestAppModule {}

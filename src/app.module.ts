@@ -25,7 +25,7 @@ import { IntegrationModule } from './integration/integration.module';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { RolesGuard } from './auth/roles.guard';
 import { HuvudmanGuard } from './auth/huvudman.guard';
-import { AddressThrottlerGuard } from './common/address-throttler.guard';
+import { CallerThrottlerGuard, SWEEP_ABOVE } from './common/caller-throttler.guard';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { NulFreeTextPipe } from './common/nul-free-text.pipe';
 import { LessonExclusionInterceptor } from './calendar/lesson-exclusion';
@@ -98,7 +98,7 @@ import type { ThrottleConfig } from './config/configuration';
  * | Authentication guard     | `JwtAuthGuard` via APP_GUARD                  | Global |
  * | Huvudman's member guard  | `HuvudmanGuard` via APP_GUARD                 | Global |
  * | RBAC guard               | `RolesGuard` via APP_GUARD                    | Global |
- * | Rate limiting            | `ThrottlerModule` + `AddressThrottlerGuard`   | Global |
+ * | Rate limiting            | `ThrottlerModule` + `CallerThrottlerGuard`    | Global |
  * | Input validation         | `ValidationPipe` via APP_PIPE                 | Global |
  * | Error responses          | `HttpExceptionFilter` via APP_FILTER          | Global |
  * | Response serialization   | `ClassSerializerInterceptor` via APP_INTERCEPTOR | Global |
@@ -156,8 +156,9 @@ import type { ThrottleConfig } from './config/configuration';
           ],
           // Not the library's in-memory store, which schedules a timer per
           // request and turns every burst's expiry into seconds of event-loop
-          // work — see WindowedThrottlerStorage.
-          storage: new WindowedThrottlerStorage(),
+          // work — see WindowedThrottlerStorage. A key is a login and a route, so
+          // the idle ones are swept away.
+          storage: new WindowedThrottlerStorage(Date.now, { sweepAbove: SWEEP_ABOVE }),
         };
       },
     }),
@@ -234,7 +235,7 @@ import type { ThrottleConfig } from './config/configuration';
     },
     {
       provide: APP_GUARD,
-      useClass: AddressThrottlerGuard,
+      useClass: CallerThrottlerGuard,
     },
     // Strict validation for all incoming payloads.
     {

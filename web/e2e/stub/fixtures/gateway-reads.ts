@@ -3,7 +3,7 @@ import type { TodayView } from "../../../app/[locale]/(app)/admin/today-block";
 import type { GuardianChild } from "../../../lib/guardian-queries";
 import type { GroupAttendanceRow, GroupMembershipRow, InvitationChannel } from "../../../lib/queries";
 import type { SearchedPerson, SearchView } from "../../../lib/school-search";
-import type { PupilDayLesson } from "../../../lib/pupil-day";
+import type { PupilDayResult } from "../../../lib/pupil-day";
 import type { AbsenceReport, AttendanceRecordRow, Person } from "../../../lib/types";
 import { Reply, route, type GatewayContext, type GatewayRoute } from "../gateway-routes";
 import { HUVUDMAN_MEMBER, MULTI_GUARDIAN, TEACHING_ADMIN, type SignedInPerson } from "../sessions";
@@ -232,7 +232,7 @@ export const readRoutes: GatewayRoute[] = [
 
   // Elevens dag: the lessons of the family's week that day, so that the page can join the two; the first is invalid,
   // reported absence and the second late with a note, so that every part of a row is on screen.
-  route("GET", "/api/v1/attendance/pupils/:studentId", (context): { lessons: PupilDayLesson[] } | Reply => {
+  route("GET", "/api/v1/attendance/pupils/:studentId", (context): PupilDayResult | Reply => {
     if (context.person?.persona !== "admin") return context.person ? new Reply(403, { message: "Forbidden resource" }) : unauthorised;
     const date = context.query.get("date");
     const pupil = byId(STUDENT_LIST, context.params["studentId"]);
@@ -252,7 +252,10 @@ export const readRoutes: GatewayRoute[] = [
           note: index === 1 ? "Kom tio minuter in." : null,
           covered: index === 0,
           registerMissing: index === 2,
+          ended: index < 4,
+          onRoster: true,
         })),
+      classSince: null,
     };
   }),
 

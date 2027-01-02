@@ -200,7 +200,8 @@ export class CoverSubstituteService {
           days: reads,
           yearId: year?.id ?? null,
         });
-        const all = emptyEffects();
+        // Vikarie till markerade: each person is told once for the week, not once for each lesson.
+        const all = { ...emptyEffects(), byWeek: true };
         for (const item of ordered) {
           let effects;
           try {

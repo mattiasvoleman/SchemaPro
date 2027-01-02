@@ -32,6 +32,9 @@ export function notificationText(entry: NotificationRow, t: Translate, locale: L
   return last ? `${names.length ? t('notifications.text.namesAnd', { first: names.join(', '), last }) : last}: ${text}` : text;
 }
 
+/** Several lessons of one week told in one notice (the gateway puts them in `meta.lessons`). */
+export const isGathered = (meta: Record<string, unknown> | null | undefined): boolean => Array.isArray(meta?.['lessons']) && (meta['lessons'] as unknown[]).length > 1;
+
 function sentence(entry: NotificationRow, t: Translate, locale: Locale): string {
   const meta = entry.meta ?? {};
   const str = (key: string): string => {
@@ -72,6 +75,11 @@ function sentence(entry: NotificationRow, t: Translate, locale: Locale): string 
       // group and the room; neither says whom they replace, or why.
       const own = { subject: str('subjectName'), when: when('startsAt'), group: str('groupName'), room: str('roomName') };
       if (entry.type === 'LESSON_COVER_WITHDRAWN') return t('notifications.text.lessonCoverWithdrawn', own);
+      // A week told as one (meta.lessons): how many, and the first of them.
+      if (isGathered(meta)) {
+        const week = { count: Number(meta['lessonCount']), week: Number(meta['week']), when: when('startsAt') };
+        return meta['cover'] === true ? t('notifications.text.lessonSubstituteCoverWeek', week) : t('notifications.text.lessonSubstituteWeek', week);
+      }
       return meta['cover'] === true
         ? t('notifications.text.lessonSubstituteCover', own)
         : t('notifications.text.lessonSubstitute', { subject: own.subject, when: own.when });

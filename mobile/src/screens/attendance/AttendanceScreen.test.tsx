@@ -57,11 +57,11 @@ jest.mock('./CallHomeSheet', () => ({
   },
 }));
 jest.mock('../../services/registerPrefill', () => ({
-  fetchPrefill: jest.fn(async () => ({ reported: new Set<string>(), fill: [], unread: false })),
+  fetchPrefill: jest.fn(async () => ({ reported: new Set<string>(), fill: [], stored: new Map(), storedUnread: false, onlyQueued: false, unread: false })),
 }));
 
 import { AttendanceScreen } from './AttendanceScreen';
-import { fetchPrefill } from '../../services/registerPrefill';
+import { fetchPrefill, type Prefill } from '../../services/registerPrefill';
 import { translatorFor } from '../../i18n';
 
 const sv = translatorFor('sv');
@@ -80,6 +80,8 @@ it('opens ämne och läxa of the lesson on the register', async () => {
 });
 
 const prefill = jest.mocked(fetchPrefill);
+/** What the register was read as: nothing reported, nothing saved and every read answered, unless the test says. */
+const read = (over: Partial<Prefill> = {}): Prefill => ({ reported: new Set(), fill: [], stored: new Map(), storedUnread: false, onlyQueued: false, unread: false, ...over });
 
 /** The marks that are chosen on the register, by the words a screen reader hears. */
 const chosen = (tree: TestRenderer.ReactTestRenderer): string[] =>
@@ -128,7 +130,7 @@ describe('Anmäld frånvaro in the register', () => {
   });
 
   it('marks the pupils the answer fills in, and says of each who was reported', async () => {
-    prefill.mockResolvedValue({ reported: new Set(['s1']), fill: ['s1'], unread: false });
+    prefill.mockResolvedValue(read({ reported: new Set(['s1']), fill: ['s1'] }));
     const tree = await register();
 
     expect(prefill).toHaveBeenCalledWith('l-7', 'u1');
@@ -139,13 +141,13 @@ describe('Anmäld frånvaro in the register', () => {
   });
 
   it('never writes over a mark the teacher made before the answer came', async () => {
-    let arrive!: (value: { reported: Set<string>; fill: string[]; unread: boolean }) => void;
+    let arrive!: (value: Prefill) => void;
     prefill.mockReturnValue(new Promise((resolve) => (arrive = resolve)));
     const tree = await register();
 
     const present = tree.root.findAll((n) => n.props.accessibilityLabel === mark('Ada Andersson', 'present') && typeof n.props.onPress === 'function')[0]!;
     await act(async () => present.props.onPress());
-    await act(async () => arrive({ reported: new Set(['s1', 's2']), fill: ['s1', 's2'], unread: false }));
+    await act(async () => arrive(read({ reported: new Set(['s1', 's2']), fill: ['s1', 's2'] })));
 
     expect(chosen(tree).sort()).toEqual([mark('Ada Andersson', 'present'), mark('Bo Berg', 'excused')].sort());
     await act(async () => tree.unmount());
@@ -153,7 +155,7 @@ describe('Anmäld frånvaro in the register', () => {
 
   it('sends the marks of the pupils on the list, and fills nothing in once they are saved', async () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-    let arrive!: (value: { reported: Set<string>; fill: string[]; unread: boolean }) => void;
+    let arrive!: (value: Prefill) => void;
     prefill.mockReturnValue(new Promise((resolve) => (arrive = resolve)));
     const tree = await register();
 
@@ -163,19 +165,20 @@ describe('Anmäld frånvaro in the register', () => {
     }
     const submit = tree.root.findAll((n) => n.props.accessibilityLabel === sv('attendance.submitA11y') && typeof n.props.onPress === 'function')[0]!;
     await act(async () => submit.props.onPress());
-    await act(async () => arrive({ reported: new Set(['s1']), fill: ['s1'], unread: false }));
+    await act(async () => arrive(read({ reported: new Set(['s1']), fill: ['s1'] })));
 
     expect(mockEnqueue.mock.calls).toEqual([
       ['l-7', 's1', 'present', 'u1'],
       ['l-7', 's2', 'present', 'u1'],
     ]);
-    expect(chosen(tree)).toEqual([]);
+    // What was saved stands as saved, and the fill that arrived late takes no part.
+    expect(chosen(tree).sort()).toEqual([mark('Ada Andersson', 'present'), mark('Bo Berg', 'present')].sort());
     alert.mockRestore();
     await act(async () => tree.unmount());
   });
 
   it('marks nobody where the answer fills in nothing, and still says who was reported', async () => {
-    prefill.mockResolvedValue({ reported: new Set(['s2']), fill: [], unread: false });
+    prefill.mockResolvedValue(read({ reported: new Set(['s2']) }));
     const tree = await register();
 
     expect(chosen(tree)).toEqual([]);
@@ -185,7 +188,7 @@ describe('Anmäld frånvaro in the register', () => {
   });
 
   it('says so where the reported absences could not be read', async () => {
-    prefill.mockResolvedValue({ reported: new Set(), fill: [], unread: true });
+    prefill.mockResolvedValue(read({ unread: true }));
     const tree = await register();
 
     expect(hasWords(tree, sv('attendance.reportedUnread'))).toBe(true);

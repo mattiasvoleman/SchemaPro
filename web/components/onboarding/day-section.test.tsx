@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { toast } from "sonner";
@@ -40,6 +40,8 @@ const held = (lessonId: string, subject: string, hour: string, over: Partial<Pup
   note: null,
   covered: false,
   registerMissing: false,
+  ended: false,
+  onRoster: true,
   ...over,
 });
 
@@ -108,15 +110,18 @@ beforeEach(() => {
   post.mockResolvedValue({ created: 0, updated: 1 });
 });
 
-function show(writes = true) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  return render(
+// The week's read says itself when it is asked again, so the delay is set to nothing rather than the default second.
+const freshClient = () => new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 }, mutations: { retry: false } } });
+
+function show(writes = true, client = freshClient()) {
+  const view = render(
     <NextIntlClientProvider locale="sv" messages={sv} timeZone="Europe/Stockholm">
       <QueryClientProvider client={client}>
         <DaySection studentId={PUPIL} today={TODAY} timezone="Europe/Stockholm" writes={writes} />
       </QueryClientProvider>
     </NextIntlClientProvider>,
   );
+  return { ...view, client };
 }
 
 /** The lesson rows: the list items that hold a clock span. */
@@ -147,6 +152,13 @@ describe("I dag on the pupil page", () => {
     expect(await rows()).toHaveLength(3);
     expect(screen.queryByRole("link")).toBeNull();
     expect(screen.queryByRole("button", { name: "Gör giltiga" })).toBeNull();
+  });
+
+  it("marks a lesson that stands in a new room", async () => {
+    state.week = weekOf([planned("l-ma", "Matematik", "08:10", "08:50", { newRoom: true })]);
+    state.register = [{ lessons: [MATHS] }];
+    show();
+    expect((await rows())[0]).toHaveTextContent("Ny sal");
   });
 
   it("says that a cancelled lesson is cancelled and links no register of it", async () => {
@@ -199,6 +211,14 @@ describe("I dag on the pupil page", () => {
     expect(screen.queryByText("Ingen lektion den dagen.")).toBeNull();
   });
 
+  it("says nothing of a day without lessons in the week when the register is not read", async () => {
+    state.week = weekOf([]);
+    state.register = [failed()];
+    show();
+    expect(await screen.findByText("Närvaron gick inte att hämta. Ladda om sidan för att försöka igen.")).toBeInTheDocument();
+    expect(screen.queryByText("Ingen lektion den dagen.")).toBeNull();
+  });
+
   it("says that a day holds nothing, and names the day once another is asked about", async () => {
     state.register = [{ lessons: [] }];
     state.week = weekOf([]);
@@ -216,6 +236,18 @@ describe("I dag on the pupil page", () => {
     expect(get).toHaveBeenCalledWith(`/api/v1/attendance/pupils/${PUPIL}?date=2027-01-12`);
     expect(get).toHaveBeenCalledWith(`/api/v1/family/schedule?studentId=${PUPIL}&week=2027-01-12`);
     expect(get).toHaveBeenCalledWith(`/api/v1/absence-reports?date=2027-01-12&studentId=${PUPIL}`);
+  });
+
+  it("reads the register again when the page is drawn anew, though what it read is still fresh", async () => {
+    // The register is opened from here and saved on a page that knows nothing of this read, and the app keeps an answer fresh for 30 s (app-providers).
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+    state.register = [{ lessons: [MATHS] }, { lessons: [{ ...MATHS, status: "PRESENT", covered: false }] }];
+    const first = show(true, client);
+    expect((await rows())[0]).toHaveTextContent("Ogiltig frånvaro");
+    first.unmount();
+
+    show(true, client);
+    await waitFor(async () => expect((await rows())[0]).toHaveTextContent("Närvarande"));
   });
 });
 
@@ -286,6 +318,17 @@ describe("Gör giltiga", () => {
         "En lektion har nu giltig frånvaro. Registret kunde inte sparas just nu. Kvar som ogiltig frånvaro: 08:10 Matematik.",
       ),
     );
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it("claims no authorised absence for a lesson whose write was refused and whose mark was changed meanwhile", async () => {
+    post.mockRejectedValueOnce(new ApiError(409, "Registret kunde inte sparas just nu."));
+    const here = { ...MATHS, status: "PRESENT" as const };
+    state.register = [{ lessons: [MATHS, SWEDISH] }, { lessons: [MATHS, SWEDISH] }, { lessons: [here, excused(SWEDISH)] }];
+    show();
+    await confirm();
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("En lektion har nu giltig frånvaro. Ändrades under tiden och rördes inte: 08:10 Matematik."));
   });
 
   it("reads a lost answer off the register", async () => {
@@ -326,11 +369,173 @@ describe("Gör giltiga", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  it("offers no change of a late mark, reported or not", async () => {
+    state.register = [{ lessons: [{ ...MATHS, status: "LATE" }] }];
+    state.week = weekOf([planned("l-ma", "Matematik", "08:10", "08:50")]);
+    show();
+    expect((await rows())[0]).toHaveTextContent("Sen");
+    expect(screen.queryByRole("button", { name: "Gör giltiga" })).toBeNull();
+  });
+
   it("changes nothing where no report covers the absence", async () => {
     state.register = [{ lessons: [{ ...MATHS, covered: false }] }];
     state.week = weekOf([planned("l-ma", "Matematik", "08:10", "08:50")]);
     show();
     expect((await rows())[0]).toHaveTextContent("Ogiltig frånvaro");
     expect(screen.queryByRole("button", { name: "Gör giltiga" })).toBeNull();
+  });
+});
+
+const LEFT = "Eleven står inte längre på lektionens klasslista. Frånvaron går inte att ändra.";
+const readsOfWeek = () => get.mock.calls.filter(([path]) => String(path).startsWith("/api/v1/family/schedule?")).length;
+
+describe("what the day cannot offer or no longer holds", () => {
+  const gone = held("l-old", "Historia", "12", { status: "ABSENT", covered: true, onRoster: false });
+
+  it("offers no change for reported absence on a lesson the pupil has left, and says why to one who writes", async () => {
+    state.register = [{ lessons: [gone] }];
+    state.week = weekOf([]);
+    show();
+    expect((await screen.findByText("Historia")).closest("li")).toHaveTextContent(LEFT);
+    expect(screen.queryByRole("button", { name: "Gör giltiga" })).toBeNull();
+  });
+
+  it("says nothing of the list to one who does not write, and nothing where the mark is another", async () => {
+    state.register = [{ lessons: [gone, { ...gone, lessonId: "l-late", subject: "Fysik", status: "LATE" }] }];
+    state.week = weekOf([]);
+    const first = show(false);
+    await screen.findByText("Historia");
+    expect(screen.queryByText(LEFT)).toBeNull();
+    first.unmount();
+
+    show();
+    await screen.findByText("Historia");
+    expect(screen.getAllByText(LEFT)).toHaveLength(1);
+    expect(screen.getByText("Fysik").closest("li")).not.toHaveTextContent(LEFT);
+  });
+
+  it("names in the question only the lessons whose list the pupil is on", async () => {
+    state.register = [{ lessons: [gone, SWEDISH] }];
+    show();
+    await userEvent.click(await screen.findByRole("button", { name: "Gör giltiga" }));
+    expect(await screen.findByRole("dialog", { name: "Gör frånvaron giltig?" })).toHaveTextContent("Registret ändras för: 09:10 Svenska.");
+  });
+
+  it("writes nothing for a lesson the pupil left while the question stood", async () => {
+    state.register = [{ lessons: [SWEDISH] }, { lessons: [{ ...SWEDISH, onRoster: false }] }];
+    show();
+    await userEvent.click(await screen.findByRole("button", { name: "Gör giltiga" }));
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Gör giltiga" }));
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Ändrades under tiden och rördes inte: 09:10 Svenska."));
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("says of an ended lesson with no mark that it has none, and of no other lesson", async () => {
+    state.register = [
+      {
+        lessons: [
+          held("l-over", "Historia", "07", { ended: true }),
+          held("l-open", "Fysik", "08", { ended: false }),
+          held("l-off", "Kemi", "09", { ended: true, cancelled: true }),
+          held("l-marked", "Biologi", "10", { ended: true, status: "PRESENT" }),
+          held("l-missing", "Geografi", "11", { ended: true, registerMissing: true }),
+        ],
+      },
+    ];
+    state.week = weekOf([]);
+    show();
+    await screen.findByText("Historia");
+    expect(screen.getAllByText("Inget märke")).toHaveLength(1);
+    expect(screen.getByText("Historia").closest("li")).toHaveTextContent("Inget märke");
+  });
+
+  it("says when the pupil began in the class, and then not that the day had no lesson", async () => {
+    state.register = [{ lessons: [], classSince: "2027-01-12" }];
+    state.week = weekOf([]);
+    show();
+    expect(await screen.findByText("Elevens nuvarande klass gäller från 12 januari. Den valda dagen visas klasslektioner bara om de har ett märke.")).toBeInTheDocument();
+    expect(screen.queryByText("Ingen lektion den dagen.")).toBeNull();
+  });
+
+  it("names the year of a class begun in another year, above the lessons that are marked", async () => {
+    state.register = [{ lessons: [held("l-old", "Historia", "12", { status: "PRESENT" })], classSince: "2026-12-07" }];
+    state.week = weekOf([]);
+    show();
+    expect(await screen.findByText("Elevens nuvarande klass gäller från 7 december 2026. Den valda dagen visas klasslektioner bara om de har ett märke.")).toBeInTheDocument();
+    expect(screen.getByText("Historia")).toBeInTheDocument();
+  });
+
+  const heldBefore = async () => {
+    state.register = [{ lessons: [MATHS, SWEDISH, ART], classSince: "2027-01-12" }];
+    const view = show();
+    expect(await screen.findByRole("button", { name: "Gör giltiga" })).toBeInTheDocument();
+    expect(screen.getByText(/Elevens nuvarande klass gäller från/)).toBeInTheDocument();
+    expect((await rows())[0]).toHaveTextContent("Tora Lind");
+    return view;
+  };
+
+  it("shows nothing of the register it held before when a later read of it fails", async () => {
+    const { client } = await heldBefore();
+    state.register = [failed()];
+    await act(() => client.invalidateQueries());
+
+    expect(await screen.findByText("Närvaron gick inte att hämta. Ladda om sidan för att försöka igen.")).toBeInTheDocument();
+    expect(screen.queryByText("Ogiltig frånvaro")).toBeNull();
+    expect(screen.queryByText("Inte registrerad")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Gör giltiga" })).toBeNull();
+    expect(screen.queryByText(/Elevens nuvarande klass gäller från/)).toBeNull();
+    expect((await rows())[0]).toHaveTextContent("Tora Lind");
+  });
+
+  it("shows nothing of the week it held before when a later read of it fails", async () => {
+    const { client } = await heldBefore();
+    state.week = failed();
+    await act(() => client.invalidateQueries());
+
+    expect(await screen.findByText("Schemats uppgifter om lärare, sal och ändringar går inte att visa för den här dagen.")).toBeInTheDocument();
+    const [maths] = await rows();
+    expect(maths).toHaveTextContent("Ogiltig frånvaro");
+    expect(maths).not.toHaveTextContent("Tora Lind");
+  });
+
+  it("asks once for a week that is refused, and twice for one that fails", async () => {
+    state.week = new ApiError(400, "That week is not open.");
+    const first = show();
+    await screen.findByText("Schemats uppgifter om lärare, sal och ändringar går inte att visa för den här dagen.");
+    expect(readsOfWeek()).toBe(1);
+    first.unmount();
+
+    get.mockClear();
+    state.week = failed();
+    show();
+    await screen.findByText("Schemats uppgifter om lärare, sal och ändringar går inte att visa för den här dagen.");
+    expect(readsOfWeek()).toBe(2);
+  });
+});
+
+describe("after Gör giltiga", () => {
+  const ask = async () => userEvent.click(await screen.findByRole("button", { name: "Gör giltiga" }));
+
+  it("reads the register of the lesson anew where the register's own page holds it", async () => {
+    const { client } = show();
+    client.setQueryData(["lessonAttendance", "l-ma"], []);
+    await ask();
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Gör giltiga" }));
+
+    await waitFor(() => expect(client.getQueryState(["lessonAttendance", "l-ma"])?.isInvalidated).toBe(true));
+  });
+
+  it("gives the focus back to the button once a later question is put away", async () => {
+    // The second lesson is still invalid absence after the write, so the button stays.
+    state.register = [{ lessons: [MATHS, SWEDISH] }, { lessons: [MATHS, SWEDISH] }, { lessons: [{ ...MATHS, status: "EXCUSED" }, SWEDISH] }];
+    show();
+    await ask();
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Gör giltiga" }));
+    await waitFor(() => expect(screen.getByRole("region", { name: "I dag" })).toHaveFocus());
+
+    await ask();
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Avbryt" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Gör giltiga" })).toHaveFocus());
   });
 });

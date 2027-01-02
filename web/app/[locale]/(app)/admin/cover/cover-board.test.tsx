@@ -656,7 +656,8 @@ describe("Fördela veckan", () => {
 
   it("shows the week's proposal by day with who is asked, and applies the ticked rows with each day's basis", async () => {
     post.mockImplementation(async (path: string) => {
-      if (path.endsWith("/proposal")) return WEEK;
+      // One lesson with two absent teachers: one asked about, nobody for the other.
+      if (path.endsWith("/proposal")) return { ...WEEK, unassigned: [{ date: WED, lessonId: "l-wed", absenceId: "a-otto", why: "NO_FEASIBLE_CANDIDATE" }] };
       if (path.endsWith("/apply")) return { applied: 1 };
       throw new Error(`unexpected POST ${path}`);
     });
@@ -665,6 +666,7 @@ describe("Fördela veckan", () => {
     expect(await within(dialog).findByRole("heading", { name: "Fördela veckan – vecka 42" })).toBeInTheDocument();
     const days = within(dialog).getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
     expect(days).toEqual(["måndag 14 oktober", "tisdag 15 oktober", "onsdag 16 oktober"]);
+    expect(within(dialog).getByRole("heading", { level: 4, name: "Utan förslag (1)" })).toBeInTheDocument();
     const monday = within(dialog).getByRole("list", { name: "Föreslagna vikarier, måndag 14 oktober" });
     expect(within(monday).getByText("Anna Lind → Bo Ek")).toBeInTheDocument();
     const tuesday = within(dialog).getByRole("list", { name: "Föreslagna vikarier, tisdag 15 oktober" });
@@ -672,7 +674,7 @@ describe("Fördela veckan", () => {
     expect(within(dialog).getAllByRole("heading", { name: "Frågade (1)" })).toHaveLength(2);
     expect(within(dialog).getByText("frågan är ute till Dan Ström, Eva Lund")).toBeInTheDocument();
     expect(
-      within(dialog).getAllByText("Den som är tillfrågad räknas som upptagen den tiden och föreslås inte till något annat då."),
+      within(dialog).getAllByText("Den som är tillfrågad räknas som upptagen den tiden och föreslås inte till något annat då. Lektionen räknas också in i dagens tak, dygnsvilan och veckans arbetsdagar."),
     ).toHaveLength(2);
 
     await user.click(within(monday).getByRole("checkbox"));
@@ -763,6 +765,23 @@ describe("Fördela veckan", () => {
     await user.click(within(dialog).getByRole("button", { name: "Räkna om" }));
     expect(await within(dialog).findByRole("button", { name: "Tillämpa 2" })).toBeEnabled();
     expect(within(await monday()).getByRole("checkbox")).toBeChecked();
+  });
+
+  // GRANSKNING G5b, huvud 95d644d64: G4 anpassad till rättningen.
+  it("G4: a reopened dialog starts with every row ticked, and a refusal with nothing unticked says nothing about unticked rows", async () => {
+    post.mockImplementation(async (path: string) => {
+      if (path.endsWith("/proposal")) return WEEK;
+      throw new ApiError(409, "Dagen har ändrats.", "COVER_PROPOSAL_STALE", { lessonId: "l-sv", date: TUE });
+    });
+    const { user, dialog } = await openWeek();
+    const monday = await within(dialog).findByRole("list", { name: "Föreslagna vikarier, måndag 14 oktober" });
+    await user.click(within(monday).getByRole("checkbox"));
+    await user.click(within(dialog).getByRole("button", { name: "Stäng" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: /Fördela veckan/ }));
+    const again = await screen.findByRole("dialog");
+    await user.click(await within(again).findByRole("button", { name: "Tillämpa 2" }));
+    expect(await within(again).findByRole("alert")).not.toHaveTextContent(/urbockad/);
   });
 
   it("says when there is nothing left to distribute", async () => {

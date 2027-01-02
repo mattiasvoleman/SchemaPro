@@ -16916,7 +16916,7 @@ BEGIN
   SELECT string_agg(policyname, ', ') INTO bad
     FROM pg_policies
    WHERE schemaname = 'public'
-     AND policyname IN ('absence_reports_student_select', 'attendance_student_select', 'guardian_students_own_select',
+     AND policyname IN ('absence_reports_student_select', 'guardian_students_own_select',
                         'leave_requests_student_select', 'student_group_members_own_select', 'users_self_select')
      AND qual NOT LIKE '%= ( SELECT app.current_user_id() AS current_user_id)%';
   IF bad IS NOT NULL THEN RAISE EXCEPTION 'direct reads: % no longer reads only the reader''s own rows', bad; END IF;
@@ -17046,7 +17046,9 @@ BEGIN
   IF n < 1 THEN RAISE EXCEPTION 'direct reads: the pupil no longer reads their teaching group''s lesson'; END IF;
   SET LOCAL ROLE app_authenticated;
   SELECT count(*) INTO n FROM "AttendanceRecords";
-  IF n <> 1 THEN RAISE EXCEPTION 'direct reads: the pupil reads % of their own marks through the API', n; END IF;
+  IF n <> 0 THEN RAISE EXCEPTION 'direct reads: the pupil reads % marks of the table through the API', n; END IF;
+  SELECT count(*) INTO n FROM app.pupil_own_attendance();
+  IF n <> 1 THEN RAISE EXCEPTION 'direct reads: the pupil reads % of their own marks through the function', n; END IF;
 END $$;
 ROLLBACK;
 
@@ -73907,7 +73909,7 @@ ROLLBACK;
 --     come by id, at the cut too;
 --   * a guardian, a teacher and an administrator (each with a mark that names them), the huvudman's reader, a deactivated
 --     pupil, a pupil of another school and no principal get nothing;
---   * PostgREST's role may not call it and reads nothing of the table; the pupil's arm is the API role's;
+--   * PostgREST's role may not call it and reads nothing of the table; no arm of the table is the pupil's (20270429090000);
 --   * the function: no argument, five columns, SECURITY DEFINER with a pinned search_path, the API role's to execute;
 --   * the one of a period answers the same pupil all of their marks on the lessons held in it, both days counted, in the order of the
 --     lessons, without the marks never taken and the lessons that were not held; and everybody else nothing.
@@ -74108,7 +74110,7 @@ BEGIN
   PERFORM pg_temp.vo_expect('690 the huvudman''s reader is in the school', app.current_school_id()::text, s::text);
   PERFORM pg_temp.vo_expect('690 nothing: the huvudman''s reader', pg_temp.e690_mine() || pg_temp.e690_between('2071-08-01', '2071-08-31'), '--');
 
-  -- PostgREST's role: no right to call, and no arm on the table. The API's role reads the pupil's rows through the arm as before.
+  -- PostgREST's role: no right to call, and no arm on the table. Nor has the API's role an arm for a pupil (20270429090000): the function is the one way.
   PERFORM pg_temp.vo_as(pupil ->> 'sub');
   SET LOCAL ROLE authenticated;
   BEGIN
@@ -74128,7 +74130,7 @@ BEGIN
   PERFORM pg_temp.vo_expect('690 PostgREST''s role calls', got, '42501 42501');
   PERFORM pg_temp.vo_expect('690 PostgREST''s role reads the table', n::text, '0');
   SELECT count(*) INTO n FROM "AttendanceRecords";
-  PERFORM pg_temp.vo_expect('690 the API''s role reads the pupil''s own rows', n::text, '4');
+  PERFORM pg_temp.vo_expect('690 the API''s role reads the table for the pupil', n::text, '0');
 
   -- The catalogue.
   PERFORM pg_temp.vo_expect('690 no argument, five columns, a definer',
@@ -74151,9 +74153,11 @@ BEGIN
        FROM pg_proc p WHERE p.oid = 'app.pupil_own_attendance_between(date, date)'::regprocedure),
     '(p_from date, p_to date) TABLE(status text, day date, starts_at timestamp with time zone, ends_at timestamp with time zone, subject text) '
     't s search_path=public,pg_temp app_authenticated');
-  PERFORM pg_temp.vo_expect('690 the pupil''s arm',
-    (SELECT roles::text FROM pg_policies WHERE schemaname = 'public' AND tablename = 'AttendanceRecords' AND policyname = 'attendance_student_select'),
-    '{app_authenticated}');
+  -- The whole list of read arms: a condition can be written in more ways than a pattern finds.
+  PERFORM pg_temp.vo_expect('690 no arm is the pupil''s',
+    (SELECT coalesce(string_agg(policyname, ', ' ORDER BY policyname), '-') FROM pg_policies
+      WHERE schemaname = 'public' AND tablename = 'AttendanceRecords' AND cmd IN ('SELECT', 'ALL')),
+    'attendance_admin_select, attendance_staff_select');
   PERFORM pg_temp.vo_expect('690 no arm reads the table outside the API',
     (SELECT coalesce(string_agg(policyname, ', ' ORDER BY policyname), '-') FROM pg_policies
       WHERE schemaname = 'public' AND tablename = 'AttendanceRecords' AND cmd IN ('SELECT', 'ALL') AND roles && ARRAY['authenticated', 'anon', 'public']::name[]),
@@ -75124,6 +75128,111 @@ BEGIN
   PERFORM pg_temp.vo_expect('770 a move stays past a class of another läsår', pg_temp.e770_plans(moved), 'MOVE waiting');
 
   RAISE NOTICE 'ut 770: % checks', current_setting('vo.checks');
+END $$;
+ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Section 800: the room a lesson stood in before a change for the day (20270512090000).
+--
+-- The column has no policy of its own: it is read and written as the row's other
+-- columns are. The administrator writes it; the lesson's teachers, pupils and
+-- guardians read it. It is a room of the lesson's own school, and a room that is
+-- removed leaves it empty without touching the school or the room held now.
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+SELECT set_config('vo.checks', '0', true);
+SELECT set_config('vo.admin_a', :'admin_auth_id', true);
+CREATE FUNCTION pg_temp.e800_user(p_school uuid, p_name text, p_role text, p_class uuid) RETURNS jsonb LANGUAGE plpgsql AS $f$
+DECLARE
+  sub uuid := gen_random_uuid();
+  made uuid;
+BEGIN
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "studentGroupId", "updatedAt")
+  VALUES (p_school, format('e800-%s@example.invalid', p_name), 'E800', p_name, p_role::"UserRole", sub, true, p_class, now())
+  RETURNING id INTO made;
+  RETURN jsonb_build_object('id', made, 'sub', sub);
+END $f$;
+CREATE FUNCTION pg_temp.e800_room(p_school uuid, p_name text) RETURNS uuid LANGUAGE sql AS $f$
+  INSERT INTO "Rooms" ("schoolId", name, capacity, "updatedAt") VALUES (p_school, p_name, 30, now()) RETURNING id;
+$f$;
+-- The two columns of the lesson as the session reads them: 'now<from', '-' for none, and nothing at all where the row is not read.
+CREATE FUNCTION pg_temp.e800_read(p_lesson uuid) RETURNS text LANGUAGE sql AS $f$
+  SELECT coalesce((SELECT coalesce(n.name, '-') || '<' || coalesce(f.name, '-')
+                     FROM "CalendarLessons" c
+                     LEFT JOIN "Rooms" n ON n.id = c."roomId"
+                     LEFT JOIN "Rooms" f ON f.id = c."roomChangedFromId"
+                    WHERE c.id = p_lesson), 'unread');
+$f$;
+CREATE FUNCTION pg_temp.e800_write(p_lesson uuid, p_room uuid, p_from uuid) RETURNS text LANGUAGE sql AS $f$
+  SELECT pg_temp.vo_did(format('UPDATE "CalendarLessons" SET "roomId" = %L, "roomChangedFromId" = %L, "updatedAt" = now() WHERE id = %L', p_room, p_from, p_lesson));
+$f$;
+
+DO $$
+DECLARE
+  full_admin constant text := '00000000-0000-4000-8000-000000000105';
+  day date := (now() AT TIME ZONE 'Europe/Stockholm')::date + 7;
+  s uuid; other uuid;
+  yr uuid; class_a uuid; subject uuid; lesson uuid;
+  r1 uuid; r2 uuid; foreign_room uuid;
+  teacher jsonb; pupil jsonb; guardian jsonb; stranger jsonb;
+BEGIN
+  PERFORM pg_temp.vo_as(current_setting('vo.admin_a'));
+  other := app.current_school_id();
+  foreign_room := pg_temp.e800_room(other, 'E800 foreign');
+  PERFORM pg_temp.vo_as(full_admin);
+  s := app.current_school_id();
+  PERFORM pg_temp.vo_true('800 the two administrators are of two schools', s IS DISTINCT FROM other);
+
+  PERFORM pg_temp.vo_expect('800 the key names the school with the room, and a removed room empties the column alone',
+    (SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'CalendarLessons_roomChangedFromId_schoolId_fkey'),
+    'FOREIGN KEY ("roomChangedFromId", "schoolId") REFERENCES "Rooms"(id, "schoolId") ON DELETE SET NULL ("roomChangedFromId")');
+  PERFORM pg_temp.vo_true('800 the rows a removed room is looked for in are the marked ones',
+    (SELECT indexdef FROM pg_indexes WHERE indexname = 'CalendarLessons_roomChangedFromId_schoolId_idx') LIKE '%WHERE ("roomChangedFromId" IS NOT NULL)');
+
+  UPDATE "AcademicYears" SET "isActive" = false WHERE "schoolId" = s AND "isActive";
+  INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt")
+  VALUES (s, 'E800', day - 100, day + 100, true, now()) RETURNING id INTO yr;
+  INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "gradeLevel", "updatedAt") VALUES (s, yr, '800 A', 7, now()) RETURNING id INTO class_a;
+  INSERT INTO "Subjects" ("schoolId", name, "updatedAt") VALUES (s, 'E800', now()) RETURNING id INTO subject;
+  r1 := pg_temp.e800_room(s, 'E800 R1');
+  r2 := pg_temp.e800_room(s, 'E800 R2');
+  teacher := pg_temp.e800_user(s, 'teacher', 'TEACHER', NULL);
+  pupil := pg_temp.e800_user(s, 'pupil', 'STUDENT', class_a);
+  guardian := pg_temp.e800_user(s, 'guardian', 'GUARDIAN', NULL);
+  stranger := pg_temp.e800_user(s, 'stranger', 'STUDENT', NULL);
+  INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES (s, (guardian ->> 'id')::uuid, (pupil ->> 'id')::uuid);
+  INSERT INTO "CalendarLessons" ("schoolId", "subjectId", "studentGroupId", "roomId", date, "startsAt", "endsAt", "updatedAt")
+  VALUES (s, subject, class_a, r1, day, (day + time '10:00') AT TIME ZONE 'Europe/Stockholm', (day + time '11:00') AT TIME ZONE 'Europe/Stockholm', now())
+  RETURNING id INTO lesson;
+  INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", role) VALUES (s, lesson, (teacher ->> 'id')::uuid, 'LEAD');
+
+  PERFORM pg_temp.vo_expect('800 a new lesson is not marked', pg_temp.e800_read(lesson), 'E800 R1<-');
+  PERFORM pg_temp.vo_expect('800 the administrator changes the room for the day', pg_temp.e800_write(lesson, r2, r1), '1');
+  PERFORM pg_temp.vo_expect('800 another school''s room is not a room it stood in', pg_temp.e800_write(lesson, r2, foreign_room),
+    '23503 CalendarLessons_roomChangedFromId_schoolId_fkey');
+
+  PERFORM pg_temp.vo_as(teacher ->> 'sub');
+  PERFORM pg_temp.vo_expect('800 the teacher reads it', pg_temp.e800_read(lesson), 'E800 R2<E800 R1');
+  PERFORM pg_temp.vo_expect('800 and does not write it', pg_temp.e800_write(lesson, r2, NULL), '0');
+  PERFORM pg_temp.vo_as(pupil ->> 'sub');
+  PERFORM pg_temp.vo_expect('800 the pupil of the class reads it', pg_temp.e800_read(lesson), 'E800 R2<E800 R1');
+  PERFORM pg_temp.vo_expect('800 and does not write it', pg_temp.e800_write(lesson, r2, NULL), '0');
+  PERFORM pg_temp.vo_as(guardian ->> 'sub');
+  PERFORM pg_temp.vo_expect('800 the guardian reads it', pg_temp.e800_read(lesson), 'E800 R2<E800 R1');
+  PERFORM pg_temp.vo_expect('800 and does not write it', pg_temp.e800_write(lesson, r2, NULL), '0');
+  PERFORM pg_temp.vo_as(stranger ->> 'sub');
+  PERFORM pg_temp.vo_expect('800 a pupil of no class reads nothing of it', pg_temp.e800_read(lesson), 'unread');
+  PERFORM pg_temp.vo_as(current_setting('vo.admin_a'));
+  PERFORM pg_temp.vo_expect('800 nor does another school''s administrator', pg_temp.e800_read(lesson), 'unread');
+  PERFORM pg_temp.vo_expect('800 who does not write it either', pg_temp.e800_write(lesson, r2, NULL), '0');
+
+  PERFORM pg_temp.vo_as(full_admin);
+  PERFORM pg_temp.vo_expect('800 the room it stood in is removed', pg_temp.vo_did(format('DELETE FROM "Rooms" WHERE id = %L', r1)), '1');
+  PERFORM pg_temp.vo_expect('800 which leaves the column empty and the room held now', pg_temp.e800_read(lesson), 'E800 R2<-');
+  PERFORM pg_temp.vo_expect('800 and the row in its school', (SELECT count(*)::text FROM "CalendarLessons" WHERE id = lesson AND "schoolId" = s), '1');
+
+  RAISE NOTICE 'ut 800: % checks', current_setting('vo.checks');
 END $$;
 ROLLBACK;
 

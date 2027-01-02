@@ -43,6 +43,8 @@ export interface FamilyLesson {
   readonly movedFrom?: { readonly date: string; readonly start: string } | null;
   /** Held as supervised study: the teacher is away and nobody stands in. */
   readonly supervisedStudy?: boolean;
+  /** Somebody gave the lesson another room for this day; an older gateway does not say. */
+  readonly newRoom?: boolean;
 }
 
 export interface FamilyMeal {
@@ -134,11 +136,12 @@ export function lessonState(lesson: FamilyLesson): 'cancelled' | 'substitute' | 
   return 'scheduled';
 }
 
-/** What a lesson is marked with, as the web's lessonMarks: supervised study, the move in time, the other group. */
+/** What a lesson is marked with, as the web's lessonMarks: supervised study, the move in time, the new room, the other group. */
 export function lessonMarks(lesson: FamilyLesson, t: Translate, locale: Locale): string[] {
   return [
     lesson.supervisedStudy ? t('marks.study') : null,
     lesson.movedFrom ? t('marks.movedFrom', { when: movedFromWhen(lesson.movedFrom, lesson.date, locale) }) : null,
+    lesson.newRoom ? t('marks.newRoom') : null,
     lesson.movedHere ? t('marks.otherGroup') : null,
   ].filter((mark): mark is string => mark !== null);
 }

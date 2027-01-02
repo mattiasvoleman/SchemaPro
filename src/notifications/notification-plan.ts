@@ -125,6 +125,13 @@ async function planMail(schoolId: string, entries: ReturnType<typeof entriesOf>,
 }
 
 /**
+ * How many lessons one recipient's notice is: a vikarie notice told by week (G5c) lists them in `meta.lessons`, and counts them all in `lessonCount`; every other notice is one.
+ * (A digest's `lessonCount` is a figure its own words say, and counts no lessons here.)
+ */
+const weightOf = (kind: PushKind, meta: Record<string, unknown>): number =>
+  (kind === 'LESSON_SUBSTITUTE' || kind === 'LESSON_SUBSTITUTE_COVER') && Array.isArray(meta['lessons']) ? Math.max(1, Number(meta['lessonCount']) || 1) : 1;
+
+/**
  * The push of the row, as the delivery has always made it:
  *   1. One push per person and kind per transaction: a person with three cancelled lessons gets "3 lektioner är inställda." (C2).
  *   2. app.push_targets gives each person's live tokens, minus opt-outs unless the notice is one the school must
@@ -143,10 +150,10 @@ async function planPush(schoolId: string, entries: ReturnType<typeof entriesOf>,
       const key = `${recipient.userId}|${kind}`;
       const seen = notices.get(key);
       if (seen) {
-        seen.count++;
+        seen.count += weightOf(kind, entry.meta);
         continue;
       }
-      notices.set(key, { userId: recipient.userId, type: entry.type, kind, meta: entry.meta, notificationId: recipient.notificationId, count: 1, required });
+      notices.set(key, { userId: recipient.userId, type: entry.type, kind, meta: entry.meta, notificationId: recipient.notificationId, count: weightOf(kind, entry.meta), required });
     }
   }
 

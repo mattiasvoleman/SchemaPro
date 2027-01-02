@@ -77,8 +77,8 @@ export type LessonOpening =
  * load it would explain a row that is still there and hide why.
  *
  * Anything else is not an answer about the lesson: the gateway down or
- * unreachable while Supabase answers, a 5xx, or a 429 under the per-address
- * limit that a school or a kommun behind one address shares. The register
+ * unreachable while Supabase answers, a 5xx, or a 429 under the gateway's
+ * limit for this login. The register
  * opened through Supabase alone before it asked the gateway, so an outage of
  * the gateway does not stop it now. The copy this phone last cached, by an
  * earlier open or a broadcast, opens instead: the lesson as the schedule shows

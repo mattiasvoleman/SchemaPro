@@ -9,7 +9,7 @@ import type { LessonCancelCause, PrismaClient, TeacherAssignmentRole, TeacherQua
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../database/prisma.service';
 import { RealtimeService } from '../realtime/realtime.service';
-import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationsService, type NoticeChild, type NoticeChildren, type NoticeInput } from '../notifications/notifications.service';
 import { readHeldQualifications } from '../staffing/qualification-inheritance';
 import { attendanceSpan, lessonQualificationFindings } from '../staffing/staffing-enforcement';
 import { toNioarigSpan, type GradeNumbering } from '../common/grade-numbering';
@@ -45,8 +45,9 @@ import { substituteNotedLessons } from '../lesson-log/substitute-noted';
 import type { AssignStore } from './assign-store';
 import { scopeOf } from './lesson-roster';
 import { movedFromAfter, type StandingLesson } from './moved-from';
+import { roomChangedAfter } from './room-change';
 import { sharedRoomTakes } from './shared-room-day';
-import { lessonEmail, type LessonNoticeType } from './lesson-notices';
+import { lessonEmail, substituteWeeks, type LessonNoticeType } from './lesson-notices';
 import { followReleasedPasses, rememberLessonTeachers } from '../publication/held-passes';
 import type {
   AssignSubstituteDto,
@@ -137,6 +138,8 @@ export interface LessonForAction {
   startsAt: Date;
   endsAt: Date;
   roomId: string | null;
+  /** The room it stood in before somebody changed it for the day (room-change.ts). */
+  roomChangedFromId: string | null;
   subjectId: string;
   studentGroupId: string;
   subject: { name: string };
@@ -159,6 +162,7 @@ export const LESSON_FOR_ACTION_SELECT = {
   startsAt: true,
   endsAt: true,
   roomId: true,
+  roomChangedFromId: true,
   subjectId: true,
   studentGroupId: true,
   subject: { select: { name: true } },
@@ -167,6 +171,65 @@ export const LESSON_FOR_ACTION_SELECT = {
   participants: { select: { studentId: true } },
   movesFrom: { select: { studentId: true } },
 } as const;
+
+/** What a cancellation changes of a lesson. */
+export interface LessonCancellation {
+  status: 'CANCELLED';
+  note: string | null;
+  cancelCause: NonNullable<CancelLessonDto['cause']> | 'MANUAL';
+}
+
+/** What the notice to a lesson's class, its guardians and its teachers says of the lesson. */
+type NoticedLesson = Pick<LessonForAction, 'schoolId' | 'startsAt' | 'subject'>;
+
+/** What `boardNotices` reads of a lesson: who its notice reaches, and what it says. */
+const LESSON_FOR_NOTICE_SELECT = {
+  id: true,
+  schoolId: true,
+  startsAt: true,
+  subjectId: true,
+  studentGroupId: true,
+  subject: { select: { name: true } },
+  extraGroups: { select: { studentGroupId: true } },
+  participants: { select: { studentId: true } },
+  movesFrom: { select: { studentId: true } },
+} as const;
+
+/** The people of a lesson's notice who are named children: each guardian's children that the notice concerns. */
+function childrenAmong(named: NoticeChildren, recipients: readonly string[]): NoticeChildren {
+  const concerned = new Set(recipients);
+  const own = new Map<string, readonly NoticeChild[]>();
+  for (const userId of recipients) {
+    const children = (named.get(userId) ?? []).filter((child) => concerned.has(child.id));
+    if (children.length > 0) own.set(userId, children);
+  }
+  return own;
+}
+
+/** The lesson's notice to the people given, as `notifyUsers` takes it: the e-mail is Swedish on the school's clock (lesson-notices.ts). */
+function audienceNotice(
+  lesson: NoticedLesson,
+  options: {
+    type: LessonNoticeType;
+    recipients: string[];
+    children: NoticeChildren;
+    timezone: string;
+    /** A cancellation's reason, as the lesson's note says it. */
+    reason?: string | null;
+    idempotencyKey?: string;
+  },
+): NoticeInput {
+  const said = { subjectName: lesson.subject.name, startsAt: lesson.startsAt };
+  return {
+    schoolId: lesson.schoolId,
+    userIds: options.recipients,
+    type: options.type,
+    children: options.children,
+    meta: { subjectName: said.subjectName, startsAt: said.startsAt.toISOString() },
+    email: lessonEmail(options.type, said, options.timezone, options.reason),
+    ...(options.idempotencyKey === undefined ? {} : { idempotencyKey: options.idempotencyKey }),
+  };
+}
 
 /** The cover board's day of a lesson, for its realtime notice. */
 const boardOf = (lesson: LessonForAction): { schoolId: string; date: string } => ({
@@ -312,25 +375,23 @@ export class CalendarLessonsService {
     tx: PrismaClient,
     lesson: LessonForAction,
     dto: CancelLessonDto,
-    /** `remembered`: the caller has kept the lessons' teachers for all of its passes at once (the board's bulk). */
-    options: { remembered?: boolean } = {},
+    /** `remembered`: the caller has kept the lessons' teachers for all of its passes at once (the board's bulk). `write`: the lesson's change is kept and written by the caller. */
+    options: { remembered?: boolean; write?: (id: string, data: LessonCancellation) => Promise<LessonActionResult> } = {},
   ): Promise<LessonActionResult> {
     if (lesson.status !== 'SCHEDULED') {
       throw new BadRequestException({ message: 'Only scheduled lessons can be cancelled.', code: CALENDAR_LESSON_NOT_SCHEDULED });
     }
     // It stops following its lesson: what the lesson's teachers are now is kept, and released it follows from there (held-passes.ts).
     if (!options.remembered) await rememberLessonTeachers(tx, [lesson.id]);
+    // The cause is the category the timplan counts lost minutes by; the
+    // reason stays free text in the note, which pupils read. No cause
+    // sent is the school's own decision (MANUAL), as every cancel was
+    // before the absence page started saying TEACHER_UNAVAILABLE.
+    const data: LessonCancellation = { status: 'CANCELLED', note: dto.reason ?? lesson.note, cancelCause: dto.cause ?? 'MANUAL' };
+    if (options.write) return options.write(lesson.id, data);
     return tx.calendarLesson.update({
       where: { id: lesson.id },
-      // The cause is the category the timplan counts lost minutes by; the
-      // reason stays free text in the note, which pupils read. No cause
-      // sent is the school's own decision (MANUAL), as every cancel was
-      // before the absence page started saying TEACHER_UNAVAILABLE.
-      data: {
-        status: 'CANCELLED',
-        note: dto.reason ?? lesson.note,
-        cancelCause: dto.cause ?? 'MANUAL',
-      },
+      data: { status: data.status, note: data.note, cancelCause: data.cancelCause },
       select: { id: true, status: true, note: true },
     });
   }
@@ -899,17 +960,21 @@ export class CalendarLessonsService {
       where: { id },
       data: {
         roomId: dto.roomId,
+        roomChangedFromId: roomChangedAfter(lesson, dto.roomId),
         ...(dto.note !== undefined ? { note: dto.note } : {}),
       },
       select: { id: true, status: true, note: true },
     });
 
     if (options.broadcastLesson !== false) await this.realtime.notifyLessonChanged(tx, id);
-    await this.notifyLessonAudience(tx, lesson, {
-      type: 'LESSON_ROOM_CHANGED',
-      teacherIds: lesson.teachers.map((t) => t.teacherId),
-      actorId: options.actorId,
-    });
+    // A note written on a lesson that stays where it is says nothing about the room.
+    if (lesson.roomId !== dto.roomId) {
+      await this.notifyLessonAudience(tx, lesson, {
+        type: 'LESSON_ROOM_CHANGED',
+        teacherIds: lesson.teachers.map((t) => t.teacherId),
+        actorId: options.actorId,
+      });
+    }
     this.logger.log(`Lesson room changed [lesson=${id}]`);
     const board = boardOf(lesson);
     return { updated, announce: () => this.boardChanged(board) };
@@ -921,7 +986,7 @@ export class CalendarLessonsService {
    */
   async moveIn(
     tx: PrismaClient,
-    lesson: StandingLesson & { id: string; note: string | null },
+    lesson: StandingLesson & { id: string; note: string | null; roomChangedFromId: string | null },
     to: { date: string; startsAt: Date; endsAt: Date; roomId: string | null; note?: string | null },
   ): Promise<void> {
     await tx.calendarLesson.update({
@@ -931,6 +996,7 @@ export class CalendarLessonsService {
         startsAt: to.startsAt,
         endsAt: to.endsAt,
         roomId: to.roomId,
+        roomChangedFromId: roomChangedAfter(lesson, to.roomId),
         ...(to.note ? { note: lesson.note ? `${lesson.note} · ${to.note}` : to.note } : {}),
         ...movedFromAfter(lesson, to),
       },
@@ -1164,39 +1230,103 @@ export class CalendarLessonsService {
   }
 
   /**
-   * The class's notice for a lesson the cover board decided on or undid,
-   * sent by the board after its commit: the same type, meta and e-mail the
-   * day operations send, without a reason (the board takes none).
+   * The notices the cover board owes about its lessons, sent by the board with its decision or after it, as `notifyUsers` takes them, for a caller that writes many together
+   * (NotificationsService.notifyMany). Without a reason (the board takes none).
+   *
+   *  - `arriving`: one teacher who is now on a lesson that goes ahead, told as Ångra tells it (LESSON_REINSTATED), and nobody else: the class is told nothing when the
+   *    co-teacher takes the day (cover.service.ts, a pass that followed its lesson on that decision). Whoever decided is not told of their own decision.
+   *  - `classes`: the class's notice for a lesson decided on or undone, the same type, meta and e-mail the day operations send.
+   *
+   * The lessons, the rosters and guardians of the class notices and the families are read once, however many lessons there are; a lesson that is not there is a 404, as one read alone.
    */
-  async notifyLessonClass(
+  async boardNotices(
     tx: PrismaClient,
-    lessonId: string,
-    type: 'LESSON_SUBSTITUTE' | 'LESSON_CANCELLED' | 'LESSON_SUPERVISED_STUDY' | 'LESSON_REINSTATED',
-    teacherIds: string[],
-    timezone?: string,
-    /** Told under this key, a notice that is told again writes nobody twice (NotificationsService.notifyUsers). */
-    idempotencyKey?: string,
-    /** Users.id of whoever decided, who is not told of their own decision. */
-    actorId?: string,
-  ): Promise<void> {
-    const lesson = await this.requireLesson(tx, lessonId);
-    await this.notifyLessonAudience(tx, lesson, { type, teacherIds, actorId, timezone, ...(idempotencyKey === undefined ? {} : { idempotencyKey: `${idempotencyKey}:${lessonId}:${type}` }) });
-  }
+    args: {
+      arriving: ReadonlyArray<{ lessonId: string; userId: string }>;
+      classes: ReadonlyArray<{
+        lessonId: string;
+        type: 'LESSON_SUBSTITUTE' | 'LESSON_CANCELLED' | 'LESSON_SUPERVISED_STUDY' | 'LESSON_REINSTATED';
+        teacherIds: readonly string[];
+        /** Pupils named on the lesson before the change, told whether or not they are named on it after it. */
+        named?: readonly string[];
+      }>;
+      timezone: string;
+      /** Told under this key, a notice that is told again writes nobody twice (NotificationsService.notifyUsers). */
+      idempotencyKey: string;
+      /** Users.id of whoever decided, who is not told of their own decision. */
+      actorId?: string;
+      /** A press that puts a vikarie on many lessons (G5c): who would be told of two or more lessons of a week is told of them in one notice (`substituteWeeks`). */
+      byWeek?: boolean;
+    },
+  ): Promise<{ arriving: NoticeInput[]; classes: NoticeInput[] }> {
+    const arriving = args.arriving.filter((notice) => notice.userId !== args.actorId);
+    const ids = [...new Set([...arriving, ...args.classes].map((notice) => notice.lessonId))];
+    if (ids.length === 0) return { arriving: [], classes: [] };
+    const read = (await tx.calendarLesson.findMany({ where: { id: { in: ids } }, select: LESSON_FOR_NOTICE_SELECT })) ?? [];
+    const lessons = new Map(read.map((lesson) => [lesson.id, lesson]));
+    const lessonOf = (lessonId: string) => {
+      const lesson = lessons.get(lessonId);
+      if (!lesson) throw new NotFoundException({ message: 'Lesson not found.', code: LESSON_NOT_FOUND });
+      return lesson;
+    };
 
-  /**
-   * One teacher who is now on a lesson that goes ahead, told as Ångra tells it (LESSON_REINSTATED), and nobody else: the class is told nothing when the co-teacher takes the
-   * day (cover.service.ts, a pass that followed its lesson on that decision).
-   */
-  async notifyLessonTeacher(tx: PrismaClient, lessonId: string, teacherId: string, timezone: string, idempotencyKey: string): Promise<void> {
-    const lesson = await this.requireLesson(tx, lessonId);
-    await this.notifications.notifyUsers(tx, {
-      schoolId: lesson.schoolId,
-      userIds: [teacherId],
-      type: 'LESSON_REINSTATED',
-      meta: { subjectName: lesson.subject.name, startsAt: lesson.startsAt.toISOString() },
-      email: lessonEmail('LESSON_REINSTATED', { subjectName: lesson.subject.name, startsAt: lesson.startsAt }, timezone),
-      idempotencyKey: `${idempotencyKey}:${lessonId}:${teacherId}:ARRIVING`,
+    const ofArrivals = arriving.map((notice): NoticeInput => {
+      const lesson = lessonOf(notice.lessonId);
+      const said = { subjectName: lesson.subject.name, startsAt: lesson.startsAt };
+      return {
+        schoolId: lesson.schoolId,
+        userIds: [notice.userId],
+        type: 'LESSON_REINSTATED',
+        meta: { subjectName: said.subjectName, startsAt: said.startsAt.toISOString() },
+        email: lessonEmail('LESSON_REINSTATED', said, args.timezone),
+        idempotencyKey: `${args.idempotencyKey}:${notice.lessonId}:${notice.userId}:ARRIVING`,
+      };
     });
+    if (args.classes.length === 0) return { arriving: ofArrivals, classes: [] };
+
+    const classLessons = [...new Set(args.classes.map((notice) => notice.lessonId))].map(lessonOf);
+    // The lessons are read AFTER the decision. A cancellation has then taken the moves of the lesson with it: a pupil who was moved onto it is no longer named on it, so the notice
+    // carries who was (`named`), and one who was moved off it is back on it and is told. Otherwise a pupil moved off the lesson for the day is not told what becomes of it.
+    const namedBefore = new Map<string, string[]>();
+    for (const notice of args.classes) {
+      if (notice.named) namedBefore.set(notice.lessonId, [...(namedBefore.get(notice.lessonId) ?? []), ...notice.named]);
+    }
+    const audiences = await this.notifications.recipientsPerLesson(
+      tx,
+      classLessons.map((lesson) =>
+        scopeOf({ ...lesson, participants: [...lesson.participants, ...(namedBefore.get(lesson.id) ?? []).map((studentId) => ({ studentId }))], movedOff: lesson.movesFrom }),
+      ),
+    );
+    const audienceOf = new Map(classLessons.map((lesson, at) => [lesson.id, audiences[at] ?? []]));
+    const told = args.classes.flatMap((notice) => {
+      const recipients = [...new Set([...(audienceOf.get(notice.lessonId) ?? []), ...notice.teacherIds.filter((id) => id !== args.actorId)])];
+      return recipients.length === 0 ? [] : [{ notice, recipients }];
+    });
+    const named = await this.notifications.childrenToName(tx, [...new Set(told.flatMap((entry) => entry.recipients))]);
+    const weeks = args.byWeek
+      ? substituteWeeks({
+          told: told.filter((entry) => entry.notice.type === 'LESSON_SUBSTITUTE').map((entry) => ({ lesson: lessonOf(entry.notice.lessonId), recipients: entry.recipients })),
+          named,
+          timezone: args.timezone,
+          idempotencyKey: args.idempotencyKey,
+        })
+      : { notices: [], taken: new Set<string>() };
+    // Each lesson's own notice, to those who are not told of it with their week.
+    const ofLessons = told.flatMap(({ notice, recipients }) => {
+      const own = notice.type === 'LESSON_SUBSTITUTE' ? recipients.filter((id) => !weeks.taken.has(`${id}:${notice.lessonId}`)) : recipients;
+      return own.length === 0
+        ? []
+        : [
+            audienceNotice(lessonOf(notice.lessonId), {
+              type: notice.type,
+              recipients: own,
+              children: childrenAmong(named, recipients),
+              timezone: args.timezone,
+              idempotencyKey: `${args.idempotencyKey}:${notice.lessonId}:${notice.type}`,
+            }),
+          ];
+    });
+    return { arriving: ofArrivals, classes: [...ofLessons, ...weeks.notices] };
   }
 
   /**
@@ -1229,17 +1359,16 @@ export class CalendarLessonsService {
     const recipients = [...new Set([...pupilsAndGuardians, ...options.teacherIds.filter((id) => id !== options.actorId)])];
     if (recipients.length === 0) return;
     const timezone = options.timezone ?? (await schoolTimezone(tx, lesson.schoolId));
-    await this.notifications.notifyUsers(tx, {
-      schoolId: lesson.schoolId,
-      userIds: recipients,
-      type: options.type,
-      children: await this.notifications.childrenToName(tx, recipients),
-      meta: {
-        subjectName: lesson.subject.name,
-        startsAt: lesson.startsAt.toISOString(),
-      },
-      email: lessonEmail(options.type, { subjectName: lesson.subject.name, startsAt: lesson.startsAt }, timezone, options.reason),
-      ...(options.idempotencyKey === undefined ? {} : { idempotencyKey: options.idempotencyKey }),
-    });
+    await this.notifications.notifyUsers(
+      tx,
+      audienceNotice(lesson, {
+        type: options.type,
+        recipients,
+        children: await this.notifications.childrenToName(tx, recipients),
+        timezone,
+        reason: options.reason,
+        idempotencyKey: options.idempotencyKey,
+      }),
+    );
   }
 }

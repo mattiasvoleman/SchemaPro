@@ -22,10 +22,10 @@ import { mirrorLessons } from './same-times';
 export const LAY_WHAT_FITS_PATH = '/api/v1/lay-what-fits';
 
 /** How the engine is asked to search: its clock in seconds, its workers and the seed, all said. */
-export const LAY_WHAT_FITS_SEARCH = { maxSeconds: 180, workers: 8, seed: 0 } satisfies SearchOptions;
+export const LAY_WHAT_FITS_SEARCH = { maxSeconds: 240, workers: 4, seed: 0 } satisfies SearchOptions;
 
 /** This call's whole wait: the run's clock, what the engine keeps around it (30 s) and the road. */
-export const LAY_WHAT_FITS_WAIT_MS = 220_000;
+export const LAY_WHAT_FITS_WAIT_MS = 280_000;
 
 /** Why a search ended. Only ALL_LAID and ROUNDS say that what is left out found no place. */
 export const LAY_ENDED = ['ALL_LAID', 'ROUNDS', 'CLOCK', 'STOPPED'] as const;

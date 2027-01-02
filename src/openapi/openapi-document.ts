@@ -207,8 +207,8 @@ export interface ShapedOperation extends OperationObject {
   'x-roles'?: string[];
   /** What an administrator needs to write through it: areas they must all write, or a decision. */
   'x-admin-write'?: { areas: string[] } | { decides: true };
-  /** The route's own rate limit (@Throttle), in place of the default. */
-  'x-rate-limit'?: { limit: number; ttlSeconds: number };
+  /** The route's own rate limit (@Throttle), in place of the default; per login, or a ceiling per address where it says so. */
+  'x-rate-limit'?: { limit: number; ttlSeconds: number; per?: 'address' };
 }
 
 /**

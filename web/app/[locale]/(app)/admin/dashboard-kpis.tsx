@@ -29,10 +29,8 @@ export interface ServerCounts {
 /**
  * The dashboard's KPI strip. Pupils, teachers and the week's attendance are
  * the gateway's (an admin's PostgREST reads no other person's Users or
- * AttendanceRecords row since the läslogg), asked from the browser: from the
- * Next server every admin of every school would come from one address and
- * share the gateway's one throttle bucket per address. The rest the server
- * counted. A figure that could not be read is "—" with the notice above,
+ * AttendanceRecords row since the läslogg), asked from the browser. The rest
+ * the server counted. A figure that could not be read is "—" with the notice above,
  * never a 0; one still coming is "—" without it.
  */
 export function DashboardKpis({

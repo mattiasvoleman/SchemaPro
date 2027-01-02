@@ -12,8 +12,8 @@ import { WindowedThrottlerStorage } from '../common/windowed-throttler-storage';
  */
 export const PER_LOGIN = { limit: 20, ttl: 60_000 };
 /**
- * Per address, the global ThrottlerGuard's bucket for these routes: a ceiling
- * against one address with many logins. A school's staff arrive from one
+ * Per address, for these routes (AddressCeiling): a ceiling against one
+ * address with many logins. A school's staff arrive from one
  * address (a NAT), so the login's bucket is the real limit and this one only
  * has to stop a flood (throttle-per-login, not per address).
  */
@@ -24,8 +24,8 @@ export const SWEEP_ABOVE = 10_000;
 export const ANALYSIS_RATE_LIMITED = 'ANALYSIS_RATE_LIMITED';
 
 /**
- * The rate limit of the four views, per verified login and route in place of
- * the global guard's per address (see SchoolDayThrottlerGuard, which this is
+ * The rate limit of the four views, per verified login and route, tighter than
+ * the global one (see SchoolDayThrottlerGuard, which this is
  * the pattern of): JwtAuthGuard has set the login by the time a controller's
  * guards run, a request without one keys on its address, the key is a hash,
  * and the refusal is 429 with Retry-After and a code the web words.

@@ -5,12 +5,15 @@
  *
  *   ed1  the lessons are the family week's of that day: the class's, a teaching group's, a cancelled one and a moved one,
  *        and besides them only the lesson of another class the pupil is marked on;
- *   ed2  each with its mark and note, whether a report covers it, and whether its register is missing;
+ *   ed2  each with its mark and note, whether a report covers it, whether its register is missing, whether it has ended
+ *        and whether the pupil is on its class list;
  *   ed3  the read is logged as attendance and as absence reports;
  *   ed4  the register's own write by the office makes the reported absence authorised, keeps the note and touches no other
  *        pupil's mark;
  *   ed5  a pupil with no class has the lessons of their teaching group;
- *   ed6  the office of another school gets no pupil.
+ *   ed6  the office of another school gets no pupil;
+ *   ed7  after a change of class today, yesterday's lesson of the class left is off the pupil's list and the register's
+ *        write refuses it, the teaching group's is on it, and the day says when the present class began.
  *
  * Imported by prisma-adapter-probe.ts, which hands in its `check`.
  */
@@ -149,15 +152,16 @@ export async function pupilDayChecks(owner: Client, api: PrismaService, marker: 
     await check('(ed2) each lesson with its mark and note, whether the report covers it and whether its register is missing', async () => {
       const answer = await register.pupilDay(pupil.id, day, office);
       assert.deepEqual(
-        answer.lessons.map((row) => [row.subject, row.cancelled, row.status, row.note, row.covered, row.registerMissing]),
+        answer.lessons.map((row) => [row.subject, row.cancelled, row.status, row.note, row.covered, row.registerMissing, row.ended, row.onRoster]),
         [
-          ['Matematik', false, 'ABSENT', 'kom inte', true, false],
-          ['Svenska', false, null, null, false, true],
-          ['Spanska', true, null, null, false, false],
-          ['Matematik', false, null, null, false, true],
-          ['Slöjd', false, 'PRESENT', null, false, false],
+          ['Matematik', false, 'ABSENT', 'kom inte', true, false, true, true],
+          ['Svenska', false, null, null, false, true, true, true],
+          ['Spanska', true, null, null, false, false, true, true],
+          ['Matematik', false, null, null, false, true, true, true],
+          ['Slöjd', false, 'PRESENT', null, false, false, true, false],
         ],
       );
+      assert.equal(answer.classSince, null);
     });
 
     await check('(ed3) the read is logged as the pupil’s attendance and absence reports', async () => {
@@ -192,6 +196,27 @@ export async function pupilDayChecks(owner: Client, api: PrismaService, marker: 
         register.pupilDay(pupil.id, day, as(stranger, other)),
         (error: unknown) => (error as { getStatus?: () => number }).getStatus?.() === 404,
       );
+    });
+
+    await check('(ed7) after a change of class the lesson of the class left is off the list, as the register’s write has it', async () => {
+      await owner.query(`UPDATE "AttendanceRecords" SET status = 'ABSENT' WHERE "calendarLessonId" = $1 AND "studentId" = $2`, [reported, pupil.id]);
+      await owner.query(`UPDATE "Users" SET "studentGroupId" = $1 WHERE id = $2`, [elsewhere, pupil.id]);
+      const answer = await register.pupilDay(pupil.id, day, office);
+      assert.deepEqual(
+        answer.lessons.map((row) => [row.lessonId, row.status, row.covered, row.onRoster]),
+        [
+          [reported, 'ABSENT', true, false],
+          [cancelled, null, false, true],
+          // Marked there, and of the class the pupil is in now: the write takes it.
+          [left, 'PRESENT', false, true],
+        ],
+      );
+      assert.equal(answer.classSince, (await one<{ d: string }>(`SELECT (now() AT TIME ZONE 'Europe/Stockholm')::date::text AS d`)).d);
+      await assert.rejects(
+        register.reportAttendance({ calendarLessonId: reported, records: [{ studentId: pupil.id, status: 'EXCUSED' }] } as never, office),
+        (error: unknown) => (error as { getResponse?: () => { code?: string } }).getResponse?.().code === 'ATTENDANCE_NOT_ON_ROSTER',
+      );
+      await register.reportAttendance({ calendarLessonId: left, records: [{ studentId: pupil.id, status: 'LATE' }] } as never, office);
     });
   } finally {
     await sweepPupilDaySchool(owner, marker);

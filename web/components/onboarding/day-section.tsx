@@ -13,12 +13,12 @@ import { FormField } from "@/components/ui/form-field";
 import { SectionCard } from "@/components/ui/section-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { absenceSpan } from "@/lib/absence-span";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { apiErrorText } from "@/lib/api-error-text";
 import { lessonMarks, lessonState } from "@/lib/family-schedule";
 import { GUARDIAN_KEYS } from "@/lib/guardian-keys";
 import { useFamilySchedule } from "@/lib/guardian-schedule-queries";
-import { dayRows, excusable, excuseLessons, type DayRow, type PupilDayLesson, type RegisterMark } from "@/lib/pupil-day";
+import { dayRows, excusable, excuseLessons, leftBehind, type DayRow, type PupilDayResult, type RegisterMark } from "@/lib/pupil-day";
 import type { AbsenceReport } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -30,6 +30,9 @@ const MARK_BADGE: Record<RegisterMark, "success" | "warning" | "secondary" | "de
   EXCUSED: "secondary",
   ABSENT: "destructive",
 };
+
+// A day older than the family's route answers is refused (400): asked again it is refused again, and the page waits for it.
+const refusedIsFinal = (failures: number, error: unknown) => failures < 1 && !(error instanceof ApiError && error.status >= 400 && error.status < 500);
 
 export interface DaySectionProps {
   studentId: string;
@@ -60,9 +63,11 @@ export function DaySection({ studentId, today, timezone, writes }: DaySectionPro
   const written = useRef(false);
 
   const registerPath = `/api/v1/attendance/pupils/${studentId}?date=${date}`;
-  const readRegister = async () => (await api.get<{ lessons: PupilDayLesson[] }>(registerPath)).lessons;
-  const register = useQuery({ queryKey: ["pupilDay", studentId, date], queryFn: readRegister, retry: false });
-  const week = useFamilySchedule(studentId, date);
+  const askRegister = () => api.get<PupilDayResult>(registerPath);
+  const readRegister = async () => (await askRegister()).lessons;
+  // Read again every time the page is drawn anew: the register is opened from here, and its save knows nothing of this key.
+  const register = useQuery({ queryKey: ["pupilDay", studentId, date], queryFn: askRegister, retry: false, refetchOnMount: "always" });
+  const week = useFamilySchedule(studentId, date, refusedIsFinal);
   const reports = useQuery({
     queryKey: [...GUARDIAN_KEYS.absenceReports, "day", studentId, date],
     queryFn: () => api.get<AbsenceReport[]>(`/api/v1/absence-reports?date=${date}&studentId=${studentId}`),
@@ -70,10 +75,12 @@ export function DaySection({ studentId, today, timezone, writes }: DaySectionPro
   });
 
   // The week of the date before is kept on screen by the read itself, and says nothing of this day.
-  const weekRead = !week.isPlaceholderData && week.data !== undefined;
+  // A read that failed on the way back says nothing either: what it held before may be the day as it was.
+  const weekRead = !week.isError && !week.isPlaceholderData && week.data !== undefined;
   const pending = register.isPending || (week.isPending && !week.isError) || week.isPlaceholderData;
   const planned = weekRead ? week.data.lessons.filter((lesson) => lesson.date === date) : null;
-  const held = register.data ?? null;
+  const held = register.isError ? null : (register.data?.lessons ?? null);
+  const classSince = register.isError ? null : (register.data?.classSince ?? null);
   const rows = dayRows(planned, held, weekRead ? week.data.timezone : timezone);
   const toExcuse = writes && held ? excusable(held) : [];
 
@@ -81,6 +88,15 @@ export function DaySection({ studentId, today, timezone, writes }: DaySectionPro
     new Date(`${date}T12:00:00Z`),
   );
   const title = date === today ? t("title") : dayHeading.charAt(0).toLocaleUpperCase(locale) + dayHeading.slice(1);
+  const classBegan =
+    classSince === null
+      ? null
+      : new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "sv-SE", {
+          day: "numeric",
+          month: "long",
+          ...(classSince.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }),
+          timeZone: "UTC",
+        }).format(new Date(`${classSince}T12:00:00Z`));
   const nameOf = (row: DayRow) => t("lesson", { time: row.start, subject: row.subject });
   const namesOf = (named: DayRow[]) => named.map(nameOf).join(", ");
 
@@ -162,8 +178,9 @@ export function DaySection({ studentId, today, timezone, writes }: DaySectionPro
         <>
           {register.isError ? <p className="text-sm">{t("noRegister")}</p> : null}
           {week.isError ? <p className="text-sm">{t("noSchedule")}</p> : null}
+          {classBegan ? <p className="text-sm">{t("classSince", { date: classBegan })}</p> : null}
           {rows.length === 0 ? (
-            register.isError || week.isError ? null : (
+            register.isError || week.isError || classBegan ? null : (
               <p className="text-sm text-muted-foreground">{t("noLesson")}</p>
             )
           ) : (
@@ -178,6 +195,7 @@ export function DaySection({ studentId, today, timezone, writes }: DaySectionPro
                       movedFrom: (when) => tMark("movedFrom", { when }),
                       study: tMark("study"),
                       otherGroup: tMark("otherGroup"),
+                      newRoom: tMark("newRoom"),
                     })
                   : [];
                 const mark = row.register?.status ?? null;
@@ -195,10 +213,12 @@ export function DaySection({ studentId, today, timezone, writes }: DaySectionPro
                         {!cancelled && substitute ? <Badge variant="warning">{tWeek("substitute")}</Badge> : null}
                         {mark ? <Badge variant={MARK_BADGE[mark]}>{t(`register${mark}`)}</Badge> : null}
                         {!mark && row.register?.registerMissing ? <Badge variant="outline">{t("registerMissing")}</Badge> : null}
+                        {!mark && !cancelled && row.register?.ended && !row.register.registerMissing ? <Badge variant="outline">{t("noMark")}</Badge> : null}
                       </span>
                       {place ? <span className="block text-muted-foreground">{place}</span> : null}
                       {marks.length > 0 ? <span className="block font-medium">{marks.map((entry) => entry.text).join(" · ")}</span> : null}
                       {row.register?.note ? <span className="block">{t("note", { note: row.register.note })}</span> : null}
+                      {writes && row.register && leftBehind(row.register) ? <span className="block">{t("leftRoster")}</span> : null}
                     </span>
                     {writes && !cancelled ? (
                       <Link

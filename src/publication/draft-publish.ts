@@ -20,6 +20,7 @@ import type { GateEntry } from './publication-gates';
 import { effectiveSegments, type ValiditySegment } from './publication-validity';
 import { decidePendingRows, matchPendingRows, movedAsks, type PendingMatch, type PendingRow, type StandingRow } from './pending-rows';
 import { PART_DAY, partDayOf, schoolDayFor } from '../calendar/moved-from';
+import { roomChangedWhen } from '../calendar/room-change';
 import { timeOfDayInZone, todayInZone } from '../common/utils/time';
 import { readDraftMasters, slotChanged, snapshotRanges, type PublishedMaster } from './published-grundschema';
 import { bandedHalves, daysOfHalf, lessonsWithRowsOutsideTheirWeeks, mergedBackHalves, moveBandRows, takeBackHalfRows } from './split-band';
@@ -1012,7 +1013,8 @@ export interface LessonPlace {
  * the teacher of the lesson it was published with and that no vikarie holds, and the room only on a row still in the room that lesson was published with, so that a room changed for a
  * day stays. A lesson made again with another teacher, or a half put together again with the lesson it was cut from, had its rows adopted and left with the old teacher and the old
  * room, which the draft no longer says (found in E6-2b). The rows that may not be written are left as they are: they have begun, or have attendance, or are kept (`kept`). Nothing is
- * sent for a row whose lesson has the teacher and the room it was published with, which is nearly all of them.
+ * sent for a row whose lesson has the teacher and the room it was published with, which is nearly all of them. A row already in the new lesson's room is written too where it says a new
+ * room (roomChangedFromId): it is the lesson's own room now.
  *
  * Answers who was taken off which row and is not on it now: the teachers' notices are told them.
  */
@@ -1111,11 +1113,13 @@ export async function adoptedRowsFollowTheirLesson(
       tx.$executeRaw(Prisma.sql`
         UPDATE "CalendarLessons" c
            SET "roomId" = CASE WHEN c."roomId" IS NOT DISTINCT FROM NULLIF(v."was", '')::uuid THEN NULLIF(v."now", '')::uuid ELSE c."roomId" END,
+               ${roomChangedWhen(Prisma.sql`CASE WHEN c."roomId" IS NOT DISTINCT FROM NULLIF(v."was", '')::uuid THEN NULLIF(v."now", '')::uuid ELSE c."roomId" END`, Prisma.sql`NULLIF(v."now", '')::uuid`)},
                "movedFromRoomId" = CASE WHEN c."movedFromDate" IS NOT NULL AND c."movedFromRoomId" IS NOT DISTINCT FROM NULLIF(v."was", '')::uuid THEN NULLIF(v."now", '')::uuid ELSE c."movedFromRoomId" END,
                "updatedAt" = ${stamp}::timestamptz
           FROM unnest(${chunk.map((item) => item.id)}::uuid[], ${chunk.map((item) => item.was.roomId ?? '')}::text[], ${chunk.map((item) => item.now.roomId ?? '')}::text[]) AS v("id", "was", "now")
          WHERE c."id" = ANY(${chunk.map((item) => item.id)}::uuid[]) AND c."id" = v."id"
-           AND (c."roomId" IS NOT DISTINCT FROM NULLIF(v."was", '')::uuid OR (c."movedFromDate" IS NOT NULL AND c."movedFromRoomId" IS NOT DISTINCT FROM NULLIF(v."was", '')::uuid))
+           AND (c."roomId" IS NOT DISTINCT FROM NULLIF(v."was", '')::uuid OR (c."movedFromDate" IS NOT NULL AND c."movedFromRoomId" IS NOT DISTINCT FROM NULLIF(v."was", '')::uuid)
+                OR (c."roomChangedFromId" IS NOT NULL AND c."roomId" IS NOT DISTINCT FROM NULLIF(v."now", '')::uuid))
            AND c."startsAt" > ${window.now}
            AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
       `),

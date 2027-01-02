@@ -1,4 +1,5 @@
 import { createPrismaMock, createTxMock, testUser, type PrismaMock, type TxMock } from '../../test/utils/prisma-mock';
+import { withManyNotices } from '../../test/utils/notice-mocks';
 import { CalendarLessonsService } from '../calendar/calendar-lessons.service';
 import type { PrismaService } from '../database/prisma.service';
 import { noticeId } from '../notifications/notifications.service';
@@ -35,7 +36,7 @@ describe('CoverService: what the mutants of the review asked for', () => {
     tx = createTxMock();
     prisma = createPrismaMock(tx);
     realtime = { notifyLessonChanged: jest.fn(), notifyLessonsChanged: jest.fn().mockResolvedValue(undefined), notifyCoverBoardChanged: jest.fn() };
-    notifications = { notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue(['pupil', 'parent']), outboxMark: jest.fn().mockReturnValue(0), outboxTruncate: jest.fn(), childrenToName: jest.fn().mockResolvedValue(new Map()) };
+    notifications = withManyNotices({ notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue(['pupil', 'parent']), outboxMark: jest.fn().mockReturnValue(0), outboxTruncate: jest.fn(), childrenToName: jest.fn().mockResolvedValue(new Map()) });
     const calendar = new CalendarLessonsService(prisma as unknown as PrismaService, realtime as unknown as RealtimeService, notifications as unknown as NotificationsService);
     cover = new CoverService(prisma as unknown as PrismaService, realtime as unknown as RealtimeService, notifications as unknown as NotificationsService, calendar);
     jest.spyOn(cover, 'now').mockReturnValue(NOW);
@@ -43,10 +44,9 @@ describe('CoverService: what the mutants of the review asked for', () => {
     tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
     // What the notices read of the lessons.
     tx.calendarLesson.findUnique.mockImplementation(({ where }: { where: { id: string } }) => Promise.resolve(lessonRow({ id: where.id })));
-    tx.calendarLesson.findMany.mockResolvedValue([
-      { id: LESSON, startsAt: START, studentGroupId: 'grp', roomId: null, subjectId: 'subj' },
-      { id: LESSON_B, startsAt: START, studentGroupId: 'grp', roomId: null, subjectId: 'subj' },
-    ]);
+    tx.calendarLesson.findMany.mockImplementation(({ where }: { where?: { id?: { in?: string[] } } }) =>
+      Promise.resolve((where?.id?.in ?? [LESSON, LESSON_B]).map((id) => lessonRow({ id }))),
+    );
   });
 
   const lessonRow = (overrides: Record<string, unknown> = {}) => ({
@@ -121,11 +121,15 @@ describe('CoverService: what the mutants of the review asked for', () => {
   describe('a bulk and an undo of lessons', () => {
     const world = () => {
       tx.teacherAbsence.findUnique.mockResolvedValue({ id: ABSENCE, userId: A, startsAt: new Date('2026-10-13T22:00:00.000Z'), endsAt: new Date('2026-10-14T22:00:00.000Z'), status: 'ACTIVE' });
-      tx.teacherAbsence.findMany.mockResolvedValue([]);
+      // A bulk reads the absences of its rows as a set; nobody else is away.
+      tx.teacherAbsence.findMany.mockImplementation(({ where }: { where?: { id?: unknown } }) =>
+        Promise.resolve(where?.id ? [{ id: ABSENCE, userId: A, startsAt: new Date('2026-10-13T22:00:00.000Z'), endsAt: new Date('2026-10-14T22:00:00.000Z'), status: 'ACTIVE' }] : []),
+      );
       tx.teacherAbsenceCover.findMany.mockResolvedValue([]);
       tx.user.findUnique.mockResolvedValue({ id: S, role: 'TEACHER', isActive: true });
       tx.calendarLesson.findFirst.mockResolvedValue(null);
       tx.calendarLesson.update.mockResolvedValue({ id: LESSON, status: 'SCHEDULED', note: null });
+      tx.calendarLesson.updateMany.mockImplementation(({ where }: { where: { id: { in: string[] } } }) => Promise.resolve({ count: where.id.in.length }));
     };
     const item = { lessonId: LESSON, absenceId: ABSENCE, expected: 'OPEN' as const };
 
@@ -149,7 +153,7 @@ describe('CoverService: what the mutants of the review asked for', () => {
       expect(seen.every((wasCommitted) => !wasCommitted)).toBe(true);
     });
 
-    it('says `unnotified` in the answer of a bulk when a piece cannot be written (more than 30 lessons: after the commit)', async () => {
+    it('says `unnotified` in the answer of a bulk whose notices can be written neither with it nor after it', async () => {
       world();
       const many = Array.from({ length: 31 }, (_, index) => ({ ...item, lessonId: index === 0 ? LESSON : `46464646-4646-4646-8646-${String(index).padStart(12, '0')}` }));
       notifications.notifyUsers.mockRejectedValue(new Error('down'));

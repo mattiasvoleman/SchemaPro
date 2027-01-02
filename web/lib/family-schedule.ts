@@ -46,6 +46,8 @@ export interface FamilyLesson {
   movedFrom?: { date: string; start: string } | null;
   /** Held as supervised study: the teacher is away and nobody stands in. */
   supervisedStudy?: boolean;
+  /** Somebody gave the lesson another room for this day; absent from an older gateway. */
+  newRoom?: boolean;
 }
 
 export interface FamilyMeal {
@@ -174,20 +176,26 @@ export interface MarkWords {
   movedFrom: (when: string) => string;
   study: string;
   otherGroup: string;
+  newRoom: string;
 }
 
 /** One mark of a lesson: what it is about, a short word, and the sentence a list, a screen reader and the paper say. */
 export interface LessonMark {
-  kind: "study" | "moved" | "otherGroup";
+  kind: "study" | "moved" | "room" | "otherGroup";
   word: string;
   text: string;
 }
 
-/** What a lesson is marked with: supervised study first, then the move in time, then the switch of lesson. Nothing of why, or by whom. */
+/** A lesson that stands in another room than the one it stood in before somebody changed it for the day (CalendarLessons.roomChangedFromId). Never a cancelled one. */
+export const hasNewRoom = (lesson: { status: string; roomId: string | null; roomChangedFromId?: string | null }): boolean =>
+  lesson.status !== "CANCELLED" && !!lesson.roomId && !!lesson.roomChangedFromId && lesson.roomId !== lesson.roomChangedFromId;
+
+/** What a lesson is marked with: supervised study first, then the move in time, the new room and the switch of lesson. Nothing of why, or by whom. */
 export function lessonMarks(lesson: FamilyLesson, locale: string, words: MarkWords): LessonMark[] {
   const marks: LessonMark[] = [];
   if (lesson.supervisedStudy) marks.push({ kind: "study", word: words.study, text: words.study });
   if (lesson.movedFrom) marks.push({ kind: "moved", word: words.moved, text: words.movedFrom(movedFromWhen(lesson.movedFrom, lesson.date, locale)) });
+  if (lesson.newRoom) marks.push({ kind: "room", word: words.newRoom, text: words.newRoom });
   if (lesson.movedHere) marks.push({ kind: "otherGroup", word: words.otherGroup, text: words.otherGroup });
   return marks;
 }

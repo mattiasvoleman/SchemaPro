@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   canStep,
   familyDays,
+  hasNewRoom,
   lessonMarks,
   lessonState,
   mondayOf,
@@ -123,7 +124,7 @@ describe("canStep", () => {
 });
 
 describe("lessonMarks", () => {
-  const words = { moved: "Flyttad", movedFrom: (when: string) => `Flyttad från ${when}`, study: "Självstudier", otherGroup: "Bytt lektion" };
+  const words = { moved: "Flyttad", movedFrom: (when: string) => `Flyttad från ${when}`, study: "Självstudier", otherGroup: "Bytt lektion", newRoom: "Ny sal" };
 
   it("says the weekday and the time a lesson was moved from, and the date when that was another week", () => {
     expect(movedFromWhen({ date: "2026-10-20", start: "10:15" }, "2026-10-22", "sv")).toBe("tis 10:15");
@@ -133,6 +134,23 @@ describe("lessonMarks", () => {
   it("marks nothing on a lesson as it was laid, nor on one from a gateway that says nothing", () => {
     expect(lessonMarks(lesson("a", "2026-10-20", "08:00"), "sv", words)).toEqual([]);
     expect(lessonMarks(lesson("a", "2026-10-20", "08:00", { movedFrom: null, movedHere: false, supervisedStudy: false }), "sv", words)).toEqual([]);
+  });
+
+  it("says a new room after the move and before the switched lesson", () => {
+    const marked = lesson("a", "2026-10-20", "08:00", { movedHere: true, newRoom: true, movedFrom: { date: "2026-10-20", start: "13:00" } });
+    expect(lessonMarks(marked, "sv", words).map((mark) => mark.kind)).toEqual(["moved", "room", "otherGroup"]);
+    expect(lessonMarks(lesson("b", "2026-10-20", "08:00", { newRoom: true }), "sv", words)).toEqual([{ kind: "room", word: "Ny sal", text: "Ny sal" }]);
+    expect(lessonMarks(lesson("c", "2026-10-20", "08:00", { newRoom: false }), "sv", words)).toEqual([]);
+  });
+
+  it("says a new room only of a lesson that stands in another room than it was changed from", () => {
+    const row = { status: "SCHEDULED", roomId: "r-2", roomChangedFromId: "r-1" };
+    expect(hasNewRoom(row)).toBe(true);
+    expect(hasNewRoom({ ...row, roomChangedFromId: "r-2" })).toBe(false);
+    expect(hasNewRoom({ ...row, roomChangedFromId: null })).toBe(false);
+    expect(hasNewRoom({ status: "SCHEDULED", roomId: "r-2" })).toBe(false);
+    expect(hasNewRoom({ ...row, roomId: null })).toBe(false);
+    expect(hasNewRoom({ ...row, status: "CANCELLED" })).toBe(false);
   });
 
   it("puts supervised study first, then the move, then the switched lesson, each with what it is about", () => {

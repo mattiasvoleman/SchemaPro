@@ -19,6 +19,16 @@ export interface PupilDayLesson {
   covered: boolean;
   /** The lesson has ended and no register of it is saved. */
   registerMissing: boolean;
+  /** The lesson has ended, by the gateway's clock. */
+  ended: boolean;
+  /** The pupil is on the lesson's class list now: the register's write refuses every other. */
+  onRoster: boolean;
+}
+
+export interface PupilDayResult {
+  lessons: PupilDayLesson[];
+  /** YYYY-MM-DD: the day the pupil's present class began, where that is after the day asked about; else null. */
+  classSince: string | null;
 }
 
 export interface DayRow {
@@ -58,9 +68,14 @@ export function dayRows(schedule: readonly FamilyLesson[] | null, register: read
 
 const invalidAndReported = (lesson: PupilDayLesson) => lesson.status === "ABSENT" && lesson.covered;
 
-/** The lessons *Gör giltiga* changes: invalid absence that an absence report covers. */
+/** The lessons *Gör giltiga* changes: invalid absence that an absence report covers, on a lesson whose list the pupil is still on. */
 export function excusable(lessons: readonly PupilDayLesson[]): PupilDayLesson[] {
-  return lessons.filter(invalidAndReported);
+  return lessons.filter((lesson) => invalidAndReported(lesson) && lesson.onRoster);
+}
+
+/** Reported, invalid absence that cannot be changed: the pupil is on the lesson's list no longer. */
+export function leftBehind(lesson: PupilDayLesson): boolean {
+  return invalidAndReported(lesson) && !lesson.onRoster;
 }
 
 export type ExcuseOutcome =
@@ -114,6 +129,10 @@ export async function excuseLessons(
       return { kind: "unknown" };
     }
   }
-  const remaining = still.map((lesson) => lesson.lessonId).filter((id) => after.find((lesson) => lesson.lessonId === id)?.status === "ABSENT");
-  return { kind: "read", done: still.length - remaining.length, changed, remaining, error };
+  const written = still.map((lesson) => lesson.lessonId);
+  const markAfter = (id: string) => after.find((lesson) => lesson.lessonId === id)?.status;
+  const remaining = written.filter((id) => markAfter(id) === "ABSENT");
+  // Only what the register now holds as authorised counts as done: a refused write's lesson may have been given another mark since, or be the pupil's no longer.
+  const other = written.filter((id) => markAfter(id) !== "ABSENT" && markAfter(id) !== "EXCUSED");
+  return { kind: "read", done: written.length - remaining.length - other.length, changed: [...changed, ...other], remaining, error };
 }

@@ -426,6 +426,38 @@ describe('ScheduleScreen', () => {
       expect(textsIn(cardOf(t('schedule.openA11y', { subject: 'Matematik' })))).not.toContain(words);
     });
 
+    it('says a lesson has a new room, beside a move where there is one, on the card and aloud', async () => {
+      const both = lessonOf('a', 'LEAD', null, 'Svenska');
+      const room = lessonOf('b', 'LEAD', null, 'Matematik');
+      const same = lessonOf('c', 'LEAD', null, 'Engelska');
+      const cancelled = lessonOf('d', 'LEAD', null, 'Idrott');
+      const roomless = lessonOf('e', 'LEAD', null, 'Slöjd');
+      const other = { roomId: 'r-2', roomChangedFromId: 'r-1' };
+      mockLessonRows = [
+        { ...both, lesson: { ...both.lesson, ...other, movedFromDate: '2026-10-16', movedFromStartsAt: '2026-10-16T10:15:00+00:00' } },
+        { ...room, lesson: { ...room.lesson, ...other } },
+        { ...same, lesson: { ...same.lesson, roomId: 'r-1', roomChangedFromId: 'r-1' } },
+        { ...cancelled, lesson: { ...cancelled.lesson, ...other, status: 'CANCELLED' } },
+        { ...roomless, lesson: { ...roomless.lesson, roomId: null, roomChangedFromId: 'r-1' } },
+      ];
+      tree = await render();
+      const newRoom = t('marks.newRoom');
+      const moved = t('marks.movedFrom', { when: 'fre 16 okt 10:15' });
+      expect(textsIn(cardOf(`${t('schedule.openA11y', { subject: 'Svenska' })}, ${moved}, ${newRoom}`))).toContain(`${moved} · ${newRoom}`);
+      expect(textsIn(cardOf(`${t('schedule.openA11y', { subject: 'Matematik' })}, ${newRoom}`))).toContain(newRoom);
+      expect(textsIn(cardOf(t('schedule.openA11y', { subject: 'Engelska' })))).not.toContain(newRoom);
+      for (const subject of ['Idrott', 'Slöjd']) {
+        const cards = tree!.root.findAll((n) => isHostOf(n, 'View') && String(n.props.accessibilityLabel ?? '').includes(subject));
+        expect(cards.length).toBeGreaterThan(0);
+        for (const card of cards) expect([card.props.accessibilityLabel, ...textsIn(card)].join(' ')).not.toContain(newRoom);
+      }
+    });
+
+    it('reads the two rooms the word "Ny sal" is said from', async () => {
+      tree = await render();
+      expect(mockSelected.find((text) => text.includes('CalendarLessons'))).toContain('roomId, roomChangedFromId');
+    });
+
     it('says nothing of a move on a cancelled lesson', async () => {
       const moved = lessonOf('a', 'LEAD', null, 'Svenska');
       mockLessonRows = [

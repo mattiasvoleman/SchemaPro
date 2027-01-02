@@ -1,5 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
-import type { NotificationsService } from '../notifications/notifications.service';
+import type { NoticeSink } from '../notifications/notifications.service';
 import { swedishWhen } from './cover-notices';
 
 /**
@@ -77,11 +77,12 @@ export function settlePassNotices(notices: readonly PassNotice[]): PassNotice[] 
 }
 
 /**
- * Sends the notices, one notifyUsers each (each is one person's own e-mail),
- * after the writing transaction has committed, in a transaction of its own.
+ * Hands over the notices, one each (each is one person's own e-mail), to the
+ * service or to a list that writes them together (`notifyMany`). The areas are
+ * read once.
  */
 export async function sendPassNotices(
-  notifications: NotificationsService,
+  notifications: NoticeSink,
   tx: PrismaClient,
   schoolId: string,
   timezone: string,

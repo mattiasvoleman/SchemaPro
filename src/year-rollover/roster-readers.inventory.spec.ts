@@ -200,6 +200,8 @@ const ENROLLED: Record<string, string> = {
     'stage totals: the active year’s pupils (their open segments) and every year they sat in, window by window; no roster basis is asked',
   'src/family/family-schedule.service.ts':
     'one child’s segments over one week, and over the lessons behind the homework of Kommande: a lesson matched only through the home class is theirs on the days the history names that class',
+  'src/attendance/attendance.service.ts':
+    'Elevens dag: one pupil’s segments in the class they have now, to say the day that class began where the day asked about lies before it; no roster is read from them',
   'src/family/school-days.ts':
     'one pupil’s segments over one leave request: the årskurs of each day, so a lov or studiedag for that årskurs gets no absence (app.leave_school_days, its SQL twin, reads the same)',
   'src/integration/ss12000-v2/slice.ts':
