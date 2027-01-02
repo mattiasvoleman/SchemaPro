@@ -75233,3 +75233,106 @@ BEGIN
   RAISE NOTICE 'ut 800: % checks', current_setting('vo.checks');
 END $$;
 ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Section 790: an extra lesson on one date (20270511090000).
+--
+-- CalendarLessons."addedAt" has no policy of its own: it is read and written as the row's other columns are. The school's
+-- administrator adds the row, with its teacher, and removes it; the lesson's teacher, the class's pupil and the guardian read
+-- it and write neither it nor the column; another school's administrator neither reads nor removes it.
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+SELECT set_config('vo.checks', '0', true);
+SELECT set_config('vo.admin_a', :'admin_auth_id', true);
+CREATE FUNCTION pg_temp.e790_user(p_school uuid, p_name text, p_role text, p_class uuid) RETURNS jsonb LANGUAGE plpgsql AS $f$
+DECLARE
+  sub uuid := gen_random_uuid();
+  made uuid;
+BEGIN
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "studentGroupId", "updatedAt")
+  VALUES (p_school, format('e790-%s@example.invalid', p_name), 'E790', p_name, p_role::"UserRole", sub, true, p_class, now())
+  RETURNING id INTO made;
+  RETURN jsonb_build_object('id', made, 'sub', sub);
+END $f$;
+-- 'extra' or 'plain' where the session reads the row, 'unread' where it does not.
+CREATE FUNCTION pg_temp.e790_read(p_lesson uuid) RETURNS text LANGUAGE sql AS $f$
+  SELECT coalesce((SELECT CASE WHEN "addedAt" IS NULL THEN 'plain' ELSE 'extra' END FROM "CalendarLessons" WHERE id = p_lesson), 'unread');
+$f$;
+CREATE FUNCTION pg_temp.e790_add(p_school uuid, p_subject uuid, p_class uuid, p_day date, p_id uuid) RETURNS text LANGUAGE sql AS $f$
+  SELECT pg_temp.vo_did(format(
+    'INSERT INTO "CalendarLessons" (id, "schoolId", "subjectId", "studentGroupId", date, "startsAt", "endsAt", "addedAt", "updatedAt") VALUES (%L, %L, %L, %L, %L, %L, %L, now(), now())',
+    p_id, p_school, p_subject, p_class, p_day, (p_day + time '13:00') AT TIME ZONE 'Europe/Stockholm', (p_day + time '14:00') AT TIME ZONE 'Europe/Stockholm'));
+$f$;
+CREATE FUNCTION pg_temp.e790_unmark(p_lesson uuid) RETURNS text LANGUAGE sql AS $f$
+  SELECT pg_temp.vo_did(format('UPDATE "CalendarLessons" SET "addedAt" = NULL, "updatedAt" = now() WHERE id = %L', p_lesson));
+$f$;
+CREATE FUNCTION pg_temp.e790_remove(p_lesson uuid) RETURNS text LANGUAGE sql AS $f$
+  SELECT pg_temp.vo_did(format('DELETE FROM "CalendarLessons" WHERE id = %L', p_lesson));
+$f$;
+
+DO $$
+DECLARE
+  full_admin constant text := '00000000-0000-4000-8000-000000000105';
+  reader constant text := '00000000-0000-4000-8000-000000000115';
+  day date := (now() AT TIME ZONE 'Europe/Stockholm')::date + 7;
+  lesson uuid := gen_random_uuid();
+  s uuid; other uuid;
+  yr uuid; class_a uuid; subject uuid;
+  teacher jsonb; pupil jsonb; guardian jsonb; stranger jsonb;
+BEGIN
+  PERFORM pg_temp.vo_as(current_setting('vo.admin_a'));
+  other := app.current_school_id();
+  PERFORM pg_temp.vo_as(full_admin);
+  s := app.current_school_id();
+  PERFORM pg_temp.vo_true('790 the two administrators are of two schools', s IS DISTINCT FROM other);
+
+  PERFORM pg_temp.vo_expect('790 the column may be empty and has no default',
+    (SELECT is_nullable || ' ' || coalesce(column_default, '-') FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'CalendarLessons' AND column_name = 'addedAt'), 'YES -');
+
+  UPDATE "AcademicYears" SET "isActive" = false WHERE "schoolId" = s AND "isActive";
+  INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt")
+  VALUES (s, 'E790', day - 100, day + 100, true, now()) RETURNING id INTO yr;
+  INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "gradeLevel", "updatedAt") VALUES (s, yr, '790 A', 7, now()) RETURNING id INTO class_a;
+  INSERT INTO "Subjects" ("schoolId", name, "updatedAt") VALUES (s, 'E790', now()) RETURNING id INTO subject;
+  teacher := pg_temp.e790_user(s, 'teacher', 'TEACHER', NULL);
+  pupil := pg_temp.e790_user(s, 'pupil', 'STUDENT', class_a);
+  guardian := pg_temp.e790_user(s, 'guardian', 'GUARDIAN', NULL);
+  stranger := pg_temp.e790_user(s, 'stranger', 'STUDENT', NULL);
+  INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES (s, (guardian ->> 'id')::uuid, (pupil ->> 'id')::uuid);
+
+  PERFORM pg_temp.vo_expect('790 the administrator adds the lesson', pg_temp.e790_add(s, subject, class_a, day, lesson), '1');
+  PERFORM pg_temp.vo_expect('790 with its teacher', pg_temp.vo_did(format(
+    'INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", role) VALUES (%L, %L, %L, ''LEAD'')', s, lesson, teacher ->> 'id')), '1');
+  PERFORM pg_temp.vo_expect('790 and reads it as an extra one', pg_temp.e790_read(lesson), 'extra');
+
+  PERFORM pg_temp.vo_as(teacher ->> 'sub');
+  PERFORM pg_temp.vo_expect('790 the teacher reads it', pg_temp.e790_read(lesson), 'extra');
+  PERFORM pg_temp.vo_expect('790 and adds none', pg_temp.e790_add(s, subject, class_a, day + 1, gen_random_uuid()), '42501 rls');
+  PERFORM pg_temp.vo_expect('790 does not unmark it', pg_temp.e790_unmark(lesson), '0');
+  PERFORM pg_temp.vo_expect('790 nor remove it', pg_temp.e790_remove(lesson), '0');
+  PERFORM pg_temp.vo_as(pupil ->> 'sub');
+  PERFORM pg_temp.vo_expect('790 the pupil of the class reads it', pg_temp.e790_read(lesson), 'extra');
+  PERFORM pg_temp.vo_expect('790 and adds none', pg_temp.e790_add(s, subject, class_a, day + 1, gen_random_uuid()), '42501 rls');
+  PERFORM pg_temp.vo_expect('790 does not remove it', pg_temp.e790_remove(lesson), '0');
+  PERFORM pg_temp.vo_as(guardian ->> 'sub');
+  PERFORM pg_temp.vo_expect('790 the guardian reads it', pg_temp.e790_read(lesson), 'extra');
+  PERFORM pg_temp.vo_expect('790 and does not remove it', pg_temp.e790_remove(lesson), '0');
+  PERFORM pg_temp.vo_as(stranger ->> 'sub');
+  PERFORM pg_temp.vo_expect('790 a pupil of no class reads nothing of it', pg_temp.e790_read(lesson), 'unread');
+  PERFORM pg_temp.vo_as(reader);
+  PERFORM pg_temp.vo_expect('790 an administrator who writes nothing adds none', pg_temp.e790_add(s, subject, class_a, day + 1, gen_random_uuid()), '42501 rls');
+  PERFORM pg_temp.vo_expect('790 and removes none', pg_temp.e790_remove(lesson), '0');
+  PERFORM pg_temp.vo_as(current_setting('vo.admin_a'));
+  PERFORM pg_temp.vo_expect('790 another school''s administrator does not read it', pg_temp.e790_read(lesson), 'unread');
+  PERFORM pg_temp.vo_expect('790 nor remove it', pg_temp.e790_remove(lesson), '0');
+  PERFORM pg_temp.vo_expect('790 nor add one to this school', pg_temp.e790_add(s, subject, class_a, day + 1, gen_random_uuid()), '42501 rls');
+
+  PERFORM pg_temp.vo_as(full_admin);
+  PERFORM pg_temp.vo_expect('790 the administrator removes it', pg_temp.e790_remove(lesson), '1');
+  PERFORM pg_temp.vo_expect('790 which takes its teacher with it', (SELECT count(*)::text FROM "CalendarLessonTeachers" WHERE "calendarLessonId" = lesson), '0');
+
+  RAISE NOTICE 'ut 790: % checks', current_setting('vo.checks');
+END $$;
+ROLLBACK;

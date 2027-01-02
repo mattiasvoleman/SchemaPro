@@ -1033,6 +1033,14 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-dagsflytt.ts
 
+      # En extra lektion ett datum (G6, ExtraLessonService): the row and the notices; every refusal of the add and of Ta bort; two presses at once make one lesson; the tombstone SS12000
+      # lists; the timplan horizon leaves it out; another school reaches nothing. As the API role; it builds its own schools (slug probe-extra-*) and drops them.
+      - name: Extra lektion probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-extra-lektion.ts
+
       # Ny sal (A4b, CalendarLessons.roomChangedFromId): Byt sal, a move for the day, an edit of the grundschema lesson in Direkt and through a publication, a restored version and a
       # cancellation, each through its service, with the row and the pupil's own week read after. As the API role; it builds its own schools (slug probe-ny-sal-*) and drops them.
       - name: Ny sal probe

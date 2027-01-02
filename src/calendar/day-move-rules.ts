@@ -56,6 +56,8 @@ export interface MovingLesson {
   openCoverRequests: number;
   /** A replacement lesson of an activity (ScheduleActivityLessons). */
   activityLesson: boolean;
+  /** An extra lesson added for its date (G6): it never stood in the published schedule. */
+  added?: boolean;
 }
 
 export type DayMoveRefusal = 'NOT_SCHEDULED' | 'END_BEFORE_START' | 'STARTED' | 'NOT_A_SCHOOL_DAY' | 'OTHER_WEEK' | 'OUTSIDE_YEAR' | 'NOTHING_CHANGES' | 'PUPIL_MOVED' | 'COVER_REQUEST' | 'ACTIVITY';
@@ -130,6 +132,7 @@ export async function readMovingLesson(tx: PrismaClient, id: string, now: Date):
       studentGroupId: true,
       movedFromStartsAt: true,
       movedFromEndsAt: true,
+      addedAt: true,
       school: { select: { timezone: true } },
       studentGroup: { select: { academicYearId: true, academicYear: { select: { startDate: true, endDate: true } } } },
       teachers: { select: { teacherId: true, role: true } },
@@ -162,6 +165,7 @@ export async function readMovingLesson(tx: PrismaClient, id: string, now: Date):
     pupilMoves: lesson.movesFrom.length + lesson.movesTo.length,
     openCoverRequests,
     activityLesson: lesson.activityLinks.length > 0,
+    added: lesson.addedAt != null,
   };
 }
 

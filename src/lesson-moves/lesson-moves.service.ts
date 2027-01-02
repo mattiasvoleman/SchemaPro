@@ -264,20 +264,23 @@ export class LessonMovesService {
   /** Ångra: takes a move back, with the pupil's mark on the lesson they left put back if nobody has written one since. */
   async undo(moveId: string, user: AuthenticatedUser): Promise<void> {
     requireSchoolId(user);
-    await this.prisma.withRls(user, async (tx) => {
-      const row = await tx.lessonPupilMove.findUnique({ where: { id: moveId }, select: { studentId: true, fromLessonId: true, toLessonId: true } });
-      // A move a login cannot read is a move that is not there for them: the same answer.
-      if (!row) throw new NotFoundException({ message: 'Flytten finns inte.', code: LESSON_MOVE_NOT_FOUND });
-      const [origin, target] = await Promise.all([this.lessonOf(tx, row.fromLessonId), this.lessonOf(tx, row.toLessonId)]);
-      try {
-        await tx.$executeRaw(Prisma.sql`SELECT app.lesson_pupil_move_undo(${moveId}::uuid)`);
-      } catch (error) {
-        throw doorError(error);
-      }
-      await this.realtime.notifyLessonsChanged(tx, [origin.id, target.id]);
-      await this.tell(tx, { origin, current: target, target, studentId: row.studentId, undone: true, user });
-      this.logger.log(`Pupil move undone [from=${origin.id}, to=${target.id}]`);
-    });
+    await this.prisma.withRls(user, (tx) => this.undoIn(tx, moveId, user));
+  }
+
+  /** The same Ångra inside a transaction of the caller's: Ta bort of an extra lesson takes the moves onto it back before the row goes. */
+  async undoIn(tx: PrismaClient, moveId: string, user: AuthenticatedUser): Promise<void> {
+    const row = await tx.lessonPupilMove.findUnique({ where: { id: moveId }, select: { studentId: true, fromLessonId: true, toLessonId: true } });
+    // A move a login cannot read is a move that is not there for them: the same answer.
+    if (!row) throw new NotFoundException({ message: 'Flytten finns inte.', code: LESSON_MOVE_NOT_FOUND });
+    const [origin, target] = await Promise.all([this.lessonOf(tx, row.fromLessonId), this.lessonOf(tx, row.toLessonId)]);
+    try {
+      await tx.$executeRaw(Prisma.sql`SELECT app.lesson_pupil_move_undo(${moveId}::uuid)`);
+    } catch (error) {
+      throw doorError(error);
+    }
+    await this.realtime.notifyLessonsChanged(tx, [origin.id, target.id]);
+    await this.tell(tx, { origin, current: target, target, studentId: row.studentId, undone: true, user });
+    this.logger.log(`Pupil move undone [from=${origin.id}, to=${target.id}]`);
   }
 
   /**

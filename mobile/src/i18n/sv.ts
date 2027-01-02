@@ -524,6 +524,8 @@ export const sv = {
       lessonMovedFrom: '{subject} ({from}) har flyttats till {to}.',
       lessonMovedTo: '{subject} har flyttats till {to}.',
       lessonChanged: '{subject} ({when}) har ändrats.',
+      extraLessonAdded: 'Extra lektion i {subject} ({when}).',
+      extraLessonRemoved: 'Den extra lektionen i {subject} ({when}) blir inte av.',
       namesAnd: '{first} och {last}',
       lessonMoved: 'Byte av lektion ({when}): {to} i stället för {from}.',
       roomBookingApproved: 'Din bokning av {room} ({when}) godkändes.',

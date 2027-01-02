@@ -1261,6 +1261,8 @@ export interface DayLessonRow extends CalendarLessonRow {
   movedFromStartsAt?: string | null;
   movedFromEndsAt?: string | null;
   movedFromRoomId?: string | null;
+  /** When the lesson was added for its date (G6); null on one from the grundschema. */
+  addedAt?: string | null;
 }
 
 /** Calendar lessons for one date, including teacher assignments (admin day view). */
@@ -1272,7 +1274,7 @@ export function useDayLessons(date: string) {
       const { data, error } = await supabase
         .from("CalendarLessons")
         .select(
-          "id, subjectId, studentGroupId, roomId, date, startsAt, endsAt, status, note, movedFromDate, movedFromStartsAt, movedFromEndsAt, movedFromRoomId, teachers:CalendarLessonTeachers(role, teacherId)",
+          "id, subjectId, studentGroupId, roomId, date, startsAt, endsAt, status, note, movedFromDate, movedFromStartsAt, movedFromEndsAt, movedFromRoomId, addedAt, teachers:CalendarLessonTeachers(role, teacherId)",
         )
         .eq("date", date)
         .order("startsAt");
