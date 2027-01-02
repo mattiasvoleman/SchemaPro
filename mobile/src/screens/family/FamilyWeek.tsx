@@ -297,7 +297,8 @@ export function FamilyWeek({ studentId, own, title, subtitle, selector, reload, 
             </View>
           ) : null}
 
-          {view !== 'coming' && menu.failed && shown ? (
+          {/* Where the week itself could not be read, its sentence says it: no second one about the menu. */}
+          {view !== 'coming' && menu.failed && error === null && shown ? (
             <View style={styles.body}>
               <Text style={styles.emptyBody}>{t('schoolMenu.loadFailed')}.</Text>
             </View>

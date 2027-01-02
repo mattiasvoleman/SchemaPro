@@ -329,6 +329,16 @@ describe('the school’s menu beside the week', () => {
     await act(async () => tree.unmount());
   });
 
+  it('leaves the week’s own sentence to say it, when neither the week nor the menu could be read again', async () => {
+    const tree = await drawn();
+    read.mockImplementation(offline);
+    menu.mockImplementation(offline);
+    await pull(tree);
+    expect(texts(tree)).toContain(t('childSchedule.loadError'));
+    expect(texts(tree)).not.toContain(FAILED);
+    await act(async () => tree.unmount());
+  });
+
   it('keeps no spinner waiting on a pull: the week is read, and the menu never answers', async () => {
     const tree = await drawn();
     read.mockImplementation(async (id) => weekOf(id, 'Engelska'));

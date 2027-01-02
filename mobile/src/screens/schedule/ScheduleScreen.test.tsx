@@ -386,6 +386,14 @@ describe('the school’s menu in the teacher’s schedule', () => {
     expect(hasText(tree, 'Köttbullar\nPotatis')).toBe(true);
   });
 
+  it('leaves the schedule’s own error to say it, when neither the schedule nor the menu could be read', async () => {
+    mockLessonError = { message: 'permission denied' };
+    menu.mockRejectedValue(new Error('offline'));
+    tree = await render();
+    expect(hasText(tree, t('schedule.loadError'))).toBe(true);
+    expect(hasText(tree, FAILED)).toBe(false);
+  });
+
   it('shows none of the days left behind when the menu of the week a notice opens cannot be read', async () => {
     const day = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
     menu.mockResolvedValue({ days: [MONDAY] });

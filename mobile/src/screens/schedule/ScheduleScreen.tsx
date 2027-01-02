@@ -341,7 +341,7 @@ export function ScheduleScreen(): React.JSX.Element {
       {passesFailed && error === null && (
         <Text style={[styles.errorText, { paddingHorizontal: gutter }]}>{t('schedule.passesError')}</Text>
       )}
-      {menu.failed ? <Text style={[styles.menuFailed, { paddingHorizontal: gutter }]}>{t('schoolMenu.loadFailed')}.</Text> : null}
+      {menu.failed && error === null ? <Text style={[styles.menuFailed, { paddingHorizontal: gutter }]}>{t('schoolMenu.loadFailed')}.</Text> : null}
 
       <SectionList
         sections={sections}
