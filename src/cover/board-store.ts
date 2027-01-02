@@ -45,8 +45,8 @@ const notRead = (what: string) => new Error(`A bulk decision asked for ${what} i
  * THE STORE OF A BULK "Inställt" OR "Självstudier": what the decisions read of their pairs, read once for all of them; what they write, kept here so that each sees the ones
  * before it, and written at the end as sets. The rules stay CoverService.decideInTransaction's; only where they read and write is different (as day-apply-store.ts).
  *
- * A pass that a decision releases (a vikarie who was away leaves it) follows its lesson when all of the bulk is written, one call for all such passes. A lesson that has two
- * rows in the bulk is not given to this store: the second row must see what the first released (CoverService.bulk).
+ * A pass that a decision releases (a vikarie who was away leaves it) follows its lesson when all of the bulk is written, one call for all such passes. Under "Självstudier" a
+ * lesson that has two rows in the bulk is not given to this store: the second row must see what the first released (CoverService.bulk).
  */
 export async function loadBoardStore(tx: PrismaClient, schoolId: string, items: ReadonlyArray<{ lessonId: string; absenceId: string }>): Promise<BoardStore> {
   const lessonIds = [...new Set(items.map((item) => item.lessonId))];
