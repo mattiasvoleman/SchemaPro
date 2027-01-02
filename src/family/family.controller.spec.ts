@@ -178,6 +178,10 @@ describe('FamilyController', () => {
       ]);
     });
 
+    it('lets school admins alone ask who a pupil’s siblings are', () => {
+      expect(rolesOf(FamilyController.prototype.siblings)).toEqual([Role.SCHOOL_ADMIN]);
+    });
+
     it('opens absence reporting to guardians, students and admins only', () => {
       expect(rolesOf(FamilyController.prototype.createAbsenceReport)).toEqual([
         Role.GUARDIAN,

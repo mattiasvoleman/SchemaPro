@@ -1106,7 +1106,9 @@
     "timetable": "Schema",
     "guardians": "Vårdnadshavare",
     "inPeople": "Visa i Personer",
-    "linkFor": "{link} för {name}"
+    "linkFor": "{link} för {name}",
+    "report": "Anmäl frånvaro",
+    "protected": "Skyddad identitet"
   },
   "setup": {
     "title": "Kom igång",
@@ -15485,7 +15487,9 @@
     "invitedOn": "Inbjuden {when}",
     "notInvited": "Inte inbjuden",
     "cannotInvite": "Ingen adress, så ingen inbjudan kan skickas",
-    "invitedBy": "Inbjudan skickar {writers}."
+    "invitedBy": "Inbjudan skickar {writers}.",
+    "protected": "Skyddad identitet",
+    "reportAbsence": "Anmäl frånvaro"
   },
   "absenceDesk": {
     "title": "Frånvaroanmälda",
@@ -15550,6 +15554,10 @@
     "byGUARDIAN": "Anmäld av vårdnadshavare",
     "byPUPIL": "Anmäld av eleven",
     "byLEAVE": "Beviljad ledighet",
-    "byUNKNOWN": "Anmäld av okänd"
+    "byUNKNOWN": "Anmäld av okänd",
+    "ofAge": "Myndig",
+    "sameGuardian": "Har samma vårdnadshavare: {names}.",
+    "sibling": "{name}, {className} (vårdnadshavare: {guardians})",
+    "reportAlso": "Anmäl även {name}"
   }
 }

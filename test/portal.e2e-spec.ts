@@ -592,6 +592,12 @@ describe('Portal and platform surfaces (e2e)', () => {
       expect(harness.tx['leavePolicy']!['upsert']).toHaveBeenCalledTimes(3);
     });
 
+    it('lets school admins alone ask who a pupil’s siblings are', async () => {
+      for (const principal of [guardian(), teacher()]) {
+        await request(http()).get(`/api/v1/guardian-links/siblings?studentId=${STUDENT_ID}`).set('x-test-user', principal).expect(403);
+      }
+    });
+
     it('keeps guardian links an admin-only operation', async () => {
       for (const principal of [guardian(), teacher()]) {
         await request(http())

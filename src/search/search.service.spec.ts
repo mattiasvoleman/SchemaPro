@@ -17,6 +17,7 @@ function setup(found: { groups?: unknown[]; rooms?: unknown[]; people?: unknown[
   // The names' query first, then the addresses': the second finds nobody more unless a test says so.
   tx['user']!['findMany']!.mockResolvedValue([]).mockResolvedValueOnce(found.people ?? []);
   tx['personProtection']!['findMany']!.mockResolvedValue([]);
+  tx['pupilAdultDate']!['findMany']!.mockResolvedValue([]);
   const service = new SearchService(createPrismaMock(tx) as unknown as PrismaService);
   return { tx, service };
 }
@@ -30,6 +31,30 @@ describe('Sök', () => {
 
     expect(view.people.map((hit) => [hit.id, hit.protectedIdentity])).toEqual([['p-1', undefined], ['p-2', true]]);
     expect(tx['personProtection']!['findMany']).toHaveBeenCalledWith({ where: { schoolId: testUser().schoolId, userId: { in: ['p-1', 'p-2'] } }, select: { userId: true } });
+  });
+
+  it('says of a pupil of age that they are, by Sweden’s day, where the pupils alone are asked for', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-10-13T22:30:00.000Z'));
+    try {
+      const { tx, service } = setup({ people: [person('p-1'), person('p-2')] });
+      tx['pupilAdultDate']!['findMany']!.mockResolvedValue([{ userId: 'p-2' }]);
+
+      const view = await service.search('alma', testUser(), 'PUPILS');
+
+      expect(view.people.map((hit) => [hit.id, hit.ofAge])).toEqual([['p-1', undefined], ['p-2', true]]);
+      expect(tx['pupilAdultDate']!['findMany']).toHaveBeenCalledWith({
+        where: { schoolId: testUser().schoolId, userId: { in: ['p-1', 'p-2'] }, adultFrom: { lte: new Date('2026-10-14T00:00:00.000Z') } },
+        select: { userId: true },
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('asks for nobody’s day of age in Sök itself', async () => {
+    const { tx, service } = setup({ people: [person('p-1')] });
+    await service.search('alma', testUser());
+    expect(tx['pupilAdultDate']!['findMany']).not.toHaveBeenCalled();
   });
 
   it('with only PUPILS answers twenty active pupils and asks for no class or room, whoever else has the name', async () => {

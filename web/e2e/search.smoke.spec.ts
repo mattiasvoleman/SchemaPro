@@ -88,6 +88,7 @@ test("the whole search from the keyboard", async ({ page, baseURL }) => {
   expect(links).toEqual([
     "Schema för 7A",
     "Schema för Sal 101",
+    "Anmäl frånvaro för Ella Nord",
     "Schema för Ella Nord",
     "Vårdnadshavare för Ella Nord",
     "Visa i Personer för Ella Nord",
@@ -124,6 +125,7 @@ test("each kind of link, and Back from it: the text and the hits are there, and 
   await follow("Schema för 7A", /\/admin\/timetable\?view=board&group=/, onBoard);
   await follow("Schema för Sal 101", /\/admin\/timetable\?view=board&per=room&room=/, onBoard);
   await follow("Schema för Anna Lind", /\/admin\/timetable\?view=board&per=teacher&teacher=/, onBoard);
+  await follow("Anmäl frånvaro för Ella Nord", /\/admin\/people\/pupil\?id=[^&]+$/, async () => expect(page.getByRole("dialog", { name: "Anmäl frånvaro" })).toBeVisible());
   await follow("Vårdnadshavare för Ella Nord", /\/admin\/people\?guardians=/, async () => expect(page.getByRole("dialog", { name: "Vårdnadshavare för Ella Nord" })).toBeVisible());
   await follow("Visa i Personer för Sara Nord", /\/admin\/people\?person=/, inPeople("Sara Nord"));
 

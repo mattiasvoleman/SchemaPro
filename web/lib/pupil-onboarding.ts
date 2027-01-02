@@ -68,6 +68,8 @@ export interface PupilOnboarding {
     invitedAt: string | null;
     adultFrom: string | null;
     ofAge: boolean | null;
+    /** Skyddad identitet. */
+    protectedIdentity?: true;
   };
   /** The class the register holds for the pupil today, whichever läsår the page shows. */
   placement: OnboardingPlacement | null;
