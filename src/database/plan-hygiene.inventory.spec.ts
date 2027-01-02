@@ -71,6 +71,7 @@ const DO_NOT_ASK: Record<string, string> = {
   'src/cover/cover.service.ts': "a vikarie's decision: a bulk is at most 200 lessons, one LEAD row each",
   'src/cover/board-store.ts': "the board's bulk decisions: at most 200 lessons, each updated once and at most one teacher row taken off each",
   'src/cover/day-apply-store.ts': "a day's apply: at most 200 lessons, one teacher row taken off and one put in for each",
+  'src/cover/undo-store.ts': "the board's bulk Ångra: at most 200 lessons, and on each the few teacher rows one decision put on or took off",
   'src/exams/exam-planner.service.ts': 'updates only: no key to a lesson is written',
   'src/lesson-log/lesson-log.service.ts': 'one row',
   'src/optimization/room-optimization.service.ts': 'updates only: no key to a lesson is written',

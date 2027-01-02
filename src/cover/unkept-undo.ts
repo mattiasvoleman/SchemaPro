@@ -13,6 +13,8 @@ export interface UnkeptUndoInput {
   absentTeacherId: string;
   /** Whom the lesson's other decisions keep off the pass. */
   awayElsewhere: ReadonlySet<string>;
+  /** Those of the removed who are no longer in the school: there is no row to make of them (held-undo.ts has the same). */
+  gone: ReadonlySet<string>;
   /** Who the grundschema says has the lesson now, as published for the date; null: no lesson of the grundschema's. */
   now: LessonTeachers | null;
   /** The vikarie who leaves with the decision, if anybody: they may be the lesson's own by now. */
@@ -39,11 +41,11 @@ export interface UnkeptUndo {
 }
 
 export function planUnkeptUndo(input: UnkeptUndoInput): UnkeptUndo {
-  const { staying, removed, awayElsewhere } = input;
+  const { staying, removed, awayElsewhere, gone } = input;
   // A lesson that names one person for both has nobody beside them, which is how its rows are laid.
   const now = input.now ? { teacherId: input.now.teacherId, coTeacherId: coTeacherOf(input.now) ?? null } : null;
   // THE RULE (held-undo.ts): the lesson's two, whatever stood on the pass. A vikarie who stays, or comes back, keeps the pass out of it.
-  if (input.lastDecision && !input.held && now !== null && ![...staying, ...removed].some((row) => row.role === 'SUBSTITUTE')) {
+  if (input.lastDecision && !input.held && now !== null && ![...staying, ...removed.filter((row) => !gone.has(row.teacherId))].some((row) => row.role === 'SUBSTITUTE')) {
     const wanted = rowsOfLesson(now);
     const stands = (row: TeacherRow, on: ReadonlyArray<TeacherRow>) => on.some((other) => other.teacherId === row.teacherId && other.role === row.role);
     const put = wanted.filter((row) => !stands(row, staying)) as RemovedTeacher[];
@@ -66,7 +68,7 @@ export function planUnkeptUndo(input: UnkeptUndoInput): UnkeptUndo {
     // A vikarie's row is no role of the lesson's: it comes back as it was.
     const lessonRole = row.role === 'LEAD' || row.role === 'ASSISTANT';
     const has = now && lessonRole ? (row.role === 'LEAD' ? now.teacherId : now.coTeacherId) : row.teacherId;
-    const current = has !== null && awayElsewhere.has(has) ? null : has;
+    const current = has !== null && (awayElsewhere.has(has) || gone.has(has)) ? null : has;
     // An exam's or an activity's lesson may hold several co-teachers; a lesson of the grundschema has one.
     const roleTaken = (row.role === 'LEAD' || (row.role === 'ASSISTANT' && now !== null)) && taken.has(row.role);
     // Said only when somebody has the day: a lesson that has no teacher any more gives it to nobody (`untaught`).
