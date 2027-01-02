@@ -72,7 +72,10 @@ function renderExtra(target: ExtraLessonTarget = "add", { date = "2027-03-23", l
       </NextIntlClientProvider>
     </QueryClientProvider>,
   );
-  return { onClose, onAdded };
+  // The day's list as Dagsplanering holds it: the added or removed row is on the screen only if it is asked for again.
+  client.setQueryData(["dayLessons", date], []);
+  const dayListStale = () => client.getQueryState(["dayLessons", date])?.isInvalidated;
+  return { onClose, onAdded, dayListStale };
 }
 
 const choose = async (label: string | RegExp, option: string) => {
@@ -123,14 +126,16 @@ describe("Lägg till lektion", () => {
   });
 
   it("sends the second teacher, the room and the reason, moves the page to the day and closes", async () => {
-    const { onClose, onAdded } = renderExtra();
+    const { onClose, onAdded, dayListStale } = renderExtra();
     await fill();
     await choose(/^Andra läraren/, "Bo Ek");
     await choose("Sal", "B204");
     await userEvent.type(screen.getByLabelText(/^Anledning/), "  Inför provet  ");
     await screen.findByText("Tiden går bra.");
+    expect(dayListStale()).toBe(false);
     await userEvent.click(addButton());
     await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(dayListStale()).toBe(true);
     expect(api.post).toHaveBeenLastCalledWith(PATH, { ...body, coTeacherId: "t-2", roomId: "r-1", reason: "Inför provet" });
     expect(onAdded).toHaveBeenCalledWith("2027-03-23");
     expect(toast.success).toHaveBeenCalledWith("Lektionen är tillagd och besked går ut till dem den rör.");
@@ -200,11 +205,13 @@ describe("Ta bort", () => {
   const lesson = { id: "cl-1", name: "13:00–14:00 Matematik 7A", cancelled: false };
 
   it("asks first, then removes it and says so", async () => {
-    const { onClose } = renderExtra(lesson);
+    const { onClose, dayListStale } = renderExtra(lesson);
     expect(screen.getByText("13:00–14:00 Matematik 7A tas bort. Klassen, vårdnadshavarna och lärarna får besked.")).toBeInTheDocument();
     expect(api.delete).not.toHaveBeenCalled();
+    expect(dayListStale()).toBe(false);
     await userEvent.click(screen.getByRole("button", { name: "Ta bort" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(dayListStale()).toBe(true);
     expect(api.delete).toHaveBeenCalledWith(`${PATH}/cl-1`);
     expect(toast.success).toHaveBeenCalledWith("Lektionen är borttagen.");
   });

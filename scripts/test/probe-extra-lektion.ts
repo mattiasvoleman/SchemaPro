@@ -15,6 +15,9 @@
 //   xl-j  en elev som bytt bort från den extra lektionen får inget besked när den tas bort
 //   xl-k  Ta bort flyttar tillbaka den som bytt dit, så att märket på den egna lektionen kommer tillbaka, också när den egna har börjat
 //   xl-l  ett byte dit mellan Ta borts första läsning och dess lås ger LESSON_CHANGED, inget tas bort, och nästa tryck går
+//   xl-m  den som trycker får inget besked, och apparna och vikarietavlan får veta efter tillägg och borttagning
+//   xl-n  en vårdnadshavare med två barn får veta vilket
+//   xl-o  raden på Dagsplaneringen säger också växlingstid och årskursregel om en extra lektion, som aldrig stått i det publicerade schemat
 //
 // Körs som de andra: DATABASE_URL (app_authenticated) och PROBE_OWNER_URL (ägaren). Skapar egna skolor (probe-extra-*) och tar bort dem.
 import { strict as assert } from 'node:assert';
@@ -77,6 +80,7 @@ interface Services {
   publications: PublicationsService;
   reach: DirectReachService;
   sent: OutboxEntry[];
+  broadcasts: string[];
 }
 
 /** A school of its own: two lessons a week (A with 7A on Tuesday, B with 7B on Wednesday), published to PUBLISHED_TO. 7A has a pupil with a guardian. */
@@ -156,7 +160,7 @@ async function refusedWith(promise: Promise<unknown>): Promise<string> {
 }
 
 async function scenarios(services: Services): Promise<void> {
-  const { owner, api, extras, moves, sent } = services;
+  const { owner, api, extras, moves, sent, broadcasts } = services;
 
   await check('xl-a: raden är en lektion utan mall, märkt; klassen, vårdnadshavaren och lärarna får besked och e-post med anledningen', async () => {
     const s = await smallSchool(services, 'a');
@@ -413,13 +417,61 @@ async function scenarios(services: Services): Promise<void> {
     await extras.remove(added.id, s.admin);
     assert.equal(await owner.lessonPupilMove.count({ where: { schoolId: s.S } }), 0);
   });
+
+  await check('xl-m: den som trycker får inget besked, och skärmarna får veta efter tillägg och borttagning', async () => {
+    const s = await smallSchool(services, 'm');
+    // Den som undervisar har en tjänst för läsåret (TE409 annars).
+    await owner.teacherEmployment.create({ data: { schoolId: s.S, userId: s.admin.userId!, academicYearId: s.year.id, employmentPercent: 40 } });
+    await owner.user.update({ where: { id: s.admin.userId! }, data: { teaches: true } });
+    broadcasts.length = 0;
+    const added = await s.add({ teacherId: s.admin.userId!, coTeacherId: s.id['A']! });
+    assert.deepEqual((await s.told()).map((notice) => notice.who), ['A', 'Elev', 'Vard']);
+    // Apparnas utsändning går i en egen transaktion efter svaret.
+    for (let i = 0; i < 40 && !broadcasts.includes(`lesson ${added.id}`); i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual([...broadcasts].sort(), [`board ${s.S} ${dateOf(4, 1)} ${dateOf(4, 1)}`, `lesson ${added.id}`]);
+
+    await owner.notification.deleteMany({ where: { schoolId: s.S } });
+    broadcasts.length = 0;
+    await extras.remove(added.id, s.admin);
+    assert.deepEqual((await s.told()).map((notice) => notice.who), ['A', 'Elev', 'Vard']);
+    assert.ok(broadcasts.includes(`board ${s.S} ${dateOf(4, 1)} ${dateOf(4, 1)}`), broadcasts.join());
+  });
+
+  await check('xl-n: en vårdnadshavare med två barn får veta vilket', async () => {
+    const s = await smallSchool(services, 'n');
+    const sibling = await owner.user.create({ data: { schoolId: s.S, authId: randomUUID(), role: 'STUDENT', firstName: 'Syskon', lastName: 'Extra', email: `syskon-${MARKER}-n@probe.example.com`, studentGroupId: s.groups['7B']! } });
+    await owner.guardianStudent.create({ data: { schoolId: s.S, guardianId: s.guardian.id, studentId: sibling.id } });
+    const added = await s.add();
+    const named = async () => (await s.told()).find((notice) => notice.who === 'Vard')!.meta['children'] as Array<{ id: string }>;
+    assert.deepEqual((await named()).map((child) => child.id), [s.pupil.id]);
+    await owner.notification.deleteMany({ where: { schoolId: s.S } });
+    await extras.remove(added.id, s.admin);
+    assert.deepEqual((await named()).map((child) => child.id), [s.pupil.id]);
+  });
+
+  await check('xl-o: raden på Dagsplaneringen säger också växlingstid och årskursregel om en extra lektion', async () => {
+    const s = await smallSchool(services, 'o');
+    // Direkt efter 7A:s tisdagslektion, lagd innan ramtiden och regeln finns.
+    const added = await s.add({ date: dateOf(2, 1), startTime: '09:00', endTime: '10:00', teacherId: s.id['C']! });
+    assert.deepEqual(await moves.standing(dateOf(2, 1), s.admin), []);
+    await owner.frameTime.create({ data: { schoolId: s.S, minGradeLevel: 7, maxGradeLevel: 9, startTime: clock('07:00'), endTime: clock('17:00'), changeoverMinutes: 10 } });
+    await owner.availabilityConstraint.create({ data: { schoolId: s.S, type: 'UNAVAILABLE', resourceType: 'GRADE_LEVEL', dayOfWeek: 2, startTime: clock('08:00'), endTime: clock('10:00'), minGradeLevel: 7, maxGradeLevel: 7 } });
+    const said = await moves.standing(dateOf(2, 1), s.admin);
+    assert.deepEqual(said.map((row) => [row.lessonId, row.stops.map((stop) => stop.kind).sort()]), [[added.id, ['CHANGEOVER', 'GRADE_RULE']]]);
+  });
 }
 
 async function main(): Promise<void> {
   const owner = new PrismaClient({ adapter: createPgAdapter(required('PROBE_OWNER_URL')) });
   const api = new PrismaService();
   await api.onModuleInit();
-  const realtime = { notifyMasterTimetableChanged: () => undefined, notifyLessonChanged: async () => undefined, notifyLessonsChanged: async () => undefined, notifyCoverBoardChanged: () => undefined };
+  const broadcasts: string[] = [];
+  const realtime = {
+    notifyMasterTimetableChanged: () => undefined,
+    notifyLessonChanged: async (_tx: unknown, lessonId: string) => void broadcasts.push(`lesson ${lessonId}`),
+    notifyLessonsChanged: async () => undefined,
+    notifyCoverBoardChanged: (schoolId: string, from: string, to: string) => void broadcasts.push(`board ${schoolId} ${from} ${to}`),
+  };
   const sent: OutboxEntry[] = [];
   const delivery = { wants: () => true, emailConfigured: () => true, enqueue: async (batch: readonly OutboxEntry[]) => void sent.push(...batch) };
   const notifications = new NotificationsService(api, delivery as never);
@@ -436,6 +488,7 @@ async function main(): Promise<void> {
     publications: new PublicationsService(api, calendar, new TimplanCoverageService(api), new StaffingLoadService(api), notifications, realtime as never, versions),
     reach: new DirectReachService(api),
     sent,
+    broadcasts,
   };
 
   const sweep = async () => {
