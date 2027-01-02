@@ -283,6 +283,10 @@ function sentence(entry: NotificationRow, meta: Record<string, unknown>, t: Noti
       });
     case "SCHEDULE_CHANGED": {
       const subject = str("subjectName");
+      // One lesson added for its date, or taken away again (G6): never "moved".
+      if (meta.change === "ADDED" || meta.change === "REMOVED") {
+        return t(meta.change === "ADDED" ? "extraLessonAdded" : "extraLessonRemoved", { subject, when });
+      }
       // With a time it is one lesson that was moved for the day, said with both times and never as the weekly
       // schedule. An older notice has no time it was moved from; where the two are the same, its length or room changed.
       if (!meta.startsAt) return t("scheduleChanged", { subject });

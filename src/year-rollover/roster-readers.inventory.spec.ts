@@ -611,6 +611,9 @@ describe('the roster-reader inventory', () => {
       //
       // Återinsätt (L2) asks the same judge about a lesson where it stands: the question before the write (standingStops) answers the 409 too. The write itself never does: it
       // catches it and reinstates without saying what stands against the lesson, so it is listed because the walk reaches the fetch and not because it refuses.
+      //
+      // An extra lesson on one date (G6) is held to the judge of a moved lesson, so its preview and its write reach the same fetch and answer R6's 409 for a year two
+      // steps ahead. A day without a published schedule for the class is refused before the judge is asked (EXTRA_LESSON_NOT_PUBLISHED).
       expect(reached.map((entry) => entry.route).sort()).toEqual([
         'AnalysisController.costBasis',
         'AnalysisController.keyFigures',
@@ -624,9 +627,11 @@ describe('the roster-reader inventory', () => {
         'BoardTrayController.lay',
         'BoardTrayController.trayOfYear',
         'CalendarController.publish',
+        'CalendarLessonsController.addExtra',
         'CalendarLessonsController.assignSubstitute',
         'CalendarLessonsController.move',
         'CalendarLessonsController.movedStops',
+        'CalendarLessonsController.previewExtra',
         'CalendarLessonsController.previewMove',
         'CalendarLessonsController.reinstate',
         'CalendarLessonsController.standingStops',

@@ -131,7 +131,7 @@ export class DayMoveService {
   }
 
   /**
-   * The date's moved lessons that something stands against where they are now. A change of the grundschema is asked against the grundschema's own times, so a lesson that stands on
+   * The date's moved lessons, and its extra ones, that something stands against where they are now. A change of the grundschema is asked against the grundschema's own times, so a lesson that stands on
    * another day for its date can be given a teacher or a room that is busy there, and another lesson or a booking can be laid on it: the judge of a move is asked again, of the place
    * the lesson has. The rules that may be passed are not said (Flytta ändå passed them, and the row does not keep that). Writes and locks nothing.
    */
@@ -141,7 +141,8 @@ export class DayMoveService {
       const now = new Date();
       const day = new Date(`${date}T00:00:00.000Z`);
       const moved = await tx.calendarLesson.findMany({
-        where: { schoolId, date: day, status: 'SCHEDULED', movedFromDate: { not: null }, startsAt: { gt: now } },
+        // An extra lesson (G6) too: a later change of the grundschema does not see it either.
+        where: { schoolId, date: day, status: 'SCHEDULED', OR: [{ movedFromDate: { not: null } }, { addedAt: { not: null } }], startsAt: { gt: now } },
         select: { id: true },
         orderBy: DATE_LESSON_ORDER,
       });

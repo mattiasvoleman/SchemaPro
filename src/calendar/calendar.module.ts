@@ -3,6 +3,7 @@ import { CalendarService } from './calendar.service';
 import { CalendarLessonsController } from './calendar-lessons.controller';
 import { CalendarLessonsService } from './calendar-lessons.service';
 import { DayMoveService } from './day-move.service';
+import { ExtraLessonService } from './extra-lesson.service';
 import { MasterLessonsController } from './master-lessons.controller';
 import { MasterLessonsService } from './master-lessons.service';
 import { MassEditController } from './mass-edit.controller';
@@ -32,6 +33,7 @@ import { ScheduleVersionsService } from './schedule-versions.service';
     CalendarService,
     CalendarLessonsService,
     DayMoveService,
+    ExtraLessonService,
     MasterLessonsService,
     LessonSplitService,
     BlockCardSplitService,

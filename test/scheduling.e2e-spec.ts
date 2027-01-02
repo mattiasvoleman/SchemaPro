@@ -1653,6 +1653,77 @@ describe('Scheduling surface (e2e)', () => {
     });
   });
 
+  describe('an extra lesson on one date (G6)', () => {
+    const path = '/api/v1/calendar-lessons';
+    // Thursday 26 March 2099, 14:00 to 15:00 on the school's clock.
+    const wanted = { subjectId: YEAR_ID, studentGroupId: YEAR_ID, teacherId: TEACHER_ID, roomId: null, date: '2099-03-26', startTime: '14:00', endTime: '15:00' };
+
+    it('is for the administrator: a teacher is refused all three routes', async () => {
+      harness.tx['calendarLesson']!['create']!.mockClear();
+      harness.tx['calendarLesson']!['delete']!.mockClear();
+      const teacher = asUser({ role: Role.TEACHER });
+      await request(http()).post(`${path}/preview`).set('x-test-user', teacher).send(wanted).expect(403);
+      await request(http()).post(path).set('x-test-user', teacher).send(wanted).expect(403);
+      await request(http()).delete(`${path}/${LESSON_ID}`).set('x-test-user', teacher).expect(403);
+      expect(harness.tx['calendarLesson']!['create']).not.toHaveBeenCalled();
+      expect(harness.tx['calendarLesson']!['delete']).not.toHaveBeenCalled();
+    });
+
+    it('is Drift’s: an administrator who only reads is refused all three routes', async () => {
+      const reader = asUser({ adminProfile: 'LASARE' } as never);
+      for (const asked of [
+        request(http()).post(`${path}/preview`).set('x-test-user', reader).send(wanted),
+        request(http()).post(path).set('x-test-user', reader).send(wanted),
+        request(http()).delete(`${path}/${LESSON_ID}`).set('x-test-user', reader),
+      ]) {
+        expect((await asked.expect(403)).body).toMatchObject({ code: 'AREA_NOT_YOURS' });
+      }
+    });
+
+    it.each([
+      ['no teacher', { teacherId: undefined }],
+      ['a day that is not one', { date: '2099-02-30' }],
+      ['a time that is not one', { endTime: '25:00' }],
+      ['a room that is not an id', { roomId: 'sal 1' }],
+      ['a room that is not said', { roomId: undefined }],
+      ['a field the routes do not take', { note: 'x' }],
+    ])('400s %s', async (_what, wrong) => {
+      await request(http()).post(`${path}/preview`).set('x-test-user', admin()).send({ ...wanted, ...wrong }).expect(400);
+      await request(http()).post(path).set('x-test-user', admin()).send({ ...wanted, ...wrong }).expect(400);
+    });
+
+    it('400s a reason that is too long and a rule that does not exist', async () => {
+      await request(http()).post(path).set('x-test-user', admin()).send({ ...wanted, reason: 'x'.repeat(501) }).expect(400);
+      await request(http()).post(path).set('x-test-user', admin()).send({ ...wanted, accept: ['TEACHER'] }).expect(400);
+    });
+
+    it.each([
+      ['a Saturday', { date: '2099-03-28' }, 'EXTRA_LESSON_NOT_A_SCHOOL_DAY'],
+      ['an end before the start', { endTime: '13:00' }, 'DAY_MOVE_END_BEFORE_START'],
+    ])('400s %s, and asks nothing of the school', async (_what, wrong, code) => {
+      harness.tx['studentGroup']!['findUnique']!.mockClear();
+      const answer = await request(http()).post(`${path}/preview`).set('x-test-user', admin()).send({ ...wanted, ...wrong }).expect(400);
+      expect(answer.body).toMatchObject({ code });
+      expect(harness.tx['studentGroup']!['findUnique']).not.toHaveBeenCalled();
+    });
+
+    it('400s a class the school does not have', async () => {
+      harness.tx['studentGroup']!['findUnique']!.mockResolvedValue(null);
+      const answer = await request(http()).post(`${path}/preview`).set('x-test-user', admin()).send(wanted).expect(400);
+      expect(answer.body).toMatchObject({ code: 'STUDENT_GROUP_NOT_FOUND' });
+    });
+
+    it('is 404 to take away a lesson the school does not have, and 409 one that was not added', async () => {
+      harness.tx['calendarLesson']!['findUnique']!.mockResolvedValue(null);
+      await request(http()).delete(`${path}/${LESSON_ID}`).set('x-test-user', admin()).expect(404);
+      harness.tx['calendarLesson']!['delete']!.mockClear();
+      harness.tx['calendarLesson']!['findUnique']!.mockResolvedValue({ ...lessonRow(), addedAt: null, movesFrom: [], lessonLogs: [], _count: { attendanceRecords: 0 } });
+      const answer = await request(http()).delete(`${path}/${LESSON_ID}`).set('x-test-user', admin()).expect(409);
+      expect(answer.body).toMatchObject({ code: 'EXTRA_LESSON_NOT_ADDED' });
+      expect(harness.tx['calendarLesson']!['delete']).not.toHaveBeenCalled();
+    });
+  });
+
   describe('a lesson moved for its date', () => {
     // Tuesday 24 March 2099, 10:00 to 11:00 on the school's clock; the move is to Thursday 26 at 14:00.
     const moving = (overrides: Record<string, unknown> = {}) => ({

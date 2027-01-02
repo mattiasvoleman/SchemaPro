@@ -10629,6 +10629,36 @@ Apply the migration before merging: the API of the merge reads the table. The ru
 
 `src/school-menu/school-menu.spec.ts`, `test/school-menu.e2e-spec.ts`, `web/lib/school-menu-paste.test.ts`, `web/lib/school-menu.contract.test.ts`, the card's test beside it (`menu-card.test.tsx`), `web/components/guardian/child-schedule.test.tsx` and, in the app, `mobile/src/services/schoolMenu.test.ts` and the menu's tests in `FamilyWeek.test.tsx` and `ScheduleScreen.test.tsx`. On a real database: section 780 of `scripts/test/rls-owner-checks.sql` (who reads and who writes, the stamp, the rule for a text, PostgREST's roles), with the profile matrix in section 116 of `rls-policies.sql`.
 
+## 89. An extra lesson on one date
+
+Migration `20270511090000_en_extra_lektion_ett_datum`.
+
+### 89.1 The rule
+
+An administrator with Drift adds, from *Dagsplanering*, a lesson that the grundschema does not have, on one date (`POST /api/v1/calendar-lessons/preview`, then `POST /api/v1/calendar-lessons`), and may take it away again (`DELETE /api/v1/calendar-lessons/:id`). It is an ordinary `CalendarLessons` row without a master lesson, marked with `addedAt`: it is attended, logged, covered, moved and cancelled as any other.
+
+- **What is asked.** Subject, class or teaching group, one teacher or two, a room or none, date, start, end and an optional reason. Monday to Friday, in the school year of the class, at a time that has not passed.
+- **What stops it.** What stops a lesson moved for its date: the teachers, the classes and pupils, the room and its bookings and loans, a day off, an availability block, another school of the same huvudman. Ramtid and lunch are passed with *Lägg ändå*. A day that has no published schedule for the class is refused for everyone, since the row is shown the moment it is written.
+- **Two presses** take turns on the day's lock: one lesson is made, and the second press is refused as a clash.
+- **Who is told.** The class, its guardians and the lesson's teachers, except whoever pressed, with an e-mail to those who get the e-mail of a cancelled lesson. The reason is in that e-mail, and the field says so and asks for no names and nothing about anybody's health.
+- **Take away.** Only a lesson added this way, before it starts, without a register, a log or a note to the substitute, and with no request for a substitute waiting. Anything else is cancelled (*Ställ in*). The people are told again, unless it stood cancelled. The SS12000 feed lists it under `/deletedEntities`.
+- **Timplan.** The lesson counts as teaching time once it has been held. The published span of the timplan horizon does not count it, so one lesson far ahead does not move the end of what is published.
+- **Who reads the column.** The PostgREST roles hold `SELECT` on the whole of `CalendarLessons` and no column privileges, so `addedAt` is read with the rest of a row by whoever may read the row (RLS). It says only that the lesson was added.
+
+### 89.2 Order and rollback
+
+Apply the migration before merging: the API of the merge reads the column. The running API does not see it. The migration takes `CalendarLessons` with `NOWAIT` and tries again; after 30 s it stops with nothing changed, then run `prisma migrate resolve --rolled-back 20270511090000_en_extra_lektion_ett_datum` and `migrate deploy` again. Rollback: revert the merge and leave the column; rows already added stay as ordinary lessons.
+
+### 89.3 What is not done
+
+- One date at a time, one class: no series, no several classes, no Saturday or Sunday, no named pupils without a group.
+- Who added the lesson is not kept.
+- An app of the release before says that the lesson has changed, not that it was added or removed.
+
+### 89.4 Tests
+
+`scripts/test/probe-extra-lektion.ts` (a real database: the row and the notices, every refusal, two presses at once, the tombstone, the removal's refusals, the horizon, another school), section 790 of `scripts/test/rls-policies.sql` (who reads and who writes), and the block on an extra lesson in `test/scheduling.e2e-spec.ts`. On the web the tests beside the dialog.
+
 ## 90. A week says when a lesson has a new room
 
 Migration `20270512090000_en_lektion_minns_sin_sal_fore_ett_byte_for_dagen`.

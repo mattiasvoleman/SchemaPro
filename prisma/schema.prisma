@@ -2999,6 +2999,9 @@ model CalendarLesson {
   /// The room the lesson stood in before somebody changed it for the day (A4b, 20270512090000, room-change.ts): null where nobody
   /// did, where there was none, or where that room is gone since.
   roomChangedFromId String?    @db.Uuid
+  /// When the lesson was added for its one date from Dagsplanering (G6, 20270511090000, extra-lesson.service.ts): the only rows
+  /// "Ta bort" takes away. Null for a lesson of the grundschema, an activity's replacement and a lesson whose template is gone.
+  addedAt           DateTime?  @db.Timestamptz(6)
   /// The lesson's teachers when the pass stopped following it (cancelled or given
   /// a vikarie): {lead, co}. NULL: it follows, or was locked before the column.
   teachersWhenLeft Json?
