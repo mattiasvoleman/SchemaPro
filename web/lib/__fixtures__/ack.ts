@@ -94,7 +94,7 @@ export const mineItem = (over: Partial<AckMine> = {}): AckMine => ({
   rule: "ANY",
   authorName: "Anna Lind",
   createdAt: "2026-11-05T08:30:00.000Z",
-  children: [{ id: "p-ada", name: "Ada Berg", ofAge: false }],
+  children: [{ id: "p-ada", name: "Ada Berg", ofAge: false, staffNo: false }],
   ackedAt: null,
   consent: false,
   answer: null,

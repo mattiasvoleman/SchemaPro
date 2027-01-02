@@ -347,6 +347,8 @@ function ConsentAnswer({
   const when = item.answeredAt === null ? null : formatDateTime(item.answeredAt, locale);
   const yes = item.answer === 'YES';
   const grown = allOfAge(item);
+  // The school has written a no about these children after the question, and the person's own answer is a yes.
+  const overridden = yes ? item.children.filter((child) => child.staffNo) : [];
 
   const press = (said: boolean): void => {
     setPressed(said);
@@ -371,10 +373,13 @@ function ConsentAnswer({
       ) : item.closed && !grown ? (
         <Text style={styles.unanswered}>{t('acks.unanswered')}</Text>
       ) : null}
+      {overridden.length > 0 ? (
+        <Text style={styles.rule}>{t('acks.staffNo', { names: overridden.map((child) => child.name).join(', ') })}</Text>
+      ) : null}
       {grown ? (
         <Text style={styles.rule}>{t(item.children.length === 1 ? 'acks.ofAgeAll' : 'acks.ofAgeAllMany')}</Text>
       ) : item.closed ? (
-        <Text style={styles.rule}>{t(yes ? 'acks.closedYes' : 'acks.closedOther')}</Text>
+        <Text style={styles.rule}>{t(yes && overridden.length === 0 ? 'acks.closedYes' : 'acks.closedOther')}</Text>
       ) : item.answer !== null ? (
         <TouchableOpacity
           style={[styles.outline, sending && styles.disabled]}

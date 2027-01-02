@@ -67,7 +67,7 @@ const ack = (id: string, over: Partial<AckMine> = {}): AckMine => ({
   rule: 'ANY',
   authorName: 'Anna Lind',
   createdAt: '2026-10-13T07:00:00.000Z',
-  children: [{ id: 'c-1', name: 'Alva Elev', ofAge: false }],
+  children: [{ id: 'c-1', name: 'Alva Elev', ofAge: false, staffNo: false }],
   ackedAt: null,
   consent: false,
   answer: null,
@@ -186,7 +186,7 @@ afterEach(async () => {
 describe('AcknowledgementsScreen', () => {
   describe('the list', () => {
     it('draws a message with its title, sender and time, its text, the children it is about, the rule and one button', async () => {
-      read([ack('a1', { children: [{ id: 'c-1', name: 'Alva Elev', ofAge: false }, { id: 'c-2', name: 'Bo Elev', ofAge: false }] })]);
+      read([ack('a1', { children: [{ id: 'c-1', name: 'Alva Elev', ofAge: false, staffNo: false }, { id: 'c-2', name: 'Bo Elev', ofAge: false, staffNo: false }] })]);
       tree = await render();
       expect(hasText(tree, sv('acks.title'))).toBe(true);
       expect(hasText(tree, '1 meddelande väntar på din bekräftelse')).toBe(true);
@@ -873,8 +873,8 @@ describe('AcknowledgementsScreen', () => {
       expect(touchable(tree, NO).props.accessibilityLabel).toBe('Jag samtycker inte: Foton på webbplatsen');
     });
 
-    const alva = { id: 'c-1', name: 'Alva Elev', ofAge: true };
-    const bo = { id: 'c-2', name: 'Bo Elev', ofAge: false };
+    const alva = { id: 'c-1', name: 'Alva Elev', ofAge: true, staffNo: false };
+    const bo = { id: 'c-2', name: 'Bo Elev', ofAge: false, staffNo: false };
 
     it('takes no answer when every child in it is of age, says so, and waits for nothing', async () => {
       read([question({ children: [alva] })]);
@@ -919,7 +919,8 @@ describe('AcknowledgementsScreen', () => {
       expect(touchables(tree, CHANGE)).toHaveLength(1);
       expect(hasText(tree, NO)).toBe(false);
       expect(hasText(tree, 'Inget meddelande väntar på dig')).toBe(true);
-      expect(fetchMyAcks).toHaveBeenCalledTimes(1);
+      // The one read after a yes: what the school has written about the child.
+      expect(fetchMyAcks).toHaveBeenCalledTimes(2);
       expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith('Ditt svar är sparat: Foton på webbplatsen');
     });
 
@@ -992,6 +993,40 @@ describe('AcknowledgementsScreen', () => {
       expect(hasText(tree, how)).toBe(true);
       expect(buttons(tree)).toHaveLength(0);
       expect(hasText(tree, 'Inget meddelande väntar på dig')).toBe(true);
+    });
+
+    const noted = (staffNo: boolean) => ({ id: 'c-1', name: 'Alva Elev', ofAge: false, staffNo });
+    const STAFF_NO = 'Skolan har skrivit in ett nej för Alva Elev.';
+
+    it.each([
+      ['a yes', said('YES', { children: [noted(true)] }), true],
+      ['a no', said('NO', { children: [noted(true)] }), false],
+      ['nothing', question({ children: [noted(true)] }), false],
+      ['a yes with no such no', said('YES', { children: [noted(false)] }), false],
+    ])('says that the school has written a no about the child beside %s only when the answer is a yes and there is one', async (_name, row, shown) => {
+      read([row]);
+      tree = await render();
+      expect(hasText(tree, STAFF_NO)).toBe(shown);
+    });
+
+    it('says the no as soon as the yes is in: the message is read again, since the answer to the press says nothing of it', async () => {
+      read([question({ children: [noted(false)] })]);
+      tree = await render();
+      // The read after the press answers with the card as it was before it, but for the child: the answer given stands.
+      read([question({ children: [noted(true)] })]);
+      await press(touchable(tree, YES));
+      await settle();
+      expect(hasText(tree, STAFF_NO)).toBe(true);
+      expect(hasText(tree, 'Du samtycker, svarat tis 13 okt 08:00')).toBe(true);
+      expect(fetchMyAcks).toHaveBeenCalledTimes(2);
+    });
+
+    it('sends the reader of an ended question with a no from the school to the school for any change', async () => {
+      read([said('YES', { closed: true, children: [noted(true)] })]);
+      tree = await render();
+      expect(hasText(tree, STAFF_NO)).toBe(true);
+      expect(hasText(tree, 'Frågan är avslutad. Kontakta skolan om du vill ändra något.')).toBe(true);
+      expect(hasText(tree, 'Frågan är avslutad. Kontakta skolan om du vill ta tillbaka ditt samtycke.')).toBe(false);
     });
 
     it('lets a read that began after the answer have the last word', async () => {

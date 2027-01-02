@@ -98,7 +98,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   [CONSENT_ASK_NOT_NEW]: 'Förfrågan är inte ny, så den går inte att koppla till listan. Fråga vårdnadshavarna på nytt från listan.',
   [CHECKLIST_INSTRUCTOR_IS_NOT_STAFF]: 'Den som gav instruktionen måste vara personal vid skolan.',
   [CHECKLIST_REASON_NEEDED]: 'Skriv varför bocken upphävs (högst 300 tecken).',
-  [CONSENT_LIST_CLOSED]: 'Listan är avslutad. Det går inte att skriva mer i den.',
+  [CONSENT_LIST_CLOSED]: 'Listan är avslutad. Där går bara att återkalla ett samtycke.',
   [CONSENT_LIST_EXISTS]: 'Klassen har redan en öppen lista med det namnet.',
   [CONSENT_NOT_A_CLASS]: 'Klassen finns inte i skolan.',
   [CONSENT_NOT_YOUR_CLASS]: 'Du kan bara göra samtyckeslistor för klasser du är mentor för.',

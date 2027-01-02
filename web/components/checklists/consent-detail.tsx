@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, ChevronDown, ChevronRight, ClipboardCheck, Printer } from "lucide-react";
 import { ApiError } from "@/lib/api";
@@ -81,6 +81,8 @@ export function ConsentDetailView({
   const [picked, setPicked] = useState<string[]>([]);
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const [done, setDone] = useState<string | null>(null);
+  /** The pupil whose consent was just taken back from their row: the button pressed goes with the next read. */
+  const [withdrawnFor, setWithdrawnFor] = useState<string | null>(null);
   const detail = query.data;
   const rows: readonly ConsentRow[] = detail?.rows ?? [];
   const chosen = stillWritable(picked, rows);
@@ -91,6 +93,14 @@ export function ConsentDetailView({
   // Guardians are asked about the pupils who are not of age; the gateway leaves the others out of the ask.
   const askable = askableIds(rows, chosen);
   const askableUnanswered = askableIds(rows, unanswered);
+
+  // The focus goes to the pupil's name when the button that had it is gone, and not to the top of the page.
+  const buttonGone = withdrawnFor !== null && !rows.some((row) => row.studentId === withdrawnFor && row.canWithdraw);
+  useEffect(() => {
+    if (!buttonGone) return;
+    setWithdrawnFor(null);
+    if (document.activeElement === null || document.activeElement === document.body) document.getElementById(`consent-pupil-${withdrawnFor}`)?.focus();
+  }, [buttonGone, withdrawnFor]);
 
   const say = (message: string) => {
     setDone(message);
@@ -147,6 +157,20 @@ export function ConsentDetailView({
     const stale = query.isError ? <LoadError variant="inline" title={t("detail.loadFailed")} hint={tCommon("refetchFailedHint")} /> : null;
     const mayWrite = !readOnly && !closed && writable.length > 0;
     const select = mayWrite;
+
+    // A consent that stands can be taken back for a pupil the list takes no other answer for: an ended list, a pupil who has left.
+    const withdraw = (row: ConsentRow) =>
+      dialogs.open({
+        kind: "entry",
+        listId: id,
+        entryKind: "WITHDRAWN",
+        studentIds: [row.studentId],
+        appNoes: [],
+        onDone: (written) => {
+          say(t("detail.written.WITHDRAWN", { count: written }));
+          setWithdrawnFor(row.studentId);
+        },
+      });
 
     const openEntry = (entryKind: ConsentKind) =>
       dialogs.open({
@@ -318,6 +342,7 @@ export function ConsentDetailView({
                         <TableCell className="align-top">
                           <button
                             type="button"
+                            id={`consent-pupil-${row.studentId}`}
                             className="rounded-sm text-left font-medium underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             aria-label={t("roster.openCard", { name: row.name })}
                             onClick={() => dialogs.open({ kind: "card", studentId: row.studentId, name: row.name })}
@@ -342,6 +367,11 @@ export function ConsentDetailView({
                           <StateCell row={row} />
                         </TableCell>
                         <TableCell className="text-right align-top">
+                          {row.canWithdraw && !row.canWrite && !readOnly ? (
+                            <Button type="button" variant="outline" size="sm" data-writes="DRIFT" aria-label={t("detail.withdrawNamed", { name: row.name })} onClick={() => withdraw(row)}>
+                              {t("entry.title.WITHDRAWN")}
+                            </Button>
+                          ) : null}
                           {row.history.length > 0 ? (
                             <Button
                               type="button"

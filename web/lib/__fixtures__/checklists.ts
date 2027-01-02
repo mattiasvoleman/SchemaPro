@@ -129,6 +129,7 @@ export const consentRow = (id: string, name: string, over: Partial<ConsentRow> =
   history: [],
   ask: null,
   canWrite: true,
+  canWithdraw: false,
   ofAge: false,
   guardianNoOn: null,
   ...over,
@@ -139,7 +140,7 @@ const withdrawnBo = entry({ id: "e-3", kind: "WITHDRAWN", givenOn: "2026-10-04",
 const grantedBo = entry({ id: "e-2", givenOn: "2026-09-20", givenBy: "Bos pappa", recordedAt: "2026-09-21T08:00:00.000Z", note: "På blanketten" });
 
 export const CONSENT_ROWS: ConsentRow[] = [
-  consentRow("p-ada", "Ada Berg", { state: "GRANTED", entry: grantedAda, history: [grantedAda] }),
+  consentRow("p-ada", "Ada Berg", { state: "GRANTED", entry: grantedAda, history: [grantedAda], canWithdraw: true }),
   consentRow("p-bo", "Bo Ek", { state: "WITHDRAWN", entry: withdrawnBo, history: [withdrawnBo, grantedBo] }),
   consentRow("p-cia", "Cia Lund", { state: "ASKED", ask: ask(), canWrite: true }),
   consentRow("p-dan", "Dan Dal", {
@@ -151,6 +152,7 @@ export const CONSENT_ROWS: ConsentRow[] = [
     state: "GRANTED",
     entry: entry({ id: "e-5", source: "KVITTENS", givenOn: "2026-10-06", givenBy: null, recordedByName: null }),
     history: [entry({ id: "e-5", source: "KVITTENS", givenOn: "2026-10-06", givenBy: null, recordedByName: null })],
+    canWithdraw: true,
   }),
   consentRow("p-fia", "Fia Ström", { state: "MISSING", inClass: false, className: "7B" }),
   consentRow("p-gun", "Gun Ö", { state: "MISSING" }),
@@ -210,9 +212,9 @@ export const card = (over: Partial<PupilCard> = {}): PupilCard => ({
     },
   ],
   consents: [
-    { listId: "l-1", title: "Fotografering HT 2026", className: "7A", closed: false, state: "GRANTED", entry: entry() },
-    { listId: "l-0", title: "Utflykt VT 2026", className: "6A", closed: true, state: "ASKED", entry: entry({ kind: "WITHDRAWN", givenOn: "2026-03-01" }) },
-    { listId: "l-9", title: "Publicering", className: "7A", closed: false, state: "MISSING", entry: null },
+    { listId: "l-1", title: "Fotografering HT 2026", className: "7A", closed: false, state: "GRANTED", entry: entry(), canWithdraw: true },
+    { listId: "l-0", title: "Utflykt VT 2026", className: "6A", closed: true, state: "ASKED", entry: entry({ kind: "WITHDRAWN", givenOn: "2026-03-01" }), canWithdraw: false },
+    { listId: "l-9", title: "Publicering", className: "7A", closed: false, state: "MISSING", entry: null, canWithdraw: false },
   ],
   ...over,
 });

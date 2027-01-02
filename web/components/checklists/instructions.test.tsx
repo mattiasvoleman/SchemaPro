@@ -640,10 +640,13 @@ describe("a pupil's card", () => {
     const user = await open();
     const dialog = await openCard(user);
     await user.click(await within(dialog).findByRole("button", { name: `Upphäv bocken för Ada Berg, ${day("2026-10-03")}` }));
+    // The step has the focus, and back on the card the tick it was about has it.
+    expect(within(dialog).getByRole("group", { name: "Upphäv bocken" })).toHaveFocus();
     await user.type(within(dialog).getByLabelText("Varför upphävs bocken?"), "Fel elev");
     await user.click(within(dialog).getByRole("button", { name: "Upphäv bocken" }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(`${BASE}/proofs/pr-1/void`, { reason: "Fel elev" }));
     expect(await within(dialog).findByRole("region", { name: "Instruktionsbevis" })).toBeInTheDocument();
+    expect(document.getElementById("card-proof-pr-1")).toHaveFocus();
   });
 
   it("goes back to the card from the void step on Avbryt", async () => {

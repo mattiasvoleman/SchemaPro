@@ -245,6 +245,8 @@ export interface ConsentRow {
   ask: ConsentAskView | null;
   /** The reader may write an answer for this pupil (their mentee; an administrator under Drift: all). */
   canWrite: boolean;
+  /** The latest answer is a consent the reader may take back, also on an ended list and for a pupil who has left. */
+  canWithdraw: boolean;
   /** Of age: the pupil answers for themself and the guardians are not asked. Said only to a reader who may write the answer. */
   ofAge: boolean;
   /** The day of a guardian's no in Rastra that still stands, whatever row decides the state; said only to a reader who may write the answer. */
@@ -306,6 +308,7 @@ export interface PupilConsent {
   closed: boolean;
   state: ConsentState;
   entry: ConsentEntryView | null;
+  canWithdraw: boolean;
 }
 
 export interface PupilCard {

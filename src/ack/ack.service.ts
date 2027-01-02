@@ -494,6 +494,14 @@ export class AckService {
       const adults = new Set(
         listOpen.size === 0 ? [] : (await tx.$queryRaw<Array<{ ids: string[] | null }>>`SELECT app.current_guardian_adult_child_ids()::text[] AS "ids"`)[0]?.ids,
       );
+      // The children about whom a no that staff wrote after the question stands, as "request:pupil".
+      const staffNoes = new Set(
+        listOpen.size === 0
+          ? []
+          : (await tx.$queryRaw<Array<{ request_id: string; student_id: string }>>`SELECT request_id, student_id FROM app.ack_consent_staff_noes()`).map(
+              (row) => `${row.request_id}:${row.student_id}`,
+            ),
+      );
       return {
         items: requests.flatMap((request) => {
           if (request.receipts.length === 0) return [];
@@ -518,6 +526,8 @@ export class AckService {
                 id: receipt.studentId,
                 name: fullName(receipt.student),
                 ofAge: consent && adults.has(receipt.studentId),
+                // Only beside a yes of the guardian's own, which is where the card says it.
+                staffNo: consent && answer === 'YES' && staffNoes.has(`${request.id}:${receipt.studentId}`),
               })),
               ackedAt: at === null ? null : new Date(at).toISOString(),
               consent,

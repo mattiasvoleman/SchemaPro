@@ -47,7 +47,7 @@ const ack = (id: string, createdAt: string, over: Partial<AckMine> = {}): AckMin
   rule: 'ANY',
   authorName: 'Anna Lind',
   createdAt,
-  children: [{ id: 'c-1', name: 'Alva Elev', ofAge: false }],
+  children: [{ id: 'c-1', name: 'Alva Elev', ofAge: false, staffNo: false }],
   ackedAt: null,
   consent: false,
   answer: null,
@@ -97,14 +97,14 @@ describe('fetchMyAcks', () => {
     expect(fetchMock.mock.calls[0][0]).toBe(`${BASE}/mine?after=x%26limit%3D100`);
   });
 
-  it('reads a child the gateway says nothing about as not of age', async () => {
+  it('reads a child the gateway says nothing about as not of age, with no such no', async () => {
     const row = ack('a-1', '2026-11-02T08:00:00.000Z', { consent: true });
-    const items = [{ ...row, children: [{ id: 'c-1', name: 'Alva Elev' }, { id: 'c-2', name: 'Bo Elev', ofAge: true }] }];
+    const items = [{ ...row, children: [{ id: 'c-1', name: 'Alva Elev' }, { id: 'c-2', name: 'Bo Elev', ofAge: true, staffNo: true }] }];
     fetchMock.mockResolvedValue(answer(200, { items, next: null }));
     const page = await fetchMyAcks();
     expect(page.items[0]?.children).toEqual([
-      { id: 'c-1', name: 'Alva Elev', ofAge: false },
-      { id: 'c-2', name: 'Bo Elev', ofAge: true },
+      { id: 'c-1', name: 'Alva Elev', ofAge: false, staffNo: false },
+      { id: 'c-2', name: 'Bo Elev', ofAge: true, staffNo: true },
     ]);
   });
 
@@ -359,8 +359,8 @@ describe('the list', () => {
   });
 
   it('counts no consent question whose children are all of age, and every other message about them', () => {
-    const grown = [{ id: 'c-1', name: 'Alva Elev', ofAge: true }];
-    const young = { id: 'c-2', name: 'Bo Elev', ofAge: false };
+    const grown = [{ id: 'c-1', name: 'Alva Elev', ofAge: true, staffNo: false }];
+    const young = { id: 'c-2', name: 'Bo Elev', ofAge: false, staffNo: false };
     expect(waitingCount([ack('a', '2026-11-01T08:00:00.000Z', { consent: true, children: grown })])).toBe(0);
     expect(waitingCount([ack('a', '2026-11-01T08:00:00.000Z', { consent: true, children: [...grown, young] })])).toBe(1);
     expect(waitingCount([ack('a', '2026-11-01T08:00:00.000Z', { children: grown })])).toBe(1);

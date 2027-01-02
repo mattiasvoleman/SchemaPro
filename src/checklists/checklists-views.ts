@@ -110,6 +110,11 @@ export interface ConsentRow {
   ask: ConsentAskView | null;
   /** The caller may write an answer for this pupil (their mentee; an administrator under Drift: all). */
   canWrite: boolean;
+  /**
+   * The latest answer that counts is a consent and the caller may write for this pupil, so Återkallat can be written for them,
+   * also on an ended list and for a pupil who has left.
+   */
+  canWithdraw: boolean;
   /** Of age, so the pupil answers for themself and the guardians are not asked; said only to a caller who may write the answer. */
   ofAge: boolean;
   /** The day of a guardian's no in Rastra that still stands, whatever row decides the state; said only to a caller who may write the answer. */
@@ -159,7 +164,7 @@ export interface PupilCard {
   student: { id: string; name: string; className: string | null };
   /** Every proof, voided ones too, with why. */
   proofs: Array<ProofView & { templateId: string; templateTitle: string; subjectName: string | null; voidedAt: string | null; voidedByName: string | null; voidReason: string | null }>;
-  consents: Array<{ listId: string; title: string; className: string; closed: boolean; state: ConsentState; entry: ConsentEntryView | null }>;
+  consents: Array<{ listId: string; title: string; className: string; closed: boolean; state: ConsentState; entry: ConsentEntryView | null; canWithdraw: boolean }>;
 }
 
 export interface ChecklistSettings {

@@ -46409,7 +46409,7 @@ DECLARE
   api_may constant text[] := ARRAY[
     'app.ack_enabled()', 'app.ack_remind_after_days()', 'app.ack_mentee_ids()', 'app.ack_asks_open(uuid, uuid)', 'app.ack_is_author(uuid)',
     'app.ack_my_request_ids()', 'app.ack_mentee_request_ids()', 'app.ack_authored_request_ids()', 'app.ack_status(uuid[])',
-    'app.ack_open_pairs(uuid)', 'app.ack_confirm(uuid, boolean)', 'app.ack_decline(uuid)', 'app.ack_consent_asks()', 'app.ack_remind_queue(integer)', 'app.ack_remind_request(uuid)',
+    'app.ack_open_pairs(uuid)', 'app.ack_confirm(uuid, boolean)', 'app.ack_decline(uuid)', 'app.ack_consent_asks()', 'app.ack_consent_staff_noes()', 'app.ack_remind_queue(integer)', 'app.ack_remind_request(uuid)',
     'app.ack_stop_reminder(uuid)', 'app.ack_reminder_mirrored(uuid)', 'app.ack_usage(integer)', 'app.ack_reminder_waits(uuid)',
     'app.ack_reminder_due(uuid)'];
   def record;
@@ -46454,9 +46454,9 @@ BEGIN
     END LOOP;
   END LOOP;
 
-  -- Functions: the owner's six are nobody's; the API's role runs the rest; no other role runs any. Twenty-four in all
+  -- Functions: the owner's six are nobody's; the API's role runs the rest; no other role runs any. Twenty-five in all
   -- (20270119090000 added the delivery's mark, the usage, and the one place the limits' numbers are written;
-  -- 20270514091000 the no and the consent questions).
+  -- 20270514091000 the no and the consent questions; 20270516090000 the school's noes on a guardian's card).
   IF (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'app' AND p.proname LIKE 'ack\_%') <> cardinality(owner_only || api_may) THEN
     RAISE EXCEPTION 'kvittens 374: the app schema has % ack_ functions, not the %', (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'app' AND p.proname LIKE 'ack\_%'), cardinality(owner_only || api_may);
   END IF;
@@ -54288,7 +54288,7 @@ BEGIN
   PERFORM app.checklist_void_proof(proof, 'Expeditionen rättar');
   IF (SELECT "voidedById" FROM "InstructionProofs" WHERE id = proof) <> pg_temp.clf('expedition') THEN RAISE EXCEPTION 'checklistor 432: the administrator who voided is not named'; END IF;
 
-  -- Closing a list: its maker, or an administrator by Drift. Nothing is written to a closed list.
+  -- Closing a list: its maker, or an administrator by Drift. A closed list takes no answer but the withdrawal of a consent that stands (section 840).
   PERFORM pg_temp.cl_as('t2');
   INSERT INTO "ConsentLists" ("schoolId", "studentGroupId", title, body) VALUES (school, pg_temp.clf('c7a'), 'Utflykt', 'Text');
   SELECT * INTO l FROM "ConsentLists" WHERE title = 'Utflykt';
@@ -54307,7 +54307,7 @@ BEGIN
   IF (SELECT "closedAt" FROM "ConsentLists" WHERE id = l.id) IS DISTINCT FROM was THEN RAISE EXCEPTION 'checklistor 432: a closed list does not say when'; END IF;
   PERFORM pg_temp.cl_as('full');
   IF app.checklist_close_list(l.id) IS DISTINCT FROM was THEN RAISE EXCEPTION 'checklistor 432: closing twice answered another time'; END IF;
-  PERFORM pg_temp.cl_refuses(format($q$INSERT INTO "ConsentEntries" ("schoolId", "listId", "studentId", kind, "givenOn") VALUES (%L, %L, %L, 'WITHDRAWN', current_date)$q$, school, l.id, pg_temp.clf('p1')),
+  PERFORM pg_temp.cl_refuses(format($q$INSERT INTO "ConsentEntries" ("schoolId", "listId", "studentId", kind, "givenOn") VALUES (%L, %L, %L, 'DECLINED', current_date)$q$, school, l.id, pg_temp.clf('p1')),
                              'CL409', 'an answer on a closed list');
   -- What was written stays readable, and the name is free again for a new list of the class.
   PERFORM pg_temp.cl_expect('432 the answers of a closed list are kept', (SELECT count(*)::text FROM "ConsentEntries" WHERE "listId" = l.id), '1');
@@ -61369,6 +61369,7 @@ INSERT INTO tl_want SELECT 'F', v.name, v.owner FROM (VALUES
     ('app.class_teacher_change_guard()', 'ADMIN_TOO'),
     ('app.class_teacher_master_refusal_in(p_school uuid, p_teacher uuid, p_class uuid, p_master uuid)', 'OUT'),
     ('app.coming_exams(p_from date, p_to date)', 'ADMIN_TOO'),
+    ('app.consent_entries_stamp()', 'ADMIN_TOO'),
     ('app.consent_noes_standing(p_list uuid)', 'ADMIN_TOO'),
     ('app.consent_pupils_of_age(p_list uuid)', 'ADMIN_TOO'),
     ('app.cover_confirm(p_lesson uuid)', 'OUT'),
@@ -76100,5 +76101,260 @@ BEGIN
   PERFORM app.ack_confirm(plain);
   PERFORM pg_temp.cl_as('full');
   PERFORM pg_temp.cl_expect('830 nobody is due when all have confirmed', app.ack_reminder_due(plain)::text, 'false');
+END $$;
+ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Section 840: a consent that stands is taken back after its list has ended and after the pupil has left, and the guardian is told of a
+-- no the school wrote after the question (20270516090000). Fixtures: rls-checklistor-school; 820's and 830's helpers.
+-- ---------------------------------------------------------------------------
+
+-- The children of a question the calling guardian is told of: 'p1,p2'.
+CREATE FUNCTION pg_temp.st_noes(p_request uuid) RETURNS text LANGUAGE sql AS $$
+  SELECT coalesce(string_agg(w.who, ',' ORDER BY w.who), '')
+    FROM (SELECT CASE n.student_id WHEN pg_temp.clf('p1') THEN 'p1' WHEN pg_temp.clf('p2') THEN 'p2' WHEN pg_temp.clf('p3') THEN 'p3' ELSE 'other' END AS who
+            FROM app.ack_consent_staff_noes() n WHERE n.request_id = p_request) w
+$$;
+-- An answer staff write on a list.
+CREATE FUNCTION pg_temp.st_write(p_list uuid, p_pupil text, p_kind text) RETURNS text LANGUAGE sql AS $$
+  SELECT format($q$INSERT INTO "ConsentEntries" ("schoolId", "listId", "studentId", kind, "givenOn") VALUES (%L, %L, %L, %L, current_date)$q$,
+                pg_temp.clf('school'), p_list, pg_temp.clf(p_pupil), p_kind)
+$$;
+
+-- 840, an ended list: a consent that stands is taken back, once, by those who write the pupil's answers; nothing else is written.
+BEGIN;
+SELECT pg_temp.cl_as('full');
+DO $$
+DECLARE
+  req uuid;
+  lst uuid;
+  who text;
+  pupil text;
+BEGIN
+  PERFORM pg_temp.cl_load();
+  req := pg_temp.nj_ask('Avslutad 840', 'p1:g1,p1:g2,p2:g1');
+  lst := current_setting('app.test_nj_list')::uuid;
+  EXECUTE pg_temp.st_write(lst, 'p1', 'GRANTED');
+  EXECUTE pg_temp.st_write(lst, 'p2', 'DECLINED');
+  PERFORM app.checklist_close_list(lst);
+
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM pg_temp.cl_expect('840 told of the no for p2 alone', pg_temp.st_noes(req), 'p2');
+  PERFORM pg_temp.cl_as('full');
+  FOREACH who IN ARRAY ARRAY['GRANTED', 'DECLINED'] LOOP
+    PERFORM pg_temp.cl_expect('840 ' || who || ' on an ended list', pg_temp.ma_refusal(pg_temp.st_write(lst, 'p1', who)), 'CL409 CONSENT_LIST_CLOSED');
+  END LOOP;
+  PERFORM pg_temp.cl_expect('840 a withdrawal of a no', pg_temp.ma_refusal(pg_temp.st_write(lst, 'p2', 'WITHDRAWN')), 'CL409 CONSENT_LIST_CLOSED');
+  PERFORM pg_temp.cl_expect('840 a withdrawal where nothing is written', pg_temp.ma_refusal(pg_temp.st_write(lst, 'p4', 'WITHDRAWN')), 'CL409 CONSENT_LIST_CLOSED');
+  -- Several at once: all or nothing.
+  PERFORM pg_temp.cl_expect('840 two at once, one with no consent that stands',
+    pg_temp.ma_refusal(format($q$INSERT INTO "ConsentEntries" ("schoolId", "listId", "studentId", kind, "givenOn")
+                                 SELECT %L, %L, pupil, 'WITHDRAWN'::"ConsentEntryKind", current_date FROM unnest(ARRAY[%L, %L]::uuid[]) AS pupil$q$,
+                              pg_temp.clf('school'), lst, pg_temp.clf('p1'), pg_temp.clf('p2'))),
+    'CL409 CONSENT_LIST_CLOSED');
+  PERFORM pg_temp.cl_expect('840 and nothing of it is written', pg_temp.nj_rows(lst, 'p1'), 'GRANTED/REGISTERED');
+  -- The exemption is for those who write the pupil's answers. Everyone else is answered the same whether a consent stands (p1),
+  -- a no does (p2) or nothing is written (p4).
+  FOREACH who IN ARRAY ARRAY['t1', 't3', 'lasare', 'g1', 'p1', 'annan-admin'] LOOP
+    PERFORM pg_temp.cl_as(who);
+    FOREACH pupil IN ARRAY ARRAY['p1', 'p2', 'p4'] LOOP
+      PERFORM pg_temp.cl_expect('840 ' || who || ' withdrawing for ' || pupil || ' on an ended list',
+        pg_temp.ma_refusal(pg_temp.st_write(lst, pupil, 'WITHDRAWN')), 'CL409 CONSENT_LIST_CLOSED');
+    END LOOP;
+  END LOOP;
+  PERFORM pg_temp.cl_as('t2');
+  EXECUTE pg_temp.st_write(lst, 'p1', 'WITHDRAWN');
+  PERFORM pg_temp.cl_expect('840 once', pg_temp.ma_refusal(pg_temp.st_write(lst, 'p1', 'WITHDRAWN')), 'CL409 CONSENT_LIST_CLOSED');
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('840 the withdrawal is the answer', pg_temp.nj_rows(lst, 'p1'), 'GRANTED/REGISTERED,WITHDRAWN/REGISTERED');
+  PERFORM pg_temp.cl_expect('840 and the administrator is told of no no', pg_temp.st_noes(req), '');
+  FOREACH who IN ARRAY ARRAY['t2', 'lasare', 'p1', 'annan-admin'] LOOP
+    PERFORM pg_temp.cl_as(who);
+    PERFORM pg_temp.cl_expect('840 ' || who || ' is told of no no', pg_temp.st_noes(req), '');
+  END LOOP;
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM pg_temp.cl_expect('840 g1 is told of both children', pg_temp.st_noes(req), 'p1,p2');
+  PERFORM pg_temp.cl_as('g2');
+  PERFORM pg_temp.cl_expect('840 g2, asked about p1 alone, of p1 alone', pg_temp.st_noes(req), 'p1');
+  PERFORM pg_temp.cl_as('g3');
+  PERFORM pg_temp.cl_expect('840 a guardian of nobody asked is told of nothing', pg_temp.st_noes(req), '');
+  -- Of age: the pupil answers for themself and the card says nothing of the school's answer.
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.ma_day('p1', 0);
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM pg_temp.cl_expect('840 nothing of a pupil of age', pg_temp.st_noes(req), 'p2');
+END $$;
+ROLLBACK;
+
+-- 840, which noes the card tells of: one written after the question, which no later yes has replaced, and whatever another guardian says.
+BEGIN;
+SELECT pg_temp.cl_as('full');
+DO $$
+DECLARE
+  school uuid;
+  req uuid;
+  second uuid;
+  lst uuid;
+BEGIN
+  PERFORM pg_temp.cl_load();
+  school := pg_temp.clf('school');
+  req := pg_temp.nj_ask('Öppen 840', 'p1:g1,p1:g2');
+  lst := current_setting('app.test_nj_list')::uuid;
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_confirm(req);
+  PERFORM pg_temp.cl_expect('840 no no yet', pg_temp.st_noes(req), '');
+  PERFORM pg_temp.cl_as('full');
+  EXECUTE pg_temp.st_write(lst, 'p1', 'DECLINED');
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM pg_temp.cl_expect('840 a no after the question', pg_temp.st_noes(req), 'p1');
+
+  -- A question asked after the no says nothing of it, and the other guardian's no to it changes nothing on the first card.
+  PERFORM pg_temp.cl_as('full');
+  second := gen_random_uuid();
+  INSERT INTO "AckRequests" (id, "schoolId", title, body, rule) VALUES (second, school, 'Samtycke: Öppen igen 840', 'Text', 'ALL');
+  INSERT INTO "AckReceipts" ("requestId", "schoolId", "studentId", "guardianId")
+  VALUES (second, school, pg_temp.clf('p1'), pg_temp.clf('g1')), (second, school, pg_temp.clf('p1'), pg_temp.clf('g2'));
+  INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (second, school, lst);
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM pg_temp.cl_expect('840 asked after the no', pg_temp.st_noes(second), '');
+  PERFORM pg_temp.cl_as('g2');
+  PERFORM app.ack_decline(second);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('840 the other guardian''s no is the latest row', pg_temp.nj_rows(lst, 'p1'), 'DECLINED/REGISTERED,DECLINED/KVITTENS');
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM pg_temp.cl_expect('840 and the first card says the same', pg_temp.st_noes(req), 'p1');
+  PERFORM pg_temp.cl_expect('840 the second still nothing', pg_temp.st_noes(second), '');
+
+  PERFORM pg_temp.cl_as('full');
+  EXECUTE pg_temp.st_write(lst, 'p1', 'GRANTED');
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM pg_temp.cl_expect('840 a yes written since replaces it', pg_temp.st_noes(req), '');
+  PERFORM pg_temp.cl_as('full');
+  EXECUTE pg_temp.st_write(lst, 'p1', 'WITHDRAWN');
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM pg_temp.cl_expect('840 and a withdrawal is a no again', pg_temp.st_noes(req), 'p1');
+  PERFORM pg_temp.cl_as('full');
+  DELETE FROM "GuardianStudents" WHERE "guardianId" = pg_temp.clf('g1') AND "studentId" = pg_temp.clf('p1');
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM pg_temp.cl_expect('840 nothing once the link is gone', pg_temp.st_noes(req), '');
+  PERFORM pg_temp.cl_as('full');
+  INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES (school, pg_temp.clf('g1'), pg_temp.clf('p1'));
+
+  -- The school's no, its yes and then the other guardian's no: the school's latest word is the yes, and nothing is said.
+  req := pg_temp.nj_ask('Ja efter nej 840', 'p1:g1,p1:g2');
+  lst := current_setting('app.test_nj_list')::uuid;
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_confirm(req);
+  PERFORM pg_temp.cl_as('full');
+  EXECUTE pg_temp.st_write(lst, 'p1', 'DECLINED');
+  EXECUTE pg_temp.st_write(lst, 'p1', 'GRANTED');
+  PERFORM pg_temp.cl_as('g2');
+  PERFORM app.ack_decline(req);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('840 the other guardian''s no is written over the school''s yes', pg_temp.nj_rows(lst, 'p1'),
+    'DECLINED/REGISTERED,GRANTED/REGISTERED,WITHDRAWN/KVITTENS');
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM pg_temp.cl_expect('840 the school''s yes is not undone by it', pg_temp.st_noes(req), '');
+END $$;
+ROLLBACK;
+
+-- 840, a pupil who has left: Drift takes a consent that stands back, and writes nothing else; no mentor is left to.
+BEGIN;
+SELECT pg_temp.cl_as('full');
+DO $$
+DECLARE
+  req uuid;
+  lst uuid;
+  ended uuid := gen_random_uuid();
+  who text;
+  pupil text;
+BEGIN
+  PERFORM pg_temp.cl_load();
+  req := pg_temp.nj_ask('Slutat 840', 'p1:g1');
+  lst := current_setting('app.test_nj_list')::uuid;
+  EXECUTE pg_temp.st_write(lst, 'p1', 'GRANTED');
+  INSERT INTO "ConsentLists" (id, "schoolId", "studentGroupId", title, body)
+  VALUES (ended, pg_temp.clf('school'), pg_temp.clf('c7a'), 'Slutat och avslutad 840', 'Text');
+  EXECUTE pg_temp.st_write(ended, 'p1', 'GRANTED');
+  PERFORM app.checklist_close_list(ended);
+  UPDATE "Users" SET "isActive" = false WHERE id IN (pg_temp.clf('p1'), pg_temp.clf('p2'));
+
+  -- A consent stands for p1 and nothing is written about p2, and those who do not write their answers, their former mentor
+  -- among them, are told neither.
+  FOREACH who IN ARRAY ARRAY['t1', 't2', 'lasare', 'g1'] LOOP
+    PERFORM pg_temp.cl_as(who);
+    FOREACH pupil IN ARRAY ARRAY['p1', 'p2'] LOOP
+      PERFORM pg_temp.cl_expect('840 ' || who || ' withdrawing for ' || pupil || ', who has left',
+        pg_temp.ma_refusal(pg_temp.st_write(lst, pupil, 'WITHDRAWN')), 'CL422 CHECKLIST_NOT_A_PUPIL');
+      PERFORM pg_temp.cl_expect('840 ' || who || ' withdrawing for ' || pupil || ', who has left, on an ended list',
+        pg_temp.ma_refusal(pg_temp.st_write(ended, pupil, 'WITHDRAWN')), 'CL409 CONSENT_LIST_CLOSED');
+    END LOOP;
+  END LOOP;
+  PERFORM pg_temp.cl_as('full');
+
+  PERFORM pg_temp.cl_expect('840 a yes about a pupil who has left', pg_temp.ma_refusal(pg_temp.st_write(lst, 'p1', 'GRANTED')), 'CL422 CHECKLIST_NOT_A_PUPIL');
+  PERFORM pg_temp.cl_expect('840 a no', pg_temp.ma_refusal(pg_temp.st_write(lst, 'p1', 'DECLINED')), 'CL422 CHECKLIST_NOT_A_PUPIL');
+  EXECUTE pg_temp.st_write(lst, 'p1', 'WITHDRAWN');
+  EXECUTE pg_temp.st_write(ended, 'p1', 'WITHDRAWN');
+  PERFORM pg_temp.cl_expect('840 the withdrawal on an ended list of a pupil who has left', pg_temp.nj_rows(ended, 'p1'), 'GRANTED/REGISTERED,WITHDRAWN/REGISTERED');
+  PERFORM pg_temp.cl_expect('840 the withdrawal of a pupil who has left', pg_temp.nj_rows(lst, 'p1'), 'GRANTED/REGISTERED,WITHDRAWN/REGISTERED');
+  PERFORM pg_temp.cl_expect('840 once only', pg_temp.ma_refusal(pg_temp.st_write(lst, 'p1', 'WITHDRAWN')), 'CL422 CHECKLIST_NOT_A_PUPIL');
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM pg_temp.cl_expect('840 the card of a pupil who has left says nothing', pg_temp.st_noes(req), '');
+END $$;
+ROLLBACK;
+
+-- 840, a no of the app that has been taken back, the guardians' consent written after the school's no, and a no on another list.
+BEGIN;
+SELECT pg_temp.cl_as('full');
+DO $$
+DECLARE
+  req uuid;
+  lst uuid;
+  again uuid := gen_random_uuid();
+  other uuid := gen_random_uuid();
+BEGIN
+  PERFORM pg_temp.cl_load();
+  req := pg_temp.nj_ask('Taget tillbaka 840', 'p1:g1,p1:g2');
+  lst := current_setting('app.test_nj_list')::uuid;
+  EXECUTE pg_temp.st_write(lst, 'p1', 'GRANTED');
+  PERFORM pg_temp.cl_as('g2');
+  PERFORM app.ack_decline(req);
+  PERFORM app.ack_confirm(req, true);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM app.checklist_close_list(lst);
+  PERFORM pg_temp.cl_expect('840 a no of the app that has been taken back',
+    pg_temp.ma_refusal(pg_temp.st_write(lst, 'p1', 'WITHDRAWN')), 'none');
+
+  req := pg_temp.nj_ask('Bådas ja 840', 'p1:g1,p1:g2');
+  lst := current_setting('app.test_nj_list')::uuid;
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_confirm(req, true);
+  PERFORM pg_temp.cl_as('full');
+  EXECUTE pg_temp.st_write(lst, 'p1', 'DECLINED');
+  INSERT INTO "AckRequests" (id, "schoolId", title, body, rule)
+  VALUES (again, pg_temp.clf('school'), 'Samtycke: igen 840', 'Text', 'ALL');
+  INSERT INTO "AckReceipts" ("requestId", "schoolId", "studentId", "guardianId")
+  VALUES (again, pg_temp.clf('school'), pg_temp.clf('p1'), pg_temp.clf('g1')),
+         (again, pg_temp.clf('school'), pg_temp.clf('p1'), pg_temp.clf('g2'));
+  INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (again, pg_temp.clf('school'), lst);
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_confirm(again, true);
+  PERFORM pg_temp.cl_expect('840 one guardian''s yes to a new question', pg_temp.st_noes(req), 'p1');
+  PERFORM pg_temp.cl_as('g2');
+  PERFORM app.ack_confirm(again, true);
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM pg_temp.cl_expect('840 the consent the guardians gave after the no', pg_temp.st_noes(req), '');
+
+  PERFORM pg_temp.cl_as('full');
+  req := pg_temp.nj_ask('Egen lista 840', 'p1:g1');
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_confirm(req, true);
+  PERFORM pg_temp.cl_as('full');
+  INSERT INTO "ConsentLists" (id, "schoolId", "studentGroupId", title, body)
+  VALUES (other, pg_temp.clf('school'), pg_temp.clf('c7a'), 'Annan lista 840', 'Text');
+  EXECUTE pg_temp.st_write(other, 'p1', 'DECLINED');
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM pg_temp.cl_expect('840 a no on another list', pg_temp.st_noes(req), '');
 END $$;
 ROLLBACK;

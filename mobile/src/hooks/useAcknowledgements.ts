@@ -37,9 +37,14 @@ import { answerAck, confirmAck, fetchMyAcks, isStale, savedAs, type AckMine, typ
  * the row it belongs to, so a read that was already in the air when the person
  * tapped cannot bring the button back. A read that began after the answer came
  * has it already, or something newer (a yes on another device after a no here),
- * and takes the remembered one away. Nothing is read again after an answer: the
- * gateway has just said all there is to say. It is laid over the message
- * wherever it sits, on the first page or the fifth.
+ * and takes the remembered one away. It is laid over the message wherever it
+ * sits, on the first page or the fifth.
+ *
+ * ONE THING IS READ AGAIN AFTER AN ANSWER. Whether the school has written a no
+ * about a child is told beside a yes only, so the gateway's answer to a yes to a
+ * consent question says nothing of it: the message's page is read again and the
+ * message's children are written, nothing else, since another press may have
+ * answered by the time the read is in.
  *
  * NO ANSWER IS NO REFUSAL. When the gateway gives none of its own (the network
  * broke, the time ran out, a 5xx), what was pressed may have been saved. The
@@ -236,6 +241,15 @@ export function useAcknowledgements(): AcknowledgementsState {
     return savedAs(row, yes) ?? { kind: 'LOST' };
   }, []);
 
+  /** The children of a message read again after a yes to a consent question; the answer itself is left as it stands. */
+  const readChildren = useCallback(async (id: string, query: { readonly after?: string }): Promise<void> => {
+    const asked = newest.current;
+    const page = await withinTime(() => fetchMyAcks(query)).catch(() => undefined);
+    const read = page?.items.find((item) => item.id === id);
+    // Not over a list read after this one was asked for.
+    if (read && alive.current && applied.current <= asked) setRows((all) => all.map((item) => (item.id === id ? { ...item, children: read.children } : item)));
+  }, []);
+
   const send = useCallback(
     async (id: string, answering: boolean, yes: boolean, call: () => Promise<SendOutcome>): Promise<ConfirmOutcome | null> => {
       if (inFlight.current.has(id)) return null;
@@ -244,11 +258,14 @@ export function useAcknowledgements(): AcknowledgementsState {
       setFailures((all) => without(all, id));
       setStale(null);
       let outcome: ConfirmOutcome;
+      // A message read after a lost answer is written whole (readBack), and needs no second read.
+      let answered = false;
       // Where the card stood at the press: the list may have started over by the time there is something to read back.
       const at = held.current.findIndex((row) => row.id === id);
       const query = at > 0 ? { after: held.current[at - 1]!.id } : {};
       try {
         const sent = await call();
+        answered = sent.kind !== 'UNANSWERED';
         outcome = sent.kind === 'UNANSWERED' ? await readBack(id, yes, query) : sent;
       } finally {
         inFlight.current.delete(id);
@@ -259,6 +276,7 @@ export function useAcknowledgements(): AcknowledgementsState {
       if (row) {
         const after = newest.current;
         setTaken((all) => ({ ...all, [id]: { row, after } }));
+        if (answering && answered && outcome.kind === 'CONFIRMED') void readChildren(id, query);
       } else if (isStale(outcome)) {
         // The message has moved on without the person: the list is read
         // again, and the sentence stays above it, because the card it was
@@ -270,7 +288,7 @@ export function useAcknowledgements(): AcknowledgementsState {
       }
       return outcome;
     },
-    [load, readBack],
+    [load, readBack, readChildren],
   );
 
   const confirm = useCallback((id: string) => send(id, false, true, () => confirmAck(id)), [send]);

@@ -862,6 +862,44 @@ describe('AckService', () => {
       ]);
     });
 
+    it('says of each child of a consent question whether a no that staff wrote stands, by question and child', async () => {
+      const { tx, service } = setup();
+      tx['ackRequest']!['findMany']!.mockResolvedValue([
+        request('first', [
+          { ackedAt: at(10), declinedAt: null },
+          { ackedAt: at(10), declinedAt: null },
+        ]),
+        request('second', [{ ackedAt: at(11), declinedAt: null }]),
+        request('refused', [{ ackedAt: null, declinedAt: at(12) }]),
+        request('unanswered', [{ ackedAt: null, declinedAt: null }]),
+        request('plain', [{ ackedAt: null, declinedAt: null }]),
+      ]);
+      raw(tx, {
+        'app.ack_consent_asks': [
+          { request_id: 'first', open: true },
+          { request_id: 'second', open: false },
+          { request_id: 'refused', open: true },
+          { request_id: 'unanswered', open: true },
+        ],
+        // The second child of the first question, and nothing of the same child in the other. A message that asks for no consent says nothing.
+        'app.ack_consent_staff_noes': [
+          { request_id: 'first', student_id: 'p-1' },
+          { request_id: 'refused', student_id: 'p-0' },
+          { request_id: 'unanswered', student_id: 'p-0' },
+          { request_id: 'plain', student_id: 'p-0' },
+        ],
+      });
+      const { items } = await service.mine(guardian);
+      expect(items.map((m) => [m.id, m.answer, m.children.map((child) => child.staffNo)])).toEqual([
+        ['first', 'YES', [false, true]],
+        ['second', 'YES', [false]],
+        // Beside a no of the guardian's own, or beside no answer, nothing is said.
+        ['refused', 'NO', [false]],
+        ['unanswered', null, [false]],
+        ['plain', null, [false]],
+      ]);
+    });
+
     it('asks the database about consents only when there is something to ask about', async () => {
       const { tx, service } = setup();
       tx['ackRequest']!['findMany']!.mockResolvedValue([]);

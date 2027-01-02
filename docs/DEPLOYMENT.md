@@ -10868,3 +10868,28 @@ Revert the code of the merge. The functions and the trigger of the migration sta
 ### 96.4 Tests
 
 Sections 830 (`scripts/test/rls-policies.sql`) and 830o (`rls-owner-checks.sql`), check `cr` of `scripts/test/probe-checklistor.ts`, `src/checklists/consent.service.spec.ts`, `src/ack/ack.service.spec.ts`, `test/checklists.e2e-spec.ts`, and the web's and the app's specs of the consent list and of the guardian's messages.
+
+## 98. A consent that stands can be withdrawn after the list has ended
+
+Migration `20270516090000_ett_samtycke_kan_aterkallas_efter_att_listan_avslutats`.
+
+### 98.1 The rule
+
+A consent can be withdrawn for as long as it stands.
+
+- Staff write *Återkallat* when the pupil's latest answer on the list that counts is *Samtycke* (an app's no that has been taken back does not count), also on a list that has ended and for a pupil who has left (`app.consent_entries_stamp`). No other answer is written on an ended list (409 `CONSENT_LIST_CLOSED`) or about a pupil who has left (422 `CHECKLIST_UNKNOWN_PUPIL`).
+- Who may write is unchanged: an administrator with Drift, and a mentor for their mentees. A pupil who has left has no mentor, so Drift writes for them.
+- The list's row and the pupil's card offer it where nothing else can be written.
+- A guardian's card of a consent question says, beside their own yes, that the school has written down a no about a child (`app.ack_consent_staff_noes()`): a no or a withdrawal that the school wrote after the question, shown for as long as the school's no stands. Nothing is said about a pupil of age, and who wrote it is not said.
+
+### 98.2 Order
+
+Apply the migration, then merge. It replaces part of one trigger function and adds one function; no table is locked and no row changes. It goes as one transaction: if it refuses, run `prisma migrate resolve --rolled-back 20270516090000_ett_samtycke_kan_aterkallas_efter_att_listan_avslutats` and deploy again. The migration goes before the API, which reads the new function.
+
+### 98.3 Rollback
+
+Revert the code of the merge. The functions of the migration stay: an older API writes no answer on an ended list or about a pupil who has left, and reads the new function not at all.
+
+### 98.4 Tests
+
+Section 840 and the catalogue of section 374 (`scripts/test/rls-policies.sql`), check `cs` of `scripts/test/probe-checklistor.ts`, `src/checklists/consent.service.spec.ts`, `src/ack/ack.service.spec.ts`, `test/checklists.e2e-spec.ts`, and the web's and the app's specs of the consent list and of the guardian's messages.

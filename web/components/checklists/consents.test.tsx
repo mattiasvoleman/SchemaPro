@@ -336,6 +336,40 @@ describe("one list", () => {
     expect(within(rowOf(table, "Gun Ö")).queryByRole("button", { name: /historiken/ })).not.toBeInTheDocument();
   });
 
+  it("takes a consent back from a pupil's card, in the card and not in a dialog on it", async () => {
+    api.post.mockResolvedValueOnce({ written: 1 });
+    const user = await open();
+    const table = await openList(user);
+    await user.click(within(rowOf(table, "Ada Berg")).getByRole("button", { name: "Öppna elevkort för Ada Berg" }));
+    const dialog = await screen.findByRole("dialog", { name: "Ada Berg" });
+    await user.click(await within(dialog).findByRole("button", { name: "Återkalla samtycke till Fotografering HT 2026" }));
+    expect(within(dialog).getByText(/Det tidigare samtycket finns kvar i historiken/)).toBeInTheDocument();
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    // The step has the focus, and back among the lists the list's name has it: the button pressed is gone each time.
+    expect(within(dialog).getByRole("group", { name: "Återkalla samtycke · Fotografering HT 2026" })).toHaveFocus();
+    await user.click(within(dialog).getByRole("button", { name: "Avbryt" }));
+    expect(document.getElementById("card-consent-l-1")).toHaveFocus();
+    await user.click(within(dialog).getByRole("button", { name: "Återkalla samtycke till Fotografering HT 2026" }));
+    await user.click(within(dialog).getByRole("button", { name: "Återkalla samtycke" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith(`${BASE}/consent-lists/l-1/entries`, { studentIds: ["p-ada"], kind: "WITHDRAWN" }));
+    expect(await within(dialog).findByRole("button", { name: "Återkalla samtycke till Fotografering HT 2026" })).toBeInTheDocument();
+    expect(document.getElementById("card-consent-l-1")).toHaveFocus();
+  });
+
+  it("says that no consent stands when another has taken it back first, and reads the card again", async () => {
+    api.post.mockRejectedValueOnce(apiError(409, "CONSENT_LIST_CLOSED"));
+    const user = await open();
+    const table = await openList(user);
+    await user.click(within(rowOf(table, "Ada Berg")).getByRole("button", { name: "Öppna elevkort för Ada Berg" }));
+    const dialog = await screen.findByRole("dialog", { name: "Ada Berg" });
+    await user.click(await within(dialog).findByRole("button", { name: "Återkalla samtycke till Fotografering HT 2026" }));
+    const cardReads = () => reads(api).filter((path) => path === `${BASE}/students/p-ada`).length;
+    const before = cardReads();
+    await user.click(within(dialog).getByRole("button", { name: "Återkalla samtycke" }));
+    expect(await within(dialog).findByText("Inget samtycke gäller för eleven. Någon annan kan redan ha återkallat det.")).toBeInTheDocument();
+    await waitFor(() => expect(cardReads()).toBe(before + 1));
+  });
+
   it("opens a pupil's card from the name", async () => {
     const user = await open();
     const table = await openList(user);
@@ -568,7 +602,7 @@ describe("writing an answer down", () => {
     const user = await open();
     const dialog = await chooseAndOpen(user, "Registrera samtycke");
     await user.click(within(dialog).getByRole("button", { name: "Registrera samtycke" }));
-    expect(await within(dialog).findByText("Listan är avslutad. Det går inte att skriva mer i den.")).toBeInTheDocument();
+    expect(await within(dialog).findByText("Listan är avslutad. Där går bara att återkalla ett samtycke.")).toBeInTheDocument();
     expect(within(dialog).getByText("Svaret kunde inte skrivas in")).toBeInTheDocument();
   });
 
@@ -714,7 +748,7 @@ describe("asking the guardians in the app", () => {
     ["ACK_NO_GUARDIANS", 422, "Ingen av eleverna har en vårdnadshavare att fråga."],
     ["ACK_TOO_MANY_REQUESTS", 429, "Du har redan skickat tio frågor den senaste timmen. Vänta en stund och försök igen."],
     ["ACK_TOO_MANY_RECIPIENTS", 429, "Skolan har bett om kvittens från för många vårdnadshavare det senaste dygnet. Försök igen i morgon."],
-    ["CONSENT_LIST_CLOSED", 409, "Listan är avslutad. Det går inte att skriva mer i den."],
+    ["CONSENT_LIST_CLOSED", 409, "Listan är avslutad. Där går bara att återkalla ett samtycke."],
   ])("says %s in a sentence, with the question left open", async (code, status, sentence) => {
     api.post.mockRejectedValueOnce(apiError(status, code));
     const user = await open();
@@ -812,6 +846,63 @@ describe("ending a list", () => {
     for (const name of ["Registrera samtycke", "Avsluta listan", "Fråga vårdnadshavarna i Rastra"]) {
       expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
     }
+  });
+
+  it("offers the withdrawal alone on the row of a consent that stands, and writes it for that pupil", async () => {
+    state.detail = detail({
+      list: { ...detail().list, closedAt: "2026-10-20T10:00:00.000Z" },
+      rows: CONSENT_ROWS.map((one) => ({ ...one, canWrite: false })),
+    });
+    api.post.mockImplementationOnce(async () => {
+      state.detail = detail({
+        list: { ...detail().list, closedAt: "2026-10-20T10:00:00.000Z" },
+        rows: CONSENT_ROWS.map((one) => ({ ...one, canWrite: false, canWithdraw: false })),
+      });
+      return { written: 1 };
+    });
+    const user = await open();
+    const table = await openList(user);
+    expect(screen.getByText(/utom att ett samtycke kan återkallas/)).toBeInTheDocument();
+    expect(within(table).queryByRole("button", { name: "Återkalla samtycke för Bo Ek" })).not.toBeInTheDocument();
+    await user.click(within(table).getByRole("button", { name: "Återkalla samtycke för Ada Berg" }));
+    const dialog = await screen.findByRole("dialog", { name: "Återkalla samtycke" });
+    await user.click(within(dialog).getByRole("button", { name: "Återkalla samtycke" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith(`${BASE}/consent-lists/l-1/entries`, { studentIds: ["p-ada"], kind: "WITHDRAWN" }));
+    expect(await screen.findAllByText("Samtycket är återkallat för 1 elev.")).not.toHaveLength(0);
+    // The button goes with the consent, and the focus to the pupil's name.
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Återkalla samtycke för Ada Berg" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Öppna elevkort för Ada Berg" })).toHaveFocus());
+  });
+
+  it("says of a pupil who has left that no consent stands when another has taken it back first", async () => {
+    state.detail = detail({
+      list: { ...detail().list, closedAt: "2026-10-20T10:00:00.000Z" },
+      rows: CONSENT_ROWS.map((one) => ({ ...one, canWrite: false })),
+    });
+    api.post.mockRejectedValueOnce(apiError(422, "CHECKLIST_UNKNOWN_PUPIL"));
+    const user = await open();
+    const table = await openList(user);
+    await user.click(within(table).getByRole("button", { name: "Återkalla samtycke för Ada Berg" }));
+    const dialog = await screen.findByRole("dialog", { name: "Återkalla samtycke" });
+    await user.click(within(dialog).getByRole("button", { name: "Återkalla samtycke" }));
+    expect(await within(dialog).findByText("Inget samtycke gäller för eleven. Någon annan kan redan ha återkallat det.")).toBeInTheDocument();
+  });
+
+  it("keeps the row button off where the boxes already reach the pupil, and for a läsare", async () => {
+    const user = await open();
+    const table = await openList(user);
+    expect(within(table).queryByRole("button", { name: /^Återkalla samtycke för/ })).not.toBeInTheDocument();
+  });
+
+  it("offers a läsare no withdrawal on an ended list", async () => {
+    profile.readOnly = true;
+    state.detail = detail({
+      list: { ...detail().list, closedAt: "2026-10-20T10:00:00.000Z" },
+      rows: CONSENT_ROWS.map((one) => ({ ...one, canWrite: false })),
+    });
+    const user = await open();
+    const table = await openList(user);
+    expect(within(table).queryByRole("button", { name: /^Återkalla samtycke för/ })).not.toBeInTheDocument();
   });
 
   it("is read-only for a läsare: the list reads and nothing can be written, asked or ended", async () => {
