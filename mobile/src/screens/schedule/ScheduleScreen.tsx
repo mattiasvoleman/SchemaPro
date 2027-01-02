@@ -80,11 +80,11 @@ interface RawLessonRow {
   } | null;
 }
 
-/** The days the screen shows: today and the seven after it. */
-function scheduleWindow(): { from: string; to: string } {
+/** The days the screen shows: the day of `now` and the seven after it. */
+function scheduleWindow(now: number = Date.now()): { from: string; to: string } {
   return {
-    from: new Date().toISOString().slice(0, 10),
-    to: new Date(Date.now() + DAYS_AHEAD * 86_400_000).toISOString().slice(0, 10),
+    from: new Date(now).toISOString().slice(0, 10),
+    to: new Date(now + DAYS_AHEAD * 86_400_000).toISOString().slice(0, 10),
   };
 }
 
@@ -189,8 +189,10 @@ export function ScheduleScreen(): React.JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const { gutter } = useColumnLayout();
+  /** When the schedule was last asked for: the days from today are counted from it, so that the menu keeps to the lessons' days. */
+  const [askedAt, setAskedAt] = useState(() => Date.now());
   /** The days on the screen: the later week a notice opened, or those from today. The menu is that of the same days. */
-  const shownDays = week === null ? scheduleWindow() : { from: week, to: dayAfter(week, 6) };
+  const shownDays = week === null ? scheduleWindow(askedAt) : { from: week, to: dayAfter(week, 6) };
   const menu = useSchoolMenu(shownDays.from, shownDays.to, authState.teacherId ?? null);
 
   /** True when the schedule shown is the one just read. */
@@ -205,7 +207,9 @@ export function ScheduleScreen(): React.JSX.Element {
       return shown;
     };
     if (!authState.teacherId) return end(false);
-    const { from, to } = week === null ? scheduleWindow() : { from: week, to: dayAfter(week, 6) };
+    const now = Date.now();
+    setAskedAt(now);
+    const { from, to } = week === null ? scheduleWindow(now) : { from: week, to: dayAfter(week, 6) };
     // The passes beside the lessons, and never in their way: not awaited, so
     // a slow gateway keeps neither the spinner nor a refresh waiting.
     void fetchSupervisionWeek(from, to).then(

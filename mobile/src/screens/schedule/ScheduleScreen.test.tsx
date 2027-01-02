@@ -405,6 +405,22 @@ describe('the school’s menu in the teacher’s schedule', () => {
     }
   });
 
+  it('keeps to the lessons’ days when the date turns under an open screen, until the schedule is read again', async () => {
+    jest.useFakeTimers({ now: new Date('2027-01-04T23:59:00Z'), advanceTimers: true });
+    try {
+      tree = await render();
+      expect(menu.mock.calls[menu.mock.calls.length - 1]).toEqual(['2027-01-04', '2027-01-11']);
+      jest.setSystemTime(new Date('2027-01-05T00:01:00Z'));
+      await act(async () => tree!.update(<ScheduleScreen />));
+      await settle();
+      expect(menu.mock.calls[menu.mock.calls.length - 1]).toEqual(['2027-01-04', '2027-01-11']);
+      await refresh(tree);
+      expect(menu.mock.calls[menu.mock.calls.length - 1]).toEqual(['2027-01-05', '2027-01-12']);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('follows the week a notice opens, and comes back to the days from today with the schedule', async () => {
     const day = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
     const monday = shiftDate(day, -((new Date(`${day}T00:00:00.000Z`).getUTCDay() + 6) % 7));
