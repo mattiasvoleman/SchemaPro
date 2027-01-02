@@ -28,6 +28,7 @@ import type { AttendanceStatus, Student, SyncProblem, SyncStatus } from '../../t
 import { DISABLED_OPACITY, type Tone } from '../../theme/tokens';
 import { makeStyles, useAppTheme } from '../../theme/ThemeContext';
 import { FORM_MAX, REGISTER_MAX, useColumnLayout, widthClass } from '../../layout/responsive';
+import { CallHomeSheet } from './CallHomeSheet';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -172,25 +173,44 @@ interface StudentRowProps {
   readonly onStatusChange: (studentId: string, status: AttendanceStatus) => void;
   /** 44 pt buttons where there is room (Apple's minimum target); the phone keeps 38. */
   readonly large: boolean;
+  /** Ring hem, on a lesson of today: the name is the button. Absent, the row is only read. */
+  readonly onCall?: (pupil: { readonly id: string; readonly name: string }) => void;
 }
 
-function StudentRow({ item, onStatusChange, large }: StudentRowProps): React.JSX.Element {
+function StudentRow({ item, onStatusChange, large, onCall }: StudentRowProps): React.JSX.Element {
   const { t } = useI18n();
   const { colors } = useAppTheme();
   const styles = useStyles();
   return (
     <View style={styles.row}>
-      {/* Read as one where there is a reason to hear with the name. */}
-      <View
-        style={styles.rowWho}
-        accessible={item.reported}
-        accessibilityLabel={item.reported ? `${item.student.displayName}, ${t('attendance.reportedAbsent')}` : undefined}
-      >
-        <Text style={styles.rowName} numberOfLines={1}>
-          {item.student.displayName}
-        </Text>
-        {item.reported ? <Text style={styles.rowReported}>{t('attendance.reportedAbsent')}</Text> : null}
-      </View>
+      {onCall ? (
+        <TouchableOpacity
+          style={[styles.rowWho, styles.rowCall]}
+          accessibilityRole="button"
+          accessibilityLabel={[item.student.displayName, item.reported ? t('attendance.reportedAbsent') : null, t('callHome.action')]
+            .filter(Boolean)
+            .join(', ')}
+          onPress={() => onCall({ id: item.student.id, name: item.student.displayName })}
+        >
+          <Text style={styles.rowName} numberOfLines={1}>
+            {item.student.displayName}
+          </Text>
+          {item.reported ? <Text style={styles.rowReported}>{t('attendance.reportedAbsent')}</Text> : null}
+          <Text style={styles.rowCallText}>{t('callHome.action')}</Text>
+        </TouchableOpacity>
+      ) : (
+        /* Read as one where there is a reason to hear with the name. */
+        <View
+          style={styles.rowWho}
+          accessible={item.reported}
+          accessibilityLabel={item.reported ? `${item.student.displayName}, ${t('attendance.reportedAbsent')}` : undefined}
+        >
+          <Text style={styles.rowName} numberOfLines={1}>
+            {item.student.displayName}
+          </Text>
+          {item.reported ? <Text style={styles.rowReported}>{t('attendance.reportedAbsent')}</Text> : null}
+        </View>
+      )}
       <View style={styles.rowButtons}>
         {STATUS_OPTIONS.map((s) => {
           const isActive = item.status === s;
@@ -320,6 +340,16 @@ export function AttendanceScreen(): React.JSX.Element {
   const recorded = students.filter((student) => attendanceMap.has(student.id)).length;
   /** A lesson of an earlier day: one of the pupils on today's list may have joined the group since it was held. */
   const past = activeLesson !== null && localDate(new Date(activeLesson.startTime)) < localDate();
+  /** Ring hem is for today's lessons; the gateway decides, by the school's own day. */
+  const today = activeLesson !== null && localDate(new Date(activeLesson.startTime)) === localDate();
+  /** The pupil whose home the teacher is about to ring, on the lesson it was asked from. */
+  const [calling, setCalling] = useState<{ readonly lessonId: string; readonly id: string; readonly name: string } | null>(null);
+  const call = useCallback(
+    (pupil: { readonly id: string; readonly name: string }): void => {
+      if (lessonId !== undefined) setCalling({ lessonId, ...pupil });
+    },
+    [lessonId],
+  );
 
   /* Back from a register opened from the list of open lessons goes to the list, Android's button with it. */
   const toList = useCallback((): void => router.navigate('/(app)/open-lessons'), [router]);
@@ -408,9 +438,9 @@ export function AttendanceScreen(): React.JSX.Element {
   const { gutter } = useColumnLayout(REGISTER_MAX);
   const renderItem = useCallback(
     ({ item }: { item: StudentAttendanceItem }): React.JSX.Element => (
-      <StudentRow item={item} onStatusChange={handleStatusChange} large={large} />
+      <StudentRow item={item} onStatusChange={handleStatusChange} large={large} {...(today ? { onCall: call } : {})} />
     ),
-    [handleStatusChange, large],
+    [handleStatusChange, large, today, call],
   );
 
   const keyExtractor = useCallback(
@@ -497,6 +527,8 @@ export function AttendanceScreen(): React.JSX.Element {
         keyExtractor={keyExtractor}
         contentContainerStyle={{ paddingBottom: 110, paddingHorizontal: gutter }}
       />
+
+      {calling !== null && calling.lessonId === lessonId ? <CallHomeSheet pupil={calling} onClose={() => setCalling(null)} /> : null}
 
       {/* ── Submit Footer ──────────────────────────────────────────────── */}
       <View style={styles.footer}>
@@ -608,6 +640,8 @@ const useStyles = makeStyles((c) => ({
     flex: 1,
     marginRight: 12,
   },
+  rowCall: { minHeight: 44, justifyContent: 'center' },
+  rowCallText: { fontSize: 12, fontWeight: '700', color: c.primary, marginTop: 2 },
   rowName: {
     fontSize: 15,
     fontWeight: '500',

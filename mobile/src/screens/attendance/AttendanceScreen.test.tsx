@@ -48,6 +48,14 @@ jest.mock('../../services/database/localDatabase', () => ({
     ids.map((id) => ({ id, displayName: id === 's1' ? 'Ada Andersson' : 'Bo Berg', photoUri: null })),
   ),
 }));
+/* The sheet has its own test; here it says for whom it was opened. */
+jest.mock('./CallHomeSheet', () => ({
+  CallHomeSheet: ({ pupil }: { readonly pupil: { readonly name: string } }) => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { Text: Words } = require('react-native');
+    return <Words>{`sheet:${pupil.name}`}</Words>;
+  },
+}));
 jest.mock('../../services/registerPrefill', () => ({
   fetchPrefill: jest.fn(async () => ({ reported: new Set<string>(), fill: [], unread: false })),
 }));
@@ -181,6 +189,46 @@ describe('Anmäld frånvaro in the register', () => {
     const tree = await register();
 
     expect(hasWords(tree, sv('attendance.reportedUnread'))).toBe(true);
+    await act(async () => tree.unmount());
+  });
+});
+
+describe('Ring hem from the register', () => {
+  const noon = '2026-10-19T12:00:00Z';
+  const open = async (): Promise<TestRenderer.ReactTestRenderer> => {
+    let tree!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      tree = TestRenderer.create(<AttendanceScreen />);
+    });
+    return tree;
+  };
+  const named = (tree: TestRenderer.ReactTestRenderer, label: string) =>
+    tree.root.findAll((n) => n.props.accessibilityLabel === label && typeof n.props.onPress === 'function');
+  const sheets = (tree: TestRenderer.ReactTestRenderer): string[] =>
+    tree.root
+      .findAll((n) => typeof n.type === 'string' && typeof n.props.children === 'string' && n.props.children.startsWith('sheet:'))
+      .map((n) => n.props.children as string);
+
+  afterEach(() => {
+    jest.useRealTimers();
+    mockLesson.studentIds = [];
+  });
+
+  it('opens the sheet for the pupil pressed on a lesson of today', async () => {
+    jest.useFakeTimers({ now: new Date(noon), doNotFake: ['setTimeout', 'setImmediate', 'nextTick', 'queueMicrotask'] });
+    mockLesson.studentIds = ['s1', 's2'];
+    const tree = await open();
+    expect(sheets(tree)).toEqual([]);
+    await act(async () => named(tree, `Ada Andersson, ${sv('callHome.action')}`)[0]!.props.onPress());
+    expect(sheets(tree)).toEqual(['sheet:Ada Andersson']);
+    await act(async () => tree.unmount());
+  });
+
+  it('offers it on no lesson of another day', async () => {
+    jest.useFakeTimers({ now: new Date('2026-10-20T12:00:00Z'), doNotFake: ['setTimeout', 'setImmediate', 'nextTick', 'queueMicrotask'] });
+    mockLesson.studentIds = ['s1', 's2'];
+    const tree = await open();
+    expect(named(tree, `Ada Andersson, ${sv('callHome.action')}`)).toEqual([]);
     await act(async () => tree.unmount());
   });
 });
