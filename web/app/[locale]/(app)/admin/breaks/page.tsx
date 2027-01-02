@@ -940,7 +940,7 @@ export default function BreaksPage() {
       />
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto">
+        <DialogContent>
           <DialogHeader>
             <DialogTitle>{asking ? t("effects.confirmTitle", { name: form.name.trim() }) : editing ? t("editBreak") : t("addBreak")}</DialogTitle>
           </DialogHeader>
