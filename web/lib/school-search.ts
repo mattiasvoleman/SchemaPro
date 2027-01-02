@@ -36,11 +36,13 @@ export function opensPage(profile: AdminProfile | null, path: string): boolean {
 /** The grundschema narrowed to one class, teacher or room, as the page's address says it (lib/timetable-address.ts). */
 export const timetableOf = (per: "group" | "teacher" | "room", id: string): string => `/admin/timetable?view=board${per === "group" ? "" : `&per=${per}`}&${per}=${id}`;
 
-export type PersonLink = { key: "timetable" | "guardians" | "inPeople"; href: string };
+export type PersonLink = { key: "report" | "timetable" | "guardians" | "inPeople"; href: string };
 
 /** A pupil's timetable is their class's; guardians and staff have their row in Personer, where the contact details are. */
-export function personLinks(person: SearchedPerson, timetables: boolean): PersonLink[] {
+export function personLinks(person: SearchedPerson, timetables: boolean, reports: boolean): PersonLink[] {
   const links: PersonLink[] = [];
+  // The pupil's own page opens the box for an absence report. A pupil who has left has neither.
+  if (reports && person.role === "STUDENT" && person.isActive) links.push({ key: "report", href: `/admin/people/pupil?id=${person.id}&anmal=1` });
   if (timetables && person.role === "STUDENT" && person.classId) links.push({ key: "timetable", href: timetableOf("group", person.classId) });
   if (timetables && (person.role === "TEACHER" || person.teaches)) links.push({ key: "timetable", href: timetableOf("teacher", person.id) });
   if (person.role === "STUDENT") links.push({ key: "guardians", href: `/admin/people?guardians=${person.id}` });

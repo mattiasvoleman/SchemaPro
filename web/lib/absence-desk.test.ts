@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byClass, DAY_LIMIT, draftOf, isCapped, isUnanswered, lostReport, newDraft, pupilCount, reportBody, timesHold } from "@/lib/absence-desk";
+import { byClass, DAY_LIMIT, draftOf, isCapped, isUnanswered, lostReport, newDraft, pupilCount, reportBody, stillToReport, timesHold } from "@/lib/absence-desk";
 import { ApiError } from "@/lib/api";
 import { NETWORK_FAILURE } from "@/lib/network-failure";
 import type { AbsenceReport } from "@/lib/types";
@@ -17,6 +17,15 @@ const report = (over: Partial<AbsenceReport> = {}): AbsenceReport => ({
   ...over,
 });
 const draft = { ...newDraft("2026-10-14", "11:30") };
+
+describe("who to suggest next", () => {
+  const sibling = (id: string) => ({ id, firstName: id, lastName: "Ek", className: null });
+
+  it("keeps those still offered, adds those found, each once, and drops whoever is reported", () => {
+    const suggested = stillToReport([sibling("b"), sibling("c")], [sibling("a"), sibling("c"), sibling("d")], new Set(["a", "b"]));
+    expect(suggested.map((one) => one.id)).toEqual(["c", "d"]);
+  });
+});
 
 describe("what is sent", () => {
   it.each([

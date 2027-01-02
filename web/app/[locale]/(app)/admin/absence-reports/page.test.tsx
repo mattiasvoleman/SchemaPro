@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "@/lib/api";
 import { NETWORK_FAILURE } from "@/lib/network-failure";
 import { schoolToday } from "@/lib/scope-assessment-form";
+import type { DeskFamily } from "@/lib/absence-desk";
 import type { AbsenceReport } from "@/lib/types";
 import AbsenceReportsPage from "./page";
 
@@ -53,6 +54,11 @@ const HITS = {
 };
 
 let listed: AbsenceReport[];
+/** What GET /api/v1/guardian-links/siblings answers about each pupil; nobody has a sibling unless a test says so. */
+let families: Record<string, DeskFamily>;
+const SIBLINGS = "/api/v1/guardian-links/siblings?studentId=";
+const answerGet = async (path: string) =>
+  (path.startsWith(SIBLINGS) ? (families[path.slice(SIBLINGS.length)] ?? { ofAge: false, siblings: [] }) : listed) as never;
 
 const renderPage = () =>
   render(
@@ -75,9 +81,10 @@ const findPupil = async () => {
 beforeEach(() => {
   state.adminProfile = "FULL";
   listed = [];
+  families = {};
   toasts.success.mockClear();
   toasts.error.mockClear();
-  vi.spyOn(api, "get").mockImplementation(async () => listed as never);
+  vi.spyOn(api, "get").mockImplementation(answerGet);
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -182,6 +189,55 @@ describe("Frånvaroanmälda", () => {
     expect(within(box).getByRole("searchbox", { name: "absenceDesk.pupil" })).toHaveFocus();
     expect(within(box).getByRole("searchbox", { name: "absenceDesk.pupil" })).toHaveValue("");
     expect(within(box).getByRole("button", { name: "common.save" })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("suggests the siblings after a save, with the same day, times and type and without the note", async () => {
+    const bo = { id: "st-Bo", firstName: "Bo", lastName: "Ek", className: "3B" };
+    const ida = { id: "st-Ida", firstName: "Ida", lastName: "Ek", className: null };
+    families = { "st-Alva": { ofAge: false, siblings: [bo, ida] }, "st-Bo": { ofAge: false, siblings: [{ id: "st-Alva", firstName: "Alva", lastName: "Ek", className: "7B" }] } };
+    const post = vi.spyOn(api, "post").mockImplementation(async (path: string) => (path === "/api/v1/search" ? HITS : {}) as never);
+    renderPage();
+    const { user, box, save } = await findPupil();
+    await user.selectOptions(within(box).getByRole("combobox", { name: "guardian.absenceType" }), "APPOINTMENT");
+    await user.selectOptions(within(box).getByRole("combobox", { name: "absenceDesk.part" }), "LATE");
+    await user.type(within(box).getByRole("textbox", { name: /guardian\.note/ }), "Tandläkare");
+    await user.click(save);
+    await waitFor(() => expect(within(box).getByRole("status").textContent).toContain("absenceDesk.sameGuardian(Bo Ek, 3B; Ida Ek, absenceDesk.noClass)"));
+
+    await user.click(within(box).getByRole("button", { name: "absenceDesk.reportAlso(Bo Ek)" }));
+    expect(within(box).queryByRole("button", { name: /absenceDesk\.reportAlso/ })).toBeNull();
+    await waitFor(() => expect(save).toHaveFocus());
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(post).toHaveBeenLastCalledWith("/api/v1/absence-reports", { studentId: "st-Bo", date: today, startTime: "00:00", endTime: "10:00", type: "APPOINTMENT" }));
+    // Ida is no sibling of Bo's and is still offered; Alva, who is, is already reported.
+    await waitFor(() => expect(within(box).getByRole("status").textContent).toContain("absenceDesk.sameGuardian(Ida Ek, absenceDesk.noClass)"));
+    expect(within(box).getAllByRole("button", { name: /absenceDesk\.reportAlso/ })).toHaveLength(1);
+
+    // A new call starts over.
+    await user.type(within(box).getByRole("searchbox", { name: "absenceDesk.pupil" }), "Alva{Enter}");
+    expect(within(box).queryByRole("button", { name: /absenceDesk\.reportAlso/ })).toBeNull();
+  });
+
+  it("says that a chosen pupil is of age", async () => {
+    families = { "st-Alva": { ofAge: true, siblings: [] } };
+    vi.spyOn(api, "post").mockResolvedValue(HITS as never);
+    renderPage();
+    const { box } = await findPupil();
+    expect(await within(box).findByText("absenceDesk.ofAge")).toBeInTheDocument();
+  });
+
+  it("writes the report as ever where the siblings cannot be read", async () => {
+    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+      if (path.startsWith(SIBLINGS)) throw new ApiError(404, "Cannot GET");
+      return listed as never;
+    });
+    vi.spyOn(api, "post").mockImplementation(async (path: string) => (path === "/api/v1/search" ? HITS : {}) as never);
+    renderPage();
+    const { user, box, save } = await findPupil();
+    await user.click(save);
+    await waitFor(() => expect(within(box).getByRole("status").textContent).toContain("absenceDesk.saved(Alva Ek)"));
+    expect(within(box).queryByRole("button", { name: /absenceDesk\.reportAlso/ })).toBeNull();
+    expect(toasts.error).not.toHaveBeenCalled();
   });
 
   it("asks before it writes a day that has passed", async () => {

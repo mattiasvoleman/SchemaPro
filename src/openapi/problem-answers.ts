@@ -142,6 +142,7 @@ export const NOT_FOUND_ANSWERS: ReadonlySet<string> = new Set<string>([
   'FamilyController_referLeaveRequest',
   'FamilyController_removeAbsenceReport',
   'FamilyController_removeLink',
+  'FamilyController_siblings',
   'FamilyController_withdrawLeaveRequest',
   'FirstScheduleController_continueRun',
   'FirstScheduleController_start',

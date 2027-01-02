@@ -1,13 +1,13 @@
 "use client";
 
-import { lazy, Suspense, useState } from "react";
+import { useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Pencil, Plus, Trash2 } from "lucide-react";
+import { LazyReportDesk } from "@/components/absence/lazy-report-desk";
 import { Page } from "@/components/layout/page";
 import { PageHeader } from "@/components/layout/page-header";
 import { useProfile } from "@/components/profile-context";
-import { DialogLoadBoundary } from "@/components/schedule/dialog-load-boundary";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -24,10 +24,6 @@ import { useAbsenceReportActions, useAbsenceReports } from "@/lib/guardian-queri
 import { schoolToday } from "@/lib/scope-assessment-form";
 import type { AbsenceReport } from "@/lib/types";
 
-// The box and its search are fetched when it is first opened.
-const lazyDesk = () => lazy(() => import("@/components/absence/report-desk-dialog").then((module) => ({ default: module.ReportDeskDialog })));
-let ReportDeskDialog = lazyDesk();
-
 /** *Frånvaroanmälda*: the school's reports of one day, class by class, and the box that a call to the school is written in. */
 export default function AbsenceReportsPage() {
   const t = useTranslations("absenceDesk");
@@ -41,7 +37,7 @@ export default function AbsenceReportsPage() {
   const [chosenDay, setDay] = useState<string | null>(null);
   const day = chosenDay ?? today;
   const [filter, setFilter] = useState("");
-  const [box, setBox] = useState<{ open: boolean; changing: AbsenceReport | null; used: boolean; load: number }>({ open: false, changing: null, used: false, load: 0 });
+  const [box, setBox] = useState<{ open: boolean; changing: AbsenceReport | null; used: boolean }>({ open: false, changing: null, used: false });
   const [removing, setRemoving] = useState<AbsenceReport | null>(null);
   const reports = useAbsenceReports({ date: day });
   const { remove } = useAbsenceReportActions();
@@ -149,18 +145,16 @@ export default function AbsenceReportsPage() {
       )}
 
       {box.used ? (
-        <DialogLoadBoundary
-          key={box.load}
-          onError={() => {
-            ReportDeskDialog = lazyDesk();
-            setBox((current) => ({ ...current, used: false, open: false, load: current.load + 1 }));
+        <LazyReportDesk
+          open={box.open}
+          onOpenChange={(open) => setBox((current) => ({ ...current, open }))}
+          today={today}
+          changing={box.changing}
+          onFailed={() => {
+            setBox((current) => ({ ...current, used: false, open: false }));
             toast.error(tCommon("error"));
           }}
-        >
-          <Suspense fallback={null}>
-            <ReportDeskDialog open={box.open} onOpenChange={(open) => setBox((current) => ({ ...current, open }))} today={today} changing={box.changing} />
-          </Suspense>
-        </DialogLoadBoundary>
+        />
       ) : null}
 
       <ConfirmDialog

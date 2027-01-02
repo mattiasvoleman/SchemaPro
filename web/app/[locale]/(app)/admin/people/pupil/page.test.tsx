@@ -945,3 +945,60 @@ describe("the focus after the question Koppla bort", () => {
     await waitFor(() => expect(region("Vårdnadshavare")).toHaveFocus());
   });
 });
+
+describe("a call about the pupil", () => {
+  const dialog = () => screen.findByRole("dialog", { name: "Anmäl frånvaro" });
+
+  beforeEach(() => {
+    const read = get.getMockImplementation()!;
+    get.mockImplementation(async (path: string) => (path.startsWith("/api/v1/guardian-links/siblings") ? { ofAge: false, siblings: [] } : read(path)));
+  });
+
+  it("opens the box on that pupil, who Enter then reports", async () => {
+    post.mockResolvedValue({});
+    open();
+    await loaded();
+    await userEvent.click(screen.getByRole("button", { name: "Anmäl frånvaro" }));
+    const box = await dialog();
+    expect(within(box).getByText("Elsa Ek")).toBeInTheDocument();
+    expect(within(box).getByText("7A")).toBeInTheDocument();
+    await waitFor(() => expect(within(box).getByRole("button", { name: "Spara" })).toHaveFocus());
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/absence-reports", expect.objectContaining({ studentId: ID, type: "SICK" })));
+    expect(get).toHaveBeenCalledWith(`/api/v1/guardian-links/siblings?studentId=${ID}`);
+  });
+
+  it("opens it at once for a hit in Sök, and takes the ask off the address", async () => {
+    open(`/sv/admin/people/pupil?id=${ID}&anmal=1`);
+    expect(await dialog()).toBeInTheDocument();
+    expect(window.location.search).toBe(`?id=${ID}`);
+    // Closed, it does not come back by itself.
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it.each([
+    ["a profile that writes no Drift", "LASARE", true],
+    ["a pupil who has left", "REKTOR", false],
+  ])("offers %s no box, asked for or not", async (_case, profile, isActive) => {
+    state.profile = profile;
+    state.onboarding = pupilOf({ pupil: { ...pupilOf().pupil, isActive } });
+    open(`/sv/admin/people/pupil?id=${ID}&anmal=1`);
+    await screen.findByRole("heading", { level: 1, name: "Elsa Ek" });
+    await waitFor(() => expect(window.location.search).toBe(`?id=${ID}`));
+    expect(screen.queryByRole("button", { name: "Anmäl frånvaro" })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("says by the name that a pupil has a protected identity, and nothing where they have none", async () => {
+    open();
+    await loaded();
+    expect(screen.queryByText("Skyddad identitet", { selector: "h1 ~ div *" })).toBeNull();
+    state.onboarding = pupilOf({ pupil: { ...pupilOf().pupil, protectedIdentity: true } });
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    expect(await screen.findByText("Skyddad identitet", { selector: "h1 ~ div *" })).toBeInTheDocument();
+  });
+});

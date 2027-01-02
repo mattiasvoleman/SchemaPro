@@ -24,6 +24,32 @@ export interface Draft {
 const DAY_STARTS = "00:00";
 const DAY_ENDS = "23:59";
 
+/** The pupil the box is about. */
+export interface DeskPupil {
+  id: string;
+  name: string;
+  className: string | null;
+  protectedIdentity: boolean;
+}
+
+export interface Sibling {
+  id: string;
+  firstName: string;
+  lastName: string;
+  className: string | null;
+}
+
+/** What GET /api/v1/guardian-links/siblings answers about that pupil. */
+export interface DeskFamily {
+  ofAge: boolean;
+  siblings: Sibling[];
+}
+
+/** Who to suggest next: those already offered and those just found, each once, but nobody this opening has reported. */
+export function stillToReport(offered: readonly Sibling[], found: readonly Sibling[], reported: ReadonlySet<string>): Sibling[] {
+  return [...new Map([...offered, ...found].map((sibling) => [sibling.id, sibling])).values()].filter((sibling) => !reported.has(sibling.id));
+}
+
 export const newDraft = (date: string, now: string): Draft => ({ date, until: date, part: "DAY", from: now, to: "10:00", type: "SICK", note: "" });
 
 /** The draft a report is changed from. */

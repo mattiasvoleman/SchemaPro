@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
@@ -16,7 +16,21 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { SearchField } from "@/components/ui/search-field";
 import { Textarea } from "@/components/ui/textarea";
-import { draftOf, isUnanswered, lostReport, newDraft, reportBody, timesHold, type Draft, type Part, type ReportBody } from "@/lib/absence-desk";
+import {
+  draftOf,
+  isUnanswered,
+  lostReport,
+  newDraft,
+  reportBody,
+  stillToReport,
+  timesHold,
+  type DeskFamily,
+  type DeskPupil,
+  type Draft,
+  type Part,
+  type ReportBody,
+  type Sibling,
+} from "@/lib/absence-desk";
 import { api } from "@/lib/api";
 import { apiErrorText } from "@/lib/api-error-text";
 import { GUARDIAN_KEYS } from "@/lib/guardian-keys";
@@ -26,13 +40,6 @@ import type { AbsenceReport, AbsenceReportType } from "@/lib/types";
 const TYPES: AbsenceReportType[] = ["SICK", "APPOINTMENT", "OTHER"];
 const PARTS: Part[] = ["DAY", "LATE", "LEAVES", "BETWEEN"];
 
-interface Chosen {
-  id: string;
-  name: string;
-  className: string | null;
-  protectedIdentity: boolean;
-}
-
 interface Written {
   registeredAbsent?: number;
   dates?: string[];
@@ -40,6 +47,13 @@ interface Written {
 }
 
 const nowClock = () => new Date().toTimeString().slice(0, 5);
+
+/** Whether the pupil is of age, and their siblings at the school. Without an answer the box says neither. */
+const familyOf = (studentId: string) => ({
+  queryKey: ["desk-family", studentId],
+  queryFn: () => api.get<DeskFamily>(`/api/v1/guardian-links/siblings?studentId=${studentId}`),
+  staleTime: 60_000,
+});
 
 /**
  * *Anmäl frånvaro* for the school: search the pupil, save. The box stays open for the next call. With `changing` it changes
@@ -50,12 +64,15 @@ export function ReportDeskDialog({
   onOpenChange,
   today,
   changing,
+  preset = null,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** The school's own date today. */
   today: string;
   changing: AbsenceReport | null;
+  /** The pupil the box opens on, from their own page. The same object for as long as the box is open. */
+  preset?: DeskPupil | null;
 }) {
   const t = useTranslations("absenceDesk");
   const tGuardian = useTranslations("guardian");
@@ -68,12 +85,18 @@ export function ReportDeskDialog({
   const [text, setText] = useState("");
   const [hits, setHits] = useState<SearchedPerson[] | null>(null);
   const [searching, setSearching] = useState(false);
-  const [chosen, setChosen] = useState<Chosen | null>(null);
+  const [chosen, setChosen] = useState<DeskPupil | null>(null);
   const [draft, setDraft] = useState<Draft>(() => newDraft(today, nowClock()));
   const [saving, setSaving] = useState(false);
   const [asking, setAsking] = useState(false);
   // What the last save said, which stays in the box beside the next call.
   const [said, setSaid] = useState<string[]>([]);
+  // Who shares a guardian with a pupil just reported, and the draft to report them by.
+  const [also, setAlso] = useState<{ siblings: Sibling[]; draft: Draft } | null>(null);
+  const reported = useRef(new Set<string>());
+  // Rises with each new call, so that a late answer about the last one is not shown in this.
+  const turn = useRef(0);
+  const family = useQuery({ ...familyOf(chosen?.id ?? ""), enabled: open && chosen !== null });
 
   // Each opening starts over: a new call, or the report that is changed.
   useEffect(() => {
@@ -82,6 +105,9 @@ export function ReportDeskDialog({
     setHits(null);
     setSaid([]);
     setAsking(false);
+    setAlso(null);
+    reported.current = new Set();
+    turn.current += 1;
     if (changing) {
       setChosen({
         id: changing.studentId,
@@ -91,10 +117,10 @@ export function ReportDeskDialog({
       });
       setDraft(draftOf(changing, nowClock()));
     } else {
-      setChosen(null);
+      setChosen(preset);
       setDraft(newDraft(today, nowClock()));
     }
-  }, [open, changing, today]);
+  }, [open, changing, today, preset]);
 
   // A chosen pupil leaves one thing to do: Enter saves.
   useEffect(() => {
@@ -102,7 +128,17 @@ export function ReportDeskDialog({
   }, [chosen, changing]);
 
   const choose = (person: SearchedPerson) => {
+    turn.current += 1;
     setChosen({ id: person.id, name: `${person.firstName} ${person.lastName}`, className: person.className, protectedIdentity: person.protectedIdentity === true });
+    setHits(null);
+  };
+
+  const takeSibling = (sibling: Sibling) => {
+    if (!also) return;
+    turn.current += 1;
+    // The gateway never names a pupil with a protected identity among them.
+    setChosen({ id: sibling.id, name: `${sibling.firstName} ${sibling.lastName}`, className: sibling.className, protectedIdentity: false });
+    setDraft(also.draft);
     setHits(null);
   };
 
@@ -110,6 +146,8 @@ export function ReportDeskDialog({
     event.preventDefault();
     const asked = text.trim();
     if (asked.length < MIN_SEARCH || searching) return;
+    turn.current += 1;
+    setAlso(null);
     setSearching(true);
     try {
       const view = await api.post<SearchView>("/api/v1/search", { text: asked });
@@ -168,6 +206,7 @@ export function ReportDeskDialog({
         return;
       }
       setSaid(lines);
+      suggest(chosen.id);
       setChosen(null);
       setText("");
       setDraft(newDraft(today, nowClock()));
@@ -179,6 +218,22 @@ export function ReportDeskDialog({
     }
   };
 
+  /** After a save: the pupil's siblings join those still offered, with the same day, times and type. The note is the one pupil's. */
+  const suggest = (studentId: string) => {
+    reported.current.add(studentId);
+    const offered = also?.siblings ?? [];
+    const next = { ...draft, note: "" };
+    const show = (found: readonly Sibling[]) => setAlso({ siblings: stillToReport(offered, found, reported.current), draft: next });
+    show([]);
+    const mine = (turn.current += 1);
+    void queryClient.ensureQueryData(familyOf(studentId)).then(
+      (answer) => {
+        if (turn.current === mine) show(answer.siblings);
+      },
+      () => undefined,
+    );
+  };
+
   // Asked before it is sent: a day that has passed cannot be taken back, and a guardian is not told that theirs is changed.
   const warnings = [
     draft.date < today ? t("pastDay") : null,
@@ -188,6 +243,8 @@ export function ReportDeskDialog({
   const blocked = !chosen || saving || !timesHold(draft);
   const set = (next: Partial<Draft>) => setDraft((current) => ({ ...current, ...next }));
   const several = draft.until > draft.date;
+  const siblings = chosen === null ? (also?.siblings ?? []) : [];
+  const nameOf = (sibling: Sibling) => `${sibling.firstName} ${sibling.lastName}`;
 
   return (
     <>
@@ -202,7 +259,19 @@ export function ReportDeskDialog({
             {said.map((line) => (
               <p key={line}>{line}</p>
             ))}
+            {siblings.length > 0 ? (
+              <p>{t("sameGuardian", { names: siblings.map((sibling) => `${nameOf(sibling)}, ${sibling.className ?? t("noClass")}`).join("; ") })}</p>
+            ) : null}
           </div>
+          {siblings.length > 0 ? (
+            <div className="flex flex-wrap gap-2">
+              {siblings.map((sibling) => (
+                <Button key={sibling.id} type="button" variant="outline" size="sm" onClick={() => takeSibling(sibling)}>
+                  {t("reportAlso", { name: nameOf(sibling) })}
+                </Button>
+              ))}
+            </div>
+          ) : null}
 
           {changing ? null : (
             <form role="search" onSubmit={search} className="flex items-end gap-2">
@@ -245,6 +314,7 @@ export function ReportDeskDialog({
                 <span className="font-medium">{chosen.name}</span>
                 <Badge variant="secondary">{chosen.className ?? t("noClass")}</Badge>
                 {chosen.protectedIdentity ? <Badge variant="warning">{t("protected")}</Badge> : null}
+                {family.data?.ofAge ? <Badge variant="secondary">{t("ofAge")}</Badge> : null}
               </p>
               <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
                 <FormField id="desk-date" label={tGuardian("date")}>

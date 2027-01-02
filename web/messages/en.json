@@ -1106,7 +1106,9 @@
     "timetable": "Timetable",
     "guardians": "Guardians",
     "inPeople": "Show in People",
-    "linkFor": "{link} for {name}"
+    "linkFor": "{link} for {name}",
+    "report": "Report absence",
+    "protected": "Protected identity"
   },
   "setup": {
     "title": "School setup",
@@ -15479,7 +15481,9 @@
     "invitedOn": "Invited {when}",
     "notInvited": "Not invited",
     "cannotInvite": "No address, so no invitation can be sent",
-    "invitedBy": "Invitations are sent by {writers}."
+    "invitedBy": "Invitations are sent by {writers}.",
+    "protected": "Protected identity",
+    "reportAbsence": "Report absence"
   },
   "absenceDesk": {
     "title": "Reported absences",
@@ -15525,6 +15529,9 @@
     "byGUARDIAN": "Reported by a guardian",
     "byPUPIL": "Reported by the pupil",
     "byLEAVE": "Granted leave",
-    "byUNKNOWN": "Reported by someone unknown"
+    "byUNKNOWN": "Reported by someone unknown",
+    "ofAge": "Of age",
+    "sameGuardian": "Shares a guardian: {names}.",
+    "reportAlso": "Report {name} too"
   }
 }
