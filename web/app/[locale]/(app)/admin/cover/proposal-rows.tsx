@@ -71,12 +71,20 @@ export function ProposalItems({
   );
 }
 
-/** The rows nobody was proposed for, with why. */
-export function ProposalUnassigned({ entries, lessonText }: { entries: DayProposal["unassigned"]; lessonText: ProposalNames["lessonText"] }) {
+/** The rows nobody was proposed for, with why. In the week's dialog each day has a heading of its own, and this one goes under it. */
+export function ProposalUnassigned({
+  entries,
+  lessonText,
+  heading: Heading = "h3",
+}: {
+  entries: DayProposal["unassigned"];
+  lessonText: ProposalNames["lessonText"];
+  heading?: "h3" | "h4";
+}) {
   const t = useTranslations("coverProposal");
   return (
     <div className="space-y-1">
-      <h3 className="text-sm font-semibold">{t("unassignedTitle", { count: entries.length })}</h3>
+      <Heading className="text-sm font-semibold">{t("unassignedTitle", { count: entries.length })}</Heading>
       <ul className="space-y-1 text-sm">
         {entries.map((entry) => (
           <li key={pairKey(entry)}>

@@ -33,6 +33,7 @@ jest.mock('../../i18n/format', () => ({ ...jest.requireActual('../../i18n/format
 jest.mock('../../services/children', () => ({ ...jest.requireActual('../../services/children'), fetchChildren: jest.fn() }));
 jest.mock('../../services/familySchedule', () => ({ ...jest.requireActual('../../services/familySchedule'), fetchFamilySchedule: jest.fn() }));
 jest.mock('../../services/familyComing', () => ({ ...jest.requireActual('../../services/familyComing'), fetchFamilyComing: jest.fn() }));
+jest.mock('../../services/schoolMenu', () => ({ ...jest.requireActual('../../services/schoolMenu'), fetchSchoolMenu: jest.fn(async () => ({ days: [] })) }));
 
 const t = translatorFor('sv');
 const week = jest.mocked(fetchFamilySchedule);

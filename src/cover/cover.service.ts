@@ -305,7 +305,7 @@ export function lessonsOf(effects: CoverEffects): string[] {
  */
 export function piecesOf(effects: CoverEffects): CoverEffects[] {
   const lessons = lessonsOf(effects);
-  if (effects.byWeek) return lessons.length > 0 || (effects.closedRequests?.length ?? 0) > 0 || (effects.passNotices?.length ?? 0) > 0 ? [effects] : [];
+  if (effects.byWeek) return lessons.length > 0 || (effects.closedRequests?.length ?? 0) > 0 || (effects.passNotices?.length ?? 0) > 0 ? [{ ...effects, lessonIds: lessons }] : [];
   const pieces: CoverEffects[] = [];
   for (let at = 0; at === 0 || at < lessons.length; at += NOTICE_PIECE_LESSONS) {
     const mine = new Set(lessons.slice(at, at + NOTICE_PIECE_LESSONS));

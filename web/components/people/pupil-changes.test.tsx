@@ -60,6 +60,15 @@ describe("Kommande ändringar", () => {
     expect(rows[0]).not.toHaveTextContent("refused");
   });
 
+  // §87.7: a start whose day has passed unmade is said as one the pupil should have made.
+  it.each([
+    ["2020-03-16", "startOverdue(7B|"],
+    ["2099-03-15", "starts(7B|"],
+  ])("says a start on %s in its own words", (date, said) => {
+    show([change({ kind: "START", date })]);
+    expect(screen.getByRole("listitem")).toHaveTextContent(said);
+  });
+
   it("says there is nothing waiting, and when the list could not be read", () => {
     show([]);
     expect(screen.getByText("none")).toBeInTheDocument();
