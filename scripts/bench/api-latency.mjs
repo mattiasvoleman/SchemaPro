@@ -129,41 +129,30 @@ const SCENARIOS = [
     // on the same rows instead of tripping a unique constraint or leaving
     // tens of thousands of records behind.
     //
-    // It also carries its own `@Throttle({ limit: 10, ttl: 30_000 })`, far
-    // stricter than the global limit. That is deliberate and correct for this
-    // route, and it means the endpoint cannot be flood-tested: at full tilt
-    // 99.9% of responses are 429 and the "latency" is the throttler's.
+    // It also carries its own `@Throttle({ limit: 60, ttl: 60_000 })`, stricter
+    // than the global limit, and it is counted per login (CallerThrottlerGuard):
+    // the one token of this run is one bucket whatever address a request names.
+    // The route therefore cannot be flood-tested, and is sampled serially:
+    // spaced single requests, each timed individually, every one a real upsert
+    // rather than a rejection.
     //
-    // 10 per 30s is 0.33 req/s, and autocannon's overallRate is an integer
-    // ≥1 req/s — the allowance cannot be expressed to it at all. So this
-    // scenario is sampled serially instead: spaced single requests, each
-    // timed individually, every one a real upsert rather than a rejection.
-    //
-    // 300 samples, so p99 is rank 297. With 24 it was the slowest single
-    // write, roughly their p96, and on a fresh database only the first sample
-    // inserts. At one bucket's pace of 3.2 s, 300 would take 16 minutes, so
-    // the samples rotate across trackers. ThrottlerGuard keys a bucket on
-    // controller, handler, throttler name and tracker, and the tracker is
-    // `req.ip` (@nestjs/throttler 6.5.0's default getTracker; nothing in src
-    // replaces it). main.ts trusts one proxy hop, so `req.ip` is the single
-    // X-Forwarded-For entry runSerial sends. Twelve of them in rotation at
-    // 300 ms apart keep each bucket's hits ≥ 3.6 s apart — at most 9 inside
-    // any 30 s, under the limit of 10. Were that wrong, the samples would be
-    // 429s and the non-2xx check would fail the run instead.
+    // 300 samples, so p99 is rank 297. 1.1 s apart they put at most 55 inside
+    // any 60 s, under the limit of 60, and take about five and a half minutes.
+    // Were that wrong, the samples would be 429s and the non-2xx check would
+    // fail the run.
     //
     // THE BASELINE. Halfway between two writes each sample also times one
-    // serial GET of FLOOR's path, with the same token and X-Forwarded-For:
-    // write, 150 ms, baseline, 150 ms. The two are adjacent in time and each
+    // serial GET of FLOOR's path, with the same token:
+    // write, 550 ms, baseline, 550 ms. The two are adjacent in time and each
     // follows the other after the same idle, so the runner's CPU speed, the
     // authenticated path, the network stack and short disturbances cancel in
     // write ÷ baseline, and what remains is the write's own cost — WAL flush
-    // and checkpoints included. The writes stay 300 ms plus latencies apart,
-    // so the throttler arithmetic above is unchanged, and the GET counts in
+    // and checkpoints included. The writes stay 1.1 s plus latencies apart,
+    // so the throttler arithmetic above holds, and the GET counts in
     // its own handler's bucket. The ratio is printed at p50, p95 and p99 and
     // not gated until ten runs have calibrated it.
     serialSamples: 300,
-    serialIntervalMs: 300,
-    trackers: 12,
+    serialIntervalMs: 1_100,
     baseline: {
       id: 'write-baseline',
       name: 'write baseline: GET floor, interleaved with the write',
@@ -215,7 +204,7 @@ const percentile = (sorted, p) =>
     : sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)];
 
 /** One request, timed from before fetch to the last byte of its body. */
-async function timed(request, trackers, i) {
+async function timed(request) {
   const started = process.hrtime.bigint();
   let status = 0;
   try {
@@ -224,8 +213,6 @@ async function timed(request, trackers, i) {
       headers: {
         ...(request.headers ?? {}),
         ...(TOKEN ? { authorization: `Bearer ${TOKEN}` } : {}),
-        // One throttler bucket per address; see the attendance scenario.
-        ...(trackers ? { 'x-forwarded-for': `198.51.100.${(i % trackers) + 1}` } : {}),
       },
       body: request.body,
     });
@@ -277,10 +264,10 @@ async function runSerial(scenario) {
   };
 
   for (let i = 0; i < n; i++) {
-    record(own, await timed(scenario.request, scenario.trackers, i));
+    record(own, await timed(scenario.request));
     if (scenario.baseline) {
       await sleep(pause);
-      record(base, await timed(FLOOR.request, scenario.trackers, i));
+      record(base, await timed(FLOOR.request));
     }
     if (i < n - 1) await sleep(pause);
   }

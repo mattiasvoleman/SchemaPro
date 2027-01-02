@@ -5,8 +5,8 @@ import { asUser, createTestApp, type TestHarness } from './utils/test-app';
 /**
  * GET /api/v1/me/schools (Flera skolor per inloggning) with the production
  * rate limiter on: the web server asks it for everybody with several
- * schools, from one address, so the route has a bucket of its own per
- * address (PER_ADDRESS) in place of the global one, and the per-login one.
+ * schools, from one address, so the route has a high ceiling per address
+ * (PER_ADDRESS) in place of the global limit, and the per-login one.
  */
 describe('the login\'s schools under the rate limiter (e2e)', () => {
   let harness: TestHarness;
@@ -27,7 +27,7 @@ describe('the login\'s schools under the rate limiter (e2e)', () => {
     for (let n = 1; n <= 130; n++) {
       last = await request(http()).get('/api/v1/me/schools').set('x-test-user', login(n)).expect(200);
     }
-    // The global guard counts the route per address, against its own limit.
+    // The route is counted per address, against its own ceiling.
     expect(last!.headers['x-ratelimit-limit']).toBe(String(PER_ADDRESS.limit));
     expect(Number(last!.headers['x-ratelimit-remaining'])).toBe(PER_ADDRESS.limit - 130);
   });

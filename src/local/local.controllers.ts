@@ -193,8 +193,8 @@ export class ExternalBookingsController {
   }
 
   /**
-   * Registering is the expedition's, a few people at one address, but a term for forty rooms is forty of them in a
-   * row (the phase measures it), so the ceiling per address is high; the preview, which writes nothing, has none beyond the global.
+   * A term for forty rooms is forty registrations in a row (the phase measures it), so the limit is high; the preview, which
+   * writes nothing, has none beyond the global.
    */
   @Post()
   @Throttle({ default: { limit: 120, ttl: 60_000 } })
