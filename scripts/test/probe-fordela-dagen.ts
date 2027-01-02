@@ -39,9 +39,9 @@
  *   (fd-m) Inställt and Självstudier in bulk (G5e): random days, with passes that are released and pupils moved for the day; the bulk answers, writes and tells as the board's
  *          decision made one row at a time, and so does the Ångra of the same rows afterwards;
  *   (fd-n) the statements of that bulk, and of its Ångra, at fifty and at two hundred lessons;
- *   (fd-o) a refusal far into a long list names the same lesson, and nothing is written;
+ *   (fd-o) a refusal far into a long list names the same lesson, and nothing is written, for Ångra too;
  *   (fd-p) Självstudier in bulk releasing passes: who comes back is not told that the cover is withdrawn, who leaves is, who is taken off is not put back; a stale press on a covered pass is refused;
- *   (fd-q) Ångra in bulk (G5e): random days decided row by row in every way, with registers, clashes and grundschema lessons that have changed since; the bulk answers,
+ *   (fd-q) Ångra in bulk (G5e): random days decided row by row in every way, every third in Utkast, with registers, clashes and grundschema lessons that have changed since; the bulk answers,
  *          writes and tells as one Ångra at a time;
  *   (fd-g) the real users.remove (its per-person lock first) and a real withdrawal against Ångra, Flera på en gång, the day's apply with a vikarie who is away part of the day, an
  *          assignment, a colleague's yes and a decision that puts in the co-teacher a withdrawal puts back, in both orders: no deadlock and no untranslated error (the reviews of #743;
@@ -1395,7 +1395,44 @@ async function main(): Promise<void> {
     }
   }
 
-  /** What has happened since the decisions: a register on some passes, another lesson for some who were taken off, another teacher for some grundschema lessons. */
+  /** Utkast, with the grundschema published as it stands: a pass follows the publication, and what the grundschema says afterwards is the draft's. */
+  async function asUtkast(database: string, world: World) {
+    const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, database)) });
+    try {
+      const S = world.S;
+      const masters = await owner.masterLesson.findMany({ where: { schoolId: S } });
+      await owner.publicationSettings.create({ data: { schoolId: S, publishMode: 'DRAFT' } });
+      const publication = await owner.timetablePublication.create({
+        data: { schoolId: S, academicYearId: world.Y, kind: 'BASELINE', outcome: 'PUBLISHED', publishMode: 'DRAFT', validFrom: new Date('2096-08-13'), validTo: new Date('2097-06-10'), lessonCount: masters.length },
+      });
+      await owner.publishedLesson.createMany({
+        data: masters.map((m) => ({
+          schoolId: S, publicationId: publication.id, academicYearId: world.Y, masterLessonId: m.id, subjectId: m.subjectId, studentGroupId: m.studentGroupId, teacherId: m.teacherId, coTeacherId: m.coTeacherId,
+          roomId: m.roomId, dayOfWeek: m.dayOfWeek, startTime: m.startTime, endTime: m.endTime, isLocked: m.isLocked, isGenerated: m.isGenerated, isParked: m.isParked, recurrence: m.recurrence, startDate: m.startDate, endDate: m.endDate,
+        })),
+      });
+    } finally {
+      await owner.$disconnect();
+    }
+  }
+
+  /** In Utkast a published lesson is fixed: a later publication is what says a change. A Direkt school has no publication, and nothing happens. */
+  async function publishedAgain(owner: PrismaClient, world: World, teachers: ReadonlyMap<string, string>) {
+    const first = teachers.size === 0 ? [] : await owner.publishedLesson.findMany({ where: { schoolId: world.S } });
+    if (first.length === 0) return;
+    const publication = await owner.timetablePublication.create({
+      data: { schoolId: world.S, academicYearId: world.Y, kind: 'PUBLISH', outcome: 'PUBLISHED', publishMode: 'DRAFT', validFrom: new Date('2096-08-13'), validTo: new Date('2097-06-10'), lessonCount: first.length },
+    });
+    await owner.publishedLesson.createMany({
+      data: first.map(({ id: _id, publicationId: _publication, ...lesson }) => ({
+        ...lesson,
+        publicationId: publication.id,
+        ...(teachers.has(lesson.masterLessonId) ? { teacherId: teachers.get(lesson.masterLessonId)!, coTeacherId: null } : {}),
+      })),
+    });
+  }
+
+  /** What has happened since the decisions: a register on some passes, another lesson for some who were taken off, another teacher for some grundschema lessons (in Utkast published or not). */
   async function sinceDecided(database: string, world: World, r: Rng) {
     const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, database)) });
     try {
@@ -1403,6 +1440,7 @@ async function main(): Promise<void> {
       const decided = await owner.teacherAbsenceCover.findMany({ where: { schoolId: S }, orderBy: { decidedAt: 'asc' } });
       const passes = await owner.calendarLesson.findMany({ where: { id: { in: decided.map((row) => row.calendarLessonId) } }, orderBy: [{ startsAt: 'asc' }, { studentGroup: { name: 'asc' } }] });
       const groups = await owner.studentGroup.findMany({ where: { schoolId: S, kind: 'CLASS' }, orderBy: { name: 'asc' } });
+      const published = new Map<string, string>();
       for (const [lesson, decision] of passes.flatMap((lesson) => decided.filter((row) => row.calendarLessonId === lesson.id).map((row) => [lesson, row] as const))) {
         if (r.chance(0.15)) {
           const pupil = await owner.user.findFirst({ where: { schoolId: S, role: 'STUDENT', studentGroupId: lesson.studentGroupId }, orderBy: { email: 'asc' } });
@@ -1418,15 +1456,18 @@ async function main(): Promise<void> {
           await owner.calendarLessonTeacher.create({ data: { schoolId: S, calendarLessonId: other.id, teacherId: removed.teacherId, role: 'LEAD' } });
         }
         if (lesson.masterLessonId && r.chance(0.35)) {
-          await owner.masterLesson.update({ where: { id: lesson.masterLessonId }, data: { teacherId: r.pick(world.teachers), coTeacherId: null } }).catch(() => undefined);
+          const teacherId = r.pick(world.teachers);
+          await owner.masterLesson.update({ where: { id: lesson.masterLessonId }, data: { teacherId, coTeacherId: null } }).catch(() => undefined);
+          if (r.chance(0.5)) published.set(lesson.masterLessonId, teacherId);
         }
       }
+      await publishedAgain(owner, world, published);
     } finally {
       await owner.$disconnect();
     }
   }
 
-  const taken = { worlds: 0, items: 0, done: 0, held: 0, both: 0, reinstated: 0, refused: new Map<string, number>(), kinds: new Map<string, number>() };
+  const taken = { worlds: 0, utkast: 0, utkastHeld: 0, items: 0, done: 0, held: 0, both: 0, reinstated: 0, refused: new Map<string, number>(), kinds: new Map<string, number>() };
 
   /** One day decided row by row, in every way, and then taken back with one bulk of Ångra. */
   async function undoWorld(seed: number): Promise<void> {
@@ -1435,6 +1476,9 @@ async function main(): Promise<void> {
     const w = await build('probe_fd_w', r, { lessonsPerClass: [3, 5], classCount: r.int(4, 8) });
     await forBoard('probe_fd_w', w, r);
     await withMasters('probe_fd_w', w, r);
+    // Every third day is a Utkast school's.
+    const utkast = seed % 3 === 0;
+    if (utkast) await asUtkast('probe_fd_w', w);
     const mine = await services('probe_fd_w', 'branch');
     try {
       const open = (await mine.cover.board(DAY, DAY, w.admin)).items.filter((item) => item.status === 'OPEN');
@@ -1472,6 +1516,7 @@ async function main(): Promise<void> {
       const after = await snapshot('probe_fd_b', w.S);
       compareTables(before, await snapshot('probe_fd_a', w.S), after);
       taken.worlds += 1;
+      if (utkast) taken.utkast += 1;
       taken.items += items.length;
       for (const item of decided) taken.kinds.set(item.decision!, (taken.kinds.get(item.decision!) ?? 0) + 1);
       if ('status' in a.outcome) {
@@ -1483,7 +1528,9 @@ async function main(): Promise<void> {
       taken.both += items.length - new Set(items.map((item) => item.lessonId)).size;
       const lessons = before.get('CalendarLessons')!;
       const undone = new Set(items.map((item) => item.lessonId));
-      taken.held += lessons.filter((row) => undone.has(String(row['id'])) && row['teachersWhenLeft'] !== null).length;
+      const held = lessons.filter((row) => undone.has(String(row['id'])) && row['teachersWhenLeft'] !== null).length;
+      taken.held += held;
+      if (utkast) taken.utkastHeld += held;
       taken.reinstated += lessons.filter((row) => row['status'] === 'CANCELLED').length - after.get('CalendarLessons')!.filter((row) => row['status'] === 'CANCELLED').length;
     } catch (error) {
       throw new Error(`seed ${seed} (${items.length} rows of ${decided.length}): ${error instanceof Error ? error.message : String(error)}`);
@@ -2093,9 +2140,10 @@ async function main(): Promise<void> {
     await check(`(fd-q) Ångra i mängd: ${WORLDS} slumpade dagar, beslutade rad för rad och sedan ångrade, mot Ångra ett i taget`, async () => {
       for (let seed = SEED; seed < SEED + WORLDS; seed += 1) await undoWorld(seed);
       console.log(
-        `     ${taken.worlds} dagar, ${taken.items} rader, ${taken.done} ångrade; ${taken.held} pass med behållna lärare, ${taken.both} andra rader på en lektion, ${taken.reinstated} återinställda; beslut ${JSON.stringify(Object.fromEntries(taken.kinds))}; avslag ${JSON.stringify([...taken.refused])}`,
+        `     ${taken.worlds} dagar (${taken.utkast} i Utkast), ${taken.items} rader, ${taken.done} ångrade; ${taken.held} pass med behållna lärare (${taken.utkastHeld} i Utkast), ${taken.both} andra rader på en lektion, ${taken.reinstated} återinställda; beslut ${JSON.stringify(Object.fromEntries(taken.kinds))}; avslag ${JSON.stringify([...taken.refused])}`,
       );
       assert.ok(taken.done > 0 && taken.held > 0 && taken.reinstated > 0, 'nothing that follows its lesson or was cancelled was taken back');
+      assert.ok(taken.utkast > 0 && taken.utkastHeld > 0, 'nothing that follows its lesson was taken back on a Utkast day');
     });
 
     await check('(fd-n) Inställt, Självstudier och Ångra vid taket: transaktionens satser växer inte med lektionerna, utom beskedens', async () => {
@@ -2174,6 +2222,40 @@ async function main(): Promise<void> {
           await facit.close();
           await branch.close();
         }
+      }
+      // Ångra the same: the teacher of a pass far into the list has got another lesson at that time, since the decision.
+      await clone('probe_fd_w', TEMPLATE);
+      const w = await boardWeek('probe_fd_w', 200);
+      const named = w.items[150]!.lessonId;
+      const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, 'probe_fd_w')) });
+      const lesson = await owner.calendarLesson.findUniqueOrThrow({ where: { id: named }, include: { teachers: true } });
+      const decided = await services('probe_fd_w', 'branch');
+      await decided.cover.bulk({ action: 'SUPERVISED_STUDY', items: w.items } as never, w.admin);
+      await decided.close();
+      const other = await owner.calendarLesson.create({
+        data: { schoolId: lesson.schoolId, subjectId: lesson.subjectId, studentGroupId: lesson.studentGroupId, date: lesson.date, startsAt: lesson.startsAt, endsAt: lesson.endsAt, status: 'SCHEDULED' },
+      });
+      await owner.calendarLessonTeacher.create({ data: { schoolId: lesson.schoolId, calendarLessonId: other.id, teacherId: lesson.teachers[0]!.teacherId, role: 'LEAD' } });
+      await owner.$disconnect();
+      await clone('probe_fd_a', 'probe_fd_w');
+      await clone('probe_fd_b', 'probe_fd_w');
+      const before = await snapshot('probe_fd_w', lesson.schoolId);
+      const facit = await services('probe_fd_a', 'facit');
+      const branch = await services('probe_fd_b', 'branch');
+      try {
+        const items = w.items.map((item) => ({ ...item, expected: 'HANDLED' as const }));
+        const a = await bulked(facit, w.admin, 'UNDO', items);
+        const b = await bulked(branch, w.admin, 'UNDO', items);
+        assert.ok('status' in a.outcome, 'the Ångra was not refused');
+        assert.deepEqual(b.outcome, a.outcome, 'UNDO');
+        const body = a.outcome.body as { code?: string; params?: { lessonId?: string } };
+        assert.equal(body.code, 'COVER_UNDO_CLASH');
+        assert.equal(body.params?.lessonId, named, 'UNDO');
+        const after = await snapshot('probe_fd_b', lesson.schoolId);
+        for (const [table, rows] of before) assert.deepEqual(after.get(table), rows, `UNDO: a refused bulk wrote ${table}`);
+      } finally {
+        await facit.close();
+        await branch.close();
       }
     });
     await check('(fd-p) Självstudier i mängd: vikarien som kommer tillbaka som lektionens lärare får inget återtaget, den vars eget par beslutas sätts inte tillbaka; ett gammalt tryck på ett täckt pass nekas', async () => {
