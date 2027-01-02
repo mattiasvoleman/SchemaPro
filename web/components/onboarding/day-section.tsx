@@ -195,6 +195,7 @@ export function DaySection({ studentId, today, timezone, writes }: DaySectionPro
                       movedFrom: (when) => tMark("movedFrom", { when }),
                       study: tMark("study"),
                       otherGroup: tMark("otherGroup"),
+                      newRoom: tMark("newRoom"),
                     })
                   : [];
                 const mark = row.register?.status ?? null;

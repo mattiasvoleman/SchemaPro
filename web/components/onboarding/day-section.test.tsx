@@ -154,6 +154,13 @@ describe("I dag on the pupil page", () => {
     expect(screen.queryByRole("button", { name: "Gör giltiga" })).toBeNull();
   });
 
+  it("marks a lesson that stands in a new room", async () => {
+    state.week = weekOf([planned("l-ma", "Matematik", "08:10", "08:50", { newRoom: true })]);
+    state.register = [{ lessons: [MATHS] }];
+    show();
+    expect((await rows())[0]).toHaveTextContent("Ny sal");
+  });
+
   it("says that a cancelled lesson is cancelled and links no register of it", async () => {
     state.register = [{ lessons: [held("l-ma", "Matematik", "07", { cancelled: true })] }];
     state.week = weekOf([planned("l-ma", "Matematik", "08:10", "08:50", { status: "CANCELLED", teachers: [] })]);
