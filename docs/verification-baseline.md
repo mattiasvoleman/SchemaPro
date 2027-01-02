@@ -486,6 +486,19 @@ Two concrete leads from the per-chunk breakdown:
    `storage-stub.test.ts` holds the stub to what the installed supabase-js
    imports, and fails if app code ever calls `supabase.storage`.
 
+   *Update 2027-01-02:* two more parts go the same way, for the browser build
+   only: `@supabase/functions-js` (`utils/supabase/functions-stub.ts`; the app
+   has no Edge Functions) and auth-js's `lib/webauthn` with its error table
+   (`utils/supabase/webauthn-stub.ts`; no passkeys and no WebAuthn factor).
+   The second is aliased by the specifier auth-js writes, `./lib/webauthn`,
+   which an upgrade can change without a failed build; `webauthn-stub.test.ts`
+   reads the installed package for it. The 87 routes that carry the SDK in
+   their first load are 3.6–3.7KB smaller (`/admin/timetable`: 3 739B, from
+   74B left under the budget to 3 813B), and the shared runtime is unchanged.
+   `e2e/smoke.spec.ts` sends a sign-in that is refused and a sign-out through
+   the built client, and fails on a stub's refusal also where the SDK only
+   logs it.
+
 5. **`NextIntlClientProvider` is rendered with no `messages` prop**, which
    next-intl treats as "send everything" — all 32 namespaces reach the client
    on every route, so `/login` carries the admin timetable strings. That is RSC

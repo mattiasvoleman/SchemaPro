@@ -331,7 +331,7 @@ describe('DayMoveService.standing', () => {
 
     await expect(world.standing('2099-03-24')).resolves.toEqual([{ lessonId: 'lesson-2', stops: [{ kind: 'ROOM' }] }]);
 
-    expect(world.tx.calendarLesson!.findMany!.mock.calls[0]![0]).toMatchObject({ where: { schoolId: SCHOOL, date: at('2099-03-24', '00:00'), status: 'SCHEDULED', movedFromDate: { not: null } } });
+    expect(world.tx.calendarLesson!.findMany!.mock.calls[0]![0]).toMatchObject({ where: { schoolId: SCHOOL, date: at('2099-03-24', '00:00'), status: 'SCHEDULED', OR: [{ movedFromDate: { not: null } }, { addedAt: { not: null } }] } });
     expect(world.tx.calendarLesson!.findMany!.mock.calls[0]![0].where.startsAt.gt).toBeInstanceOf(Date);
     expect(jest.mocked(judgeDayMove).mock.calls[0]![3]).toEqual({ date: '2099-03-24', startTime: '10:00', endTime: '11:00', roomId: 'room-1' });
     expect(world.tx.$executeRaw).not.toHaveBeenCalled();

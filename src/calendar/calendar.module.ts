@@ -1,8 +1,10 @@
 import { Module } from '@nestjs/common';
+import { LessonMovesModule } from '../lesson-moves/lesson-moves.module';
 import { CalendarService } from './calendar.service';
 import { CalendarLessonsController } from './calendar-lessons.controller';
 import { CalendarLessonsService } from './calendar-lessons.service';
 import { DayMoveService } from './day-move.service';
+import { ExtraLessonService } from './extra-lesson.service';
 import { MasterLessonsController } from './master-lessons.controller';
 import { MasterLessonsService } from './master-lessons.service';
 import { MassEditController } from './mass-edit.controller';
@@ -19,6 +21,7 @@ import { ScheduleVersionsController } from './schedule-versions.controller';
 import { ScheduleVersionsService } from './schedule-versions.service';
 
 @Module({
+  imports: [LessonMovesModule],
   controllers: [
     // CalendarController (POST /calendar/publish) is registered by
     // PublicationModule, which logs and gates it.
@@ -32,6 +35,7 @@ import { ScheduleVersionsService } from './schedule-versions.service';
     CalendarService,
     CalendarLessonsService,
     DayMoveService,
+    ExtraLessonService,
     MasterLessonsService,
     LessonSplitService,
     BlockCardSplitService,

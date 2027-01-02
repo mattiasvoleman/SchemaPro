@@ -63,6 +63,7 @@ vi.mock("@/lib/queries", () => ({
   useSubjects: () => ({ data: [{ id: "s-ma", name: "Matematik" }], isError: false }),
   useGroups: () => ({ data: [{ id: "g-7a", name: "7A" }], isError: false }),
   useRooms: () => ({ data: [], isError: false }),
+  useAcademicYears: () => ({ data: [], isSuccess: true }),
   useLessonActions: () => ({
     cancel: { mutateAsync: cancel, isPending: false },
     reinstate: { mutateAsync: reinstate, isPending: false },
@@ -587,6 +588,41 @@ describe("Dagsplanering", () => {
       const dialog = await screen.findByRole("dialog");
       expect(within(dialog).getByLabelText("Börjar")).toHaveValue("10:00");
       expect(within(dialog).getByLabelText("Slutar")).toHaveValue("11:00");
+    });
+  });
+
+  describe("Extra lektion", () => {
+    // Far ahead: only a lesson that has not begun is removed.
+    const EXTRA = { ...LESSON, id: "cl-9", date: "2099-10-12", startsAt: "2099-10-12T08:00:00Z", endsAt: "2099-10-12T09:00:00Z", addedAt: "2026-10-01T07:00:00Z" };
+
+    it("opens the dialog from the page's header", async () => {
+      renderPage();
+      await userEvent.click(screen.getByRole("button", { name: "Lägg till lektion" }));
+      expect(await screen.findByRole("dialog", {}, { timeout: 5000 })).toHaveAccessibleName("Lägg till en lektion");
+    });
+
+    it("marks the lesson that was added, and asks before it is taken away", async () => {
+      state.lessons = { data: [EXTRA], isLoading: false, isError: false };
+      renderPage();
+      const row = screen.getAllByRole("row")[1]!;
+      expect(within(row).getByText("Extra")).toBeInTheDocument();
+      // Asked about as a moved one is: something may have been booked on it since.
+      await waitFor(() => expect(standing.asked).toContain(state.asked.at(-1)));
+      await userEvent.click(within(row).getByRole("button", { name: /^Ta bort 08:00–09:00 Matematik 7A$/ }));
+      expect(await screen.findByRole("dialog", {}, { timeout: 5000 })).toHaveAccessibleName("Ta bort den extra lektionen?");
+    });
+
+    it("offers no removal of a lesson from the grundschema, nor of one that has begun", () => {
+      state.lessons = { data: [LESSON, { ...EXTRA, startsAt: "2020-10-12T08:00:00Z", endsAt: "2020-10-12T09:00:00Z" }], isLoading: false, isError: false };
+      renderPage();
+      expect(screen.queryByRole("button", { name: /^Ta bort/ })).not.toBeInTheDocument();
+      expect(screen.getAllByText("Extra")).toHaveLength(1);
+    });
+
+    it("offers it on a cancelled one too", () => {
+      state.lessons = { data: [{ ...EXTRA, status: "CANCELLED" }], isLoading: false, isError: false };
+      renderPage();
+      expect(screen.getByRole("button", { name: /^Ta bort/ })).toBeInTheDocument();
     });
   });
 });
