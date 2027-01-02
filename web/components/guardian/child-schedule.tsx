@@ -33,6 +33,9 @@ import {
 } from "@/lib/family-schedule";
 import { nameAmong, type NamedChild } from "@/lib/child-name";
 import { useFamilySchedule } from "@/lib/guardian-schedule-queries";
+import { menuByDate } from "@/lib/school-menu";
+import { menuMissing, useSchoolMenu } from "@/lib/school-menu-queries";
+import { DayMenu } from "@/components/school-menu/day-menu";
 import { sheetFromFamily } from "@/lib/print-sheet";
 import { PrintWeekButton } from "@/components/timetable-sheet/print-week-button";
 import { Badge } from "@/components/ui/badge";
@@ -47,19 +50,26 @@ export type ChildScheduleChild = NamedChild;
 
 type View = "today" | "week";
 
-function DayList({ day, label, empty }: { day: FamilyDay; label: string; empty: string }) {
+function DayList({ day, label, empty, menu }: { day: FamilyDay; label: string; empty: string; menu?: string }) {
   const t = useTranslations("guardian.schedule");
+  const locale = useLocale();
+  // The dishes stand at the day's lunch, and at the top of a day whose lunch the school does not publish.
+  const atLunch = day.entries.find((entry) => entry.kind === "LUNCH")?.key;
+  const weekday = new Intl.DateTimeFormat(locale, { weekday: "long", timeZone: "UTC" }).format(new Date(`${day.date}T00:00:00Z`));
   return (
     <section aria-label={label} className="space-y-1.5">
       {/* No CSS capitalize: the day names come capitalised, and it would
           also capitalise the month ("Måndag 12 Oktober"). */}
       <h3 className="text-sm font-semibold">{label}</h3>
+      {menu && atLunch === undefined ? <DayMenu day={weekday} text={menu} named className="rounded-md bg-muted/50 px-3 py-1.5" /> : null}
       {day.entries.length === 0 ? (
         <p className="text-sm text-muted-foreground">{empty}</p>
       ) : (
         <ul className="space-y-1.5">
           {day.entries.map((entry) => (
-            <EntryRow key={entry.key} entry={entry} lunch={t("lunch")} />
+            <EntryRow key={entry.key} entry={entry} lunch={t("lunch")}>
+              {menu && entry.key === atLunch ? <DayMenu day={weekday} text={menu} /> : null}
+            </EntryRow>
           ))}
         </ul>
       )}
@@ -73,7 +83,7 @@ function useMarkWords() {
   return { moved: tMark("moved"), movedFrom: (when: string) => tMark("movedFrom", { when }), study: tMark("study"), otherGroup: tMark("otherGroup") };
 }
 
-function EntryRow({ entry, lunch }: { entry: FamilyEntry; lunch: string }) {
+function EntryRow({ entry, lunch, children }: { entry: FamilyEntry; lunch: string; children?: React.ReactNode }) {
   const t = useTranslations("guardian.schedule");
   const locale = useLocale();
   const words = useMarkWords();
@@ -86,7 +96,10 @@ function EntryRow({ entry, lunch }: { entry: FamilyEntry; lunch: string }) {
     return (
       <li className="flex flex-wrap gap-x-3 rounded-md bg-muted/50 px-3 py-1.5 text-sm text-muted-foreground">
         {time}
-        <span className="min-w-0 flex-1 basis-32 break-words">{entry.kind === "LUNCH" ? lunch : entry.name}</span>
+        <span className="min-w-0 flex-1 basis-32 break-words">
+          {entry.kind === "LUNCH" ? lunch : entry.name}
+          {children}
+        </span>
       </li>
     );
   }
@@ -135,6 +148,7 @@ function EntryRow({ entry, lunch }: { entry: FamilyEntry; lunch: string }) {
 /** `school` heads a printed week: the school's name, as the guardian's own profile says it. */
 export function ChildSchedule({ childList, school = "" }: { childList: ChildScheduleChild[]; school?: string }) {
   const t = useTranslations("guardian.schedule");
+  const tMenu = useTranslations("schoolMenu");
   const tDays = useTranslations("days");
   const locale = useLocale();
   const markWords = useMarkWords();
@@ -146,7 +160,11 @@ export function ChildSchedule({ childList, school = "" }: { childList: ChildSche
 
   const selected = childList.find((child) => child.id === childId) ?? childList[0] ?? null;
   const { data, error, isLoading, isFetching, isPlaceholderData } = useFamilySchedule(selected?.id ?? null, week);
+  // The school's menu for the week on screen: one read for every child, and the schedule does not wait for it.
+  const onScreen = data && data.student.id === selected?.id ? data.week : null;
+  const menu = useSchoolMenu(onScreen?.from ?? null, onScreen ? shiftDate(onScreen.from, 6) : null);
   if (!selected) return null;
+  const dishes = menuByDate(menu.data?.days ?? []);
 
   const dayMonth = (date: string) => {
     const [y, m, d] = date.split("-").map(Number) as [number, number, number];
@@ -255,6 +273,7 @@ export function ChildSchedule({ childList, school = "" }: { childList: ChildSche
         </div>
       ) : null}
 
+      {menu.isError && !menuMissing(menu.error) ? <p className="text-sm text-muted-foreground">{tMenu("loadFailed")}.</p> : null}
       <div className="space-y-4">
         {shown?.upcomingClass ? (
           <Notice tone="neutral">
@@ -282,14 +301,14 @@ export function ChildSchedule({ childList, school = "" }: { childList: ChildSche
           </div>
         ) : view === "today" ? (
           todayDay ? (
-            <DayList day={todayDay} label={dayLabel(todayDay)} empty={t("emptyToday")} />
+            <DayList day={todayDay} label={dayLabel(todayDay)} empty={t("emptyToday")} menu={dishes.get(todayDay.date)} />
           ) : (
             <p className="text-sm text-muted-foreground">{t("emptyToday")}</p>
           )
-        ) : days.every((day) => day.entries.length === 0) ? (
+        ) : days.every((day) => day.entries.length === 0 && !dishes.has(day.date)) ? (
           <p className="text-sm text-muted-foreground">{t("emptyWeek")}</p>
         ) : (
-          days.map((day) => <DayList key={day.date} day={day} label={dayLabel(day)} empty={t("emptyDay")} />)
+          days.map((day) => <DayList key={day.date} day={day} label={dayLabel(day)} empty={t("emptyDay")} menu={dishes.get(day.date)} />)
         )}
       </div>
     </SectionCard>

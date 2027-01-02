@@ -4,7 +4,7 @@ import { CalendarLessonsService } from '../calendar/calendar-lessons.service';
 import type { PrismaService } from '../database/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { RealtimeService } from '../realtime/realtime.service';
-import { CoverService, emptyEffects, errorTag, NOTICES_BUDGET_MS, NOTICES_IN_THE_DECISION_BEFORE_MS, type CoverEffects } from './cover.service';
+import { CoverService, emptyEffects, errorTag, NOTICE_LOCK_WAIT, NOTICES_BUDGET_MS, NOTICES_IN_THE_DECISION_BEFORE_MS, type CoverEffects } from './cover.service';
 
 /**
  * g579, the review of "Beskeden vid vikariat försvinner aldrig tyst": the time the notices may take. A decision that has used most of its transaction's time leaves its notices to the
@@ -61,6 +61,36 @@ describe('CoverService: the time of the notices', () => {
     await cover.tellWithin(tx as never, testUser(), effects);
     expect(effects.told).toBe(true);
     expect(notifications.notifyUsers).toHaveBeenCalled();
+  });
+
+  it('the notices join the decision up to eighteen seconds into its transaction, and not a millisecond later', async () => {
+    expect(NOTICES_IN_THE_DECISION_BEFORE_MS).toBe(18_000);
+    const late = effectsOf(3);
+    tx.$queryRaw = jest.fn().mockResolvedValue([{ seconds: 18.001 }]);
+    await cover.tellWithin(tx as never, testUser(), late);
+    expect(late.told).toBeUndefined();
+    const inTime = effectsOf(3);
+    tx.$queryRaw = jest.fn().mockResolvedValue([{ seconds: 18 }]);
+    await cover.tellWithin(tx as never, testUser(), inTime);
+    expect(inTime.told).toBe(true);
+  });
+
+  it('waits for a person’s row no longer than NOTICE_LOCK_WAIT: set inside the savepoint, and the transaction’s own setting put back before it is released', async () => {
+    tx.$queryRaw = jest.fn().mockImplementation((strings: TemplateStringsArray) => Promise.resolve(strings.join('?').includes('lock_timeout') ? [{ previous: '30s' }] : [{ seconds: 1 }]));
+    await cover.tellWithin(tx as never, testUser(), effectsOf(3));
+    expect(NOTICE_LOCK_WAIT).toBe('5s');
+    const raw = tx.$executeRaw as unknown as jest.Mock;
+    const settings = raw.mock.calls
+      .map((call, at) => ({ sql: (call[0] as TemplateStringsArray).join('?'), value: call[1] as string, at: raw.mock.invocationCallOrder[at]! }))
+      .filter((statement) => statement.sql === "SELECT set_config('lock_timeout', ?, true)");
+    expect(settings.map((statement) => statement.value)).toEqual(['5s', '30s']);
+    const unsafe = tx.$executeRawUnsafe as unknown as jest.Mock;
+    const orderOf = (prefix: string) => unsafe.mock.invocationCallOrder[unsafe.mock.calls.findIndex(([sql]) => String(sql).startsWith(prefix))]!;
+    const notice = notifications.notifyUsers.mock.invocationCallOrder;
+    expect(orderOf('SAVEPOINT cover_notices_')).toBeLessThan(settings[0]!.at);
+    expect(settings[0]!.at).toBeLessThan(notice[0]!);
+    expect(notice[notice.length - 1]!).toBeLessThan(settings[1]!.at);
+    expect(settings[1]!.at).toBeLessThan(orderOf('RELEASE SAVEPOINT cover_notices_'));
   });
 
   it('afterCommit starts no try after the budget: the pieces that are left are not tried and are said as not written', async () => {

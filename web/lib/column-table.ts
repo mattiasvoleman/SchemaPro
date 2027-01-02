@@ -147,10 +147,10 @@ function detectDelimiter(input: string): TableDelimiter {
   return best;
 }
 
-/** Parses text into a table. Never throws: whatever the text, a result comes back. A leading BOM is removed. */
-export function readTable(text: string): RawTable {
+/** Parses text into a table. Never throws: whatever the text, a result comes back. A leading BOM is removed. `known`: the delimiter, where the caller knows it. */
+export function readTable(text: string, known?: TableDelimiter): RawTable {
   const input = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
-  const delimiter = detectDelimiter(input);
+  const delimiter = known ?? detectDelimiter(input);
   const { rows, rowNumbers, unterminated } = tokenise(input, delimiter, Infinity);
   return { rows, rowNumbers, delimiter, unterminated };
 }

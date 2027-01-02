@@ -1536,7 +1536,7 @@ async function main(): Promise<void> {
     });
 
     await check('(fd-i) Vikarie till markerade vid taket: transaktionens satser växer inte med raderna', async () => {
-      // Both over thirty lessons, where the notices are written after the commit, so that what is counted is the decision's transaction.
+      // The notices are written in the decision's transaction (NOTICES_IN_THE_DECISION_MAX) and are counted with it, one insert for every 500 rows. What is counted is the decision's transaction.
       const counts: number[] = [];
       for (const perDay of [7, 12]) {
         await clone('probe_fd_w', TEMPLATE);
@@ -1622,7 +1622,7 @@ async function main(): Promise<void> {
         assert.equal(proposal.rows, WEEK_PROPOSAL_CAP);
         assert.equal(proposal.items.length, WEEK_PROPOSAL_CAP, `${proposal.unassigned.length} rows without anybody`);
         const items = proposal.items.map(({ lessonId, absenceId, userId }) => ({ lessonId, absenceId, userId }));
-        // The transaction that decides, and the whole call: over thirty lessons the notices are written after its commit.
+        // The transaction that decides, and the whole call: the notices are written in the transaction when it has used no more than NOTICES_IN_THE_DECISION_BEFORE_MS, else after its commit.
         let committed = 0;
         let whole = 0;
         const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };

@@ -82,6 +82,7 @@ import { AckModule } from '../../src/ack/ack.module';
 import { LessonMovesModule } from '../../src/lesson-moves/lesson-moves.module';
 import { ChecklistsModule } from '../../src/checklists/checklists.module';
 import { SchoolContactModule } from '../../src/school-contact/school-contact.module';
+import { SchoolMenuModule } from '../../src/school-menu/school-menu.module';
 import { SchoolDayModule } from '../../src/school-day/school-day.module';
 import { ExamsModule } from '../../src/exams/exams.module';
 import { ClassTeacherModule } from '../../src/class-teacher/class-teacher.module';
@@ -241,6 +242,7 @@ export const FEATURE_MODULES = [
   LessonMovesModule,
   ChecklistsModule,
   SchoolContactModule,
+  SchoolMenuModule,
   SchoolDayModule,
   ExamsModule,
   ClassTeacherModule,
