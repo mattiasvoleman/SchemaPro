@@ -10,6 +10,7 @@ import {
   type PrismaMock,
   type TxMock,
 } from '../../test/utils/prisma-mock';
+import { recordedReads } from '../../test/utils/recorded-reads';
 import { Role } from '../auth/enums/role.enum';
 import type { PrismaService } from '../database/prisma.service';
 import { FamilyService } from './family.service';
@@ -469,6 +470,52 @@ describe('FamilyService', () => {
       );
       expect(prisma.withRls).not.toHaveBeenCalled();
       expect(tx.absenceReport.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('createAbsenceReport: lessons the register already holds as absent', () => {
+    const lesson = (start: string, end: string) => ({
+      calendarLesson: {
+        date: new Date('2026-08-07T00:00:00.000Z'),
+        startsAt: new Date(`2026-08-07T${start}:00.000Z`),
+        endsAt: new Date(`2026-08-07T${end}:00.000Z`),
+        school: { timezone: 'Europe/Stockholm' },
+      },
+    });
+    const dto = (overrides: Record<string, string> = {}) => ({ studentId: STUDENT_ID, date: '2026-08-07', type: 'SICK', ...overrides });
+
+    beforeEach(() => {
+      arrangeStudentRow();
+      tx.absenceReport.create.mockResolvedValue({ id: REPORT_ID, studentId: STUDENT_ID, date: new Date('2026-08-07T00:00:00.000Z') });
+      // 08:00-09:00 and 13:00-14:00 in the school's clock (UTC+2 in August).
+      tx.attendanceRecord.findMany.mockResolvedValue([lesson('06:00', '07:00'), lesson('11:00', '12:00')]);
+    });
+
+    it('tells the school how many, of the reported days, not cancelled, and logs the read of the pupil’s register', async () => {
+      await expect(service.createAbsenceReport(dto() as any, testUser({ channel: 'WEB' }))).resolves.toMatchObject({ id: REPORT_ID, registeredAbsent: 2 });
+      expect(tx.attendanceRecord.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { studentId: STUDENT_ID, status: 'ABSENT', calendarLesson: { date: { in: [new Date('2026-08-07T00:00:00.000Z')] }, status: { not: 'CANCELLED' } } },
+        }),
+      );
+      expect(recordedReads(tx)).toEqual([{ kind: 'ATTENDANCE', channel: 'WEB', ids: [STUDENT_ID] }]);
+    });
+
+    it('counts only the lessons within the report’s time, by the school’s clock', async () => {
+      await expect(service.createAbsenceReport(dto({ startTime: '12:00', endTime: '15:00' }) as any, testUser())).resolves.toMatchObject({ registeredAbsent: 1 });
+    });
+
+    it('says none, and logs no read, where the register holds none', async () => {
+      tx.attendanceRecord.findMany.mockResolvedValue([]);
+      await expect(service.createAbsenceReport(dto() as any, testUser({ channel: 'WEB' }))).resolves.toMatchObject({ registeredAbsent: 0 });
+      expect(recordedReads(tx)).toEqual([]);
+    });
+
+    it('says nothing of the register to a guardian, and reads none of it', async () => {
+      tx.guardianStudent.findFirst.mockResolvedValue({ id: LINK_ID });
+      const answer = await service.createAbsenceReport(dto() as any, guardianUser());
+      expect(answer).not.toHaveProperty('registeredAbsent');
+      expect(tx.attendanceRecord.findMany).not.toHaveBeenCalled();
     });
   });
 

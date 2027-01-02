@@ -328,6 +328,8 @@ export function AbsenceCards({
                       </span>
                       <Badge variant="secondary">{t(`type${report.type}`)}</Badge>
                     </div>
+                    {/* Why there is no button to take it back; who made it is not said. */}
+                    {report.byOther && !report.removable ? <p className="text-muted-foreground">{t("reportedByOther")}</p> : null}
                   </div>
                   {/* The gateway says (removable): its reporter, from the
                       school's today on, wherever the browser is. */}

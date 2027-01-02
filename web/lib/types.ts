@@ -768,6 +768,11 @@ export interface AbsenceReport {
   createdAt: string;
   /** The gateway's own withdrawal rule, in the school's day; absent from a gateway older than the field. */
   removable?: boolean;
+  /** To a guardian or a pupil: the report is not in their own name and is no granted leave. */
+  byOther?: boolean;
+  /** To the school only: whom the report is about, and who made it. */
+  pupil?: { firstName: string; lastName: string; className: string | null; protectedIdentity: boolean };
+  reporter?: { kind: "SCHOOL" | "GUARDIAN" | "PUPIL" | "LEAVE" | "UNKNOWN"; name: string | null };
 }
 
 export interface LeaveRequest {

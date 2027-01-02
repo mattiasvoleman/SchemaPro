@@ -6,6 +6,8 @@ import { requireUserId } from '../common/utils/request-context';
 import { parseDateString } from '../common/utils/time';
 import { PrismaService } from '../database/prisma.service';
 import { CLASS_WITH_YEAR, classLabel } from '../users/placement';
+import { markedIds } from '../users/person-protections';
+import { Role } from '../auth/enums/role.enum';
 import type { AbsenceReportsQueryDto, GuardianLinksQueryDto } from './dto/family-reads.dto';
 import { absenceReportRemoval, guardianReportersOf, schoolToday } from './family-access';
 
@@ -50,6 +52,11 @@ export interface AbsenceReportView {
    * does not know it decides as it did.
    */
   removable: boolean;
+  /** To a guardian or a pupil, where true: the report is not in their own name and is no granted leave. Never who made it. */
+  byOther?: true;
+  /** To the school only: whom the report is about, and who made it. A name is said of the school's own staff alone. */
+  pupil?: { firstName: string; lastName: string; className: string | null; protectedIdentity: boolean };
+  reporter?: { kind: 'SCHOOL' | 'GUARDIAN' | 'PUPIL' | 'LEAVE' | 'UNKNOWN'; name: string | null };
 }
 
 export interface GuardianLinkView {
@@ -87,8 +94,47 @@ export interface GuardianExport {
 
 /** The newest this many: what the web and the app read directly before, each one at most. */
 export const FAMILY_READ_LIMIT = 200;
+/** The school's list of one day's reports is taken whole up to this many: a large school passes 200 on a morning of influenza. */
+export const ABSENCE_REPORTS_DAY_LIMIT = 1000;
 
 const day = (value: Date) => value.toISOString().slice(0, 10);
+
+/**
+ * Who the school's rows are about and who made them, each person read once however many rows name them: the pupil with
+ * class and mark of protected identity, and of the reporter the kind, with the name only for the school's own staff.
+ */
+async function reportPeople(
+  tx: PrismaClient,
+  rows: ReadonlyArray<{ schoolId: string; studentId: string; reportedById: string | null }>,
+): Promise<(row: { schoolId: string; studentId: string; reportedById: string | null; grantedLeave: boolean }) => Pick<AbsenceReportView, 'pupil' | 'reporter'>> {
+  const ids = [...new Set(rows.flatMap((row) => [row.studentId, ...(row.reportedById === null ? [] : [row.reportedById])]))];
+  const people = await tx.user.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, role: true, firstName: true, lastName: true, studentGroup: { select: CLASS_WITH_YEAR } },
+  });
+  const byId = new Map(people.map((person) => [person.id, person]));
+  const marked = await markedIds(tx, rows[0]!.schoolId);
+  const now = new Date();
+  return (row) => {
+    const pupil = byId.get(row.studentId);
+    const reporter = row.reportedById === null ? undefined : byId.get(row.reportedById);
+    const kind = row.grantedLeave
+      ? 'LEAVE'
+      : reporter === undefined
+        ? 'UNKNOWN'
+        : reporter.role === Role.GUARDIAN
+          ? 'GUARDIAN'
+          : reporter.role === Role.STUDENT
+            ? 'PUPIL'
+            : 'SCHOOL';
+    return {
+      ...(pupil
+        ? { pupil: { firstName: pupil.firstName, lastName: pupil.lastName, className: classLabel(pupil.studentGroup, now), protectedIdentity: marked.has(pupil.id) } }
+        : {}),
+      reporter: { kind, name: kind === 'SCHOOL' ? `${reporter!.firstName} ${reporter!.lastName}` : null },
+    };
+  };
+}
 
 /** Each school's today, read once per school however many rows name it. */
 async function schoolTodays(tx: PrismaClient, schoolIds: string[]): Promise<Map<string, Date>> {
@@ -162,6 +208,7 @@ export class FamilyReadsService {
   /** GET /api/v1/absence-reports: the reports row security shows the caller, newest day first. */
   async absenceReports(query: AbsenceReportsQueryDto, user: AuthenticatedUser): Promise<AbsenceReportView[]> {
     const date = query.date ? parseDateString(query.date) : undefined;
+    const school = user.role === Role.SCHOOL_ADMIN;
     return this.prisma.withRls(user, async (tx) => {
       const rows = await tx.absenceReport.findMany({
         where: {
@@ -182,11 +229,12 @@ export class FamilyReadsService {
           grantedLeave: true,
         },
         orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'asc' }],
-        take: FAMILY_READ_LIMIT,
+        take: school && date ? ABSENCE_REPORTS_DAY_LIMIT : FAMILY_READ_LIMIT,
       });
       await recordRead(tx, 'ABSENCE_REPORTS', rows.map((row) => row.studentId), user.channel);
       const todays = await schoolTodays(tx, rows.map((row) => row.schoolId));
       const guardians = rows.length > 0 ? await guardianReportersOf(tx, user) : null;
+      const named = school && rows.length > 0 ? await reportPeople(tx, rows) : null;
       return rows.map(({ schoolId, grantedLeave, ...row }) => ({
         ...row,
         date: day(row.date),
@@ -194,6 +242,8 @@ export class FamilyReadsService {
         endTime: clock(row.endTime),
         createdAt: row.createdAt.toISOString(),
         removable: absenceReportRemoval({ ...row, grantedLeave }, user, todays.get(schoolId)!, guardians) === 'ALLOWED',
+        ...(!school && !grantedLeave && row.reportedById !== user.userId ? { byOther: true as const } : {}),
+        ...(named ? named({ ...row, schoolId, grantedLeave }) : {}),
       }));
     });
   }

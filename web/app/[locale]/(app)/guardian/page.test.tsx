@@ -167,6 +167,15 @@ describe("what was reported about a child who has left", () => {
     expect(state.reportAbsence).toHaveBeenCalledWith(expect.objectContaining({ studentId: "c-2" }));
   });
 
+  it("says why a report in another's name cannot be taken back, without saying whose it is", async () => {
+    state.children = [{ linkId: "l-2", id: "c-2", firstName: "Bo", lastName: "Elev", isActive: true, studentGroupId: "g-7a" }];
+    const row = (id: string, more: object) => ({ id, studentId: "c-2", reportedById: "x", date: "2026-10-19", startTime: null, endTime: null, type: "SICK", note: null, ...more });
+    state.reports = [row("r-1", { removable: false, byOther: true }), row("r-2", { removable: false }), row("r-3", { removable: true, byOther: true })];
+    render(<GuardianPage />);
+    await screen.findByText("guardian.reportsTitle");
+    expect(screen.getAllByText("guardian.reportedByOther")).toHaveLength(1);
+  });
+
   it("does not name a child of age who has left in the line over the leave form", async () => {
     state.children = [
       { linkId: "l-1", id: "c-1", firstName: "Alva", lastName: "Elev", isActive: false, studentGroupId: "g-7a", ofAge: true },

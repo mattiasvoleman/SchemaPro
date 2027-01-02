@@ -215,6 +215,7 @@ export const sv = {
     alreadyAll: 'Alla skoldagar i perioden är redan anmälda.',
     reportFailed: 'Frånvaron gick inte att anmäla.',
     reportsTitle: 'Anmäld frånvaro',
+    reportedByOther: 'Anmäld av någon annan. Hör av dig till skolan om den är fel.',
     reportsEmpty: 'Inga frånvaroanmälningar ännu.',
     showAllReports: 'Visa alla {count} anmälningar',
     deleteA11y: 'Ta bort anmälan för {name}, {date}',

@@ -224,6 +224,40 @@ export async function ownAbsenceChecks(owner: Client, api: PrismaService, marker
       await service.createAbsenceReport({ studentId: young.id, date: monday, type: 'SICK' } as never, as(guardian));
       assert.deepEqual((await reads.absenceReports({ studentId: young.id } as never, as(guardian))).map((row) => [row.date, row.removable]), [[monday, true]]);
     });
+
+    await check('(ea8) the school writes a report while the guardian is on the line: told of a saved absent mark, and the guardian reads it as not theirs to take back', async () => {
+      const adminAuth = randomUUID();
+      const adminId = await id(
+        `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt")
+         VALUES ($1, $2, 'Expedition', 'Probe', 'SCHOOL_ADMIN', 'EXPEDITION', $3, true, now()) RETURNING id`,
+        [s, `${marker}-egen-anmalan-expedition@example.invalid`, adminAuth],
+      );
+      const office: AuthenticatedUser = { schoolId: s, channel: 'WEB', authId: adminAuth, userId: adminId, role: Role.SCHOOL_ADMIN, adminProfile: 'EXPEDITION' };
+      const subject = await id(`INSERT INTO "Subjects" ("schoolId", name, "updatedAt") VALUES ($1, 'probe ämne', now()) RETURNING id`, [s]);
+      // A lesson of the reported day whose register is already saved, the pupil marked absent.
+      const day = await plus(monday, 14);
+      const lesson = await id(
+        `INSERT INTO "CalendarLessons" ("schoolId", "subjectId", "studentGroupId", date, "startsAt", "endsAt", "updatedAt")
+         VALUES ($1, $2, $3, $4::date, $4::date + time '08:00', $4::date + time '09:00', now()) RETURNING id`,
+        [s, subject, home, day],
+      );
+      await owner.query(
+        `INSERT INTO "AttendanceRecords" ("schoolId", "calendarLessonId", "studentId", status, "recordedById", "updatedAt") VALUES ($1, $2, $3, 'ABSENT', $4, now())`,
+        [s, lesson, young.id, teacher.id],
+      );
+      await owner.query(`INSERT INTO "PersonProtections" ("userId", "schoolId", source) VALUES ($1, $2, 'MANUAL')`, [young.id, s]);
+
+      const written = (await service.createAbsenceReport({ studentId: young.id, date: day, type: 'SICK' } as never, office)) as { id: string; registeredAbsent?: number };
+      assert.equal(written.registeredAbsent, 1);
+
+      const [own] = await reads.absenceReports({ date: day } as never, office);
+      assert.deepEqual(own?.pupil, { firstName: 'Omyndig', lastName: 'Probe', className: '9C', protectedIdentity: true });
+      assert.deepEqual(own?.reporter, { kind: 'SCHOOL', name: 'Expedition Probe' });
+
+      const theirs = (await reads.absenceReports({ date: day } as never, as(guardian)))[0];
+      assert.deepEqual([theirs?.removable, theirs?.byOther, theirs?.pupil, theirs?.reporter], [false, true, undefined, undefined]);
+      await assert.rejects(service.removeAbsenceReport(written.id, as(guardian)), (error: unknown) => codeOf(error) === 'ABSENCE_ONLY_REPORTER');
+    });
   } finally {
     await sweepOwnAbsenceSchool(owner, marker);
   }

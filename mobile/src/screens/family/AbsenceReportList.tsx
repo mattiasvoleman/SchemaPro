@@ -76,6 +76,8 @@ export function AbsenceReportList({ reports, me, todayFor, nameOf, onRemoved }: 
                 timesOf(report) ?? t('common.fullDay'),
               ].join(' · ')}
             </Text>
+            {/* Why there is no button to take it back; who made it is not said. */}
+            {report.byOther && report.removable === false ? <Text style={styles.meta}>{t('guardian.reportedByOther')}</Text> : null}
           </View>
           {/* Only the reporter takes a report back, and only before its day
               has passed in the school's day: the gateway says which

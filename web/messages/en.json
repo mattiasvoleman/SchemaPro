@@ -728,6 +728,7 @@
     "unavailableRetry": "Try again"
   },
   "nav": {
+    "absenceReports": "Reported absences",
     "overview": "Overview",
     "dashboard": "Dashboard",
     "search": "Search",
@@ -801,6 +802,8 @@
     "myResources": "Book resource"
   },
   "dashboard": {
+    "todayAbsences": "Reported absences",
+    "todayPupils": "{count, plural, one {# pupil} other {# pupils}}",
     "channelOffTitle": "Invitations are off",
     "channelOff": "The server has no connection to Supabase Auth (SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are not set), so nobody can be invited. See the runbook, DEPLOYMENT §5.",
     "channelCustomTitle": "Invitations go through the school's own SMTP",
@@ -5046,6 +5049,7 @@
     "retry": "Try again"
   },
   "guardian": {
+    "reportedByOther": "Reported by someone else. Contact the school if it is wrong.",
     "otherSchoolsTitle": "Children at other schools",
     "otherSchoolsBody": "You are a guardian at more than one school. Switch school to see the timetable, report absence and request leave there.",
     "otherSchoolsLoading": "Fetching the children…",
@@ -15472,5 +15476,51 @@
     "notInvited": "Not invited",
     "cannotInvite": "No address, so no invitation can be sent",
     "invitedBy": "Invitations are sent by {writers}."
+  },
+  "absenceDesk": {
+    "title": "Reported absences",
+    "subtitle": "Pupils reported absent on a given day.",
+    "report": "Report absence",
+    "reportBody": "Find the pupil, choose and save. The box stays open for the next call.",
+    "changeTitle": "Change report",
+    "changeBody": "The new report is saved and the old one removed.",
+    "pupil": "Pupil’s name",
+    "find": "Find",
+    "hits": "Matches",
+    "noPupil": "No pupil at the school has that name.",
+    "noClass": "No class",
+    "part": "Part of the day",
+    "partDAY": "The whole day",
+    "partLATE": "Comes later",
+    "partLEAVES": "Goes home",
+    "partBETWEEN": "Between two times",
+    "saved": "The absence of {name} is reported.",
+    "registeredAbsent": "{count, plural, one {One lesson is already registered as unauthorised absence and the report does not change it.} other {# lessons are already registered as unauthorised absence and the report does not change them.}}",
+    "oldRemains": "The old report could not be removed. Remove it in the list.",
+    "lostNotListed": "No answer came, and the report is not in the list. Look at the list once more before reporting again.",
+    "lostUnknown": "No answer came, and it cannot be seen whether the report arrived. Look at the list in a moment.",
+    "sureTitle": "Save the report?",
+    "pastDay": "The day has passed. The report cannot be removed afterwards.",
+    "guardianNotTold": "A guardian reported this and is not told.",
+    "removeTitle": "Remove the report for {name}?",
+    "removeBody": "The pupil is then expected at their lessons.",
+    "filter": "Filter by name or class",
+    "count": "{count, plural, =0 {No pupils are reported} one {One pupil is reported} other {# pupils are reported}} {day}.",
+    "capped": "The list shows the {count} latest reports.",
+    "failed": "The reports could not be read",
+    "failedHint": "Reload the page to try again.",
+    "empty": "No absence is reported for that day.",
+    "noMatch": "No reported pupil matches.",
+    "protected": "Protected identity",
+    "until": "until {time}",
+    "from": "from {time}",
+    "change": "Change",
+    "changeFor": "Change the report for {name}",
+    "removeFor": "Remove the report for {name}",
+    "bySchool": "Reported by {name}",
+    "byGUARDIAN": "Reported by a guardian",
+    "byPUPIL": "Reported by the pupil",
+    "byLEAVE": "Granted leave",
+    "byUNKNOWN": "Reported by someone unknown"
   }
 }

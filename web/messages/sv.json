@@ -728,6 +728,7 @@
     "unavailableRetry": "Försök igen"
   },
   "nav": {
+    "absenceReports": "Frånvaroanmälda",
     "overview": "Översikt",
     "dashboard": "Översikt",
     "search": "Sök",
@@ -801,6 +802,8 @@
     "myResources": "Boka resurs"
   },
   "dashboard": {
+    "todayAbsences": "Frånvaroanmälda",
+    "todayPupils": "{count, plural, one {# elev} other {# elever}}",
     "channelOffTitle": "Inbjudningar är av",
     "channelOff": "Servern har ingen koppling till Supabase Auth (SUPABASE_URL och SUPABASE_SERVICE_ROLE_KEY saknas), så ingen kan bjudas in. Se driftboken, DEPLOYMENT §5.",
     "channelCustomTitle": "Inbjudningarna går genom skolans egen SMTP",
@@ -5046,6 +5049,7 @@
     "retry": "Försök igen"
   },
   "guardian": {
+    "reportedByOther": "Anmäld av någon annan. Hör av dig till skolan om den är fel.",
     "otherSchoolsTitle": "Barn på andra skolor",
     "otherSchoolsBody": "Du är vårdnadshavare på fler skolor. Byt skola för att se schemat, anmäla frånvaro och ansöka om ledighet där.",
     "otherSchoolsLoading": "Hämtar barnen…",
@@ -15472,5 +15476,51 @@
     "notInvited": "Inte inbjuden",
     "cannotInvite": "Ingen adress, så ingen inbjudan kan skickas",
     "invitedBy": "Inbjudan skickar {writers}."
+  },
+  "absenceDesk": {
+    "title": "Frånvaroanmälda",
+    "subtitle": "Elever som är anmälda frånvarande en viss dag.",
+    "report": "Anmäl frånvaro",
+    "reportBody": "Sök eleven, välj och spara. Rutan står kvar för nästa samtal.",
+    "changeTitle": "Ändra anmälan",
+    "changeBody": "Den nya anmälan sparas och den gamla tas bort.",
+    "pupil": "Elevens namn",
+    "find": "Sök",
+    "hits": "Träffar",
+    "noPupil": "Ingen elev i skolan heter så.",
+    "noClass": "Utan klass",
+    "part": "Del av dagen",
+    "partDAY": "Hela dagen",
+    "partLATE": "Kommer senare",
+    "partLEAVES": "Går hem",
+    "partBETWEEN": "Mellan två tider",
+    "saved": "Frånvaron för {name} är anmäld.",
+    "registeredAbsent": "{count, plural, one {En lektion är redan registrerad som ogiltig frånvaro och ändras inte av anmälan.} other {# lektioner är redan registrerade som ogiltig frånvaro och ändras inte av anmälan.}}",
+    "oldRemains": "Den gamla anmälan gick inte att ta bort. Ta bort den i listan.",
+    "lostNotListed": "Inget svar kom, och anmälan står inte i listan. Titta i listan en gång till innan du anmäler igen.",
+    "lostUnknown": "Inget svar kom, och det går inte att se om anmälan kom fram. Titta i listan om en stund.",
+    "sureTitle": "Spara anmälan?",
+    "pastDay": "Dagen har passerat. Anmälan kan inte tas bort efteråt.",
+    "guardianNotTold": "Vårdnadshavaren anmälde detta och får inget besked.",
+    "removeTitle": "Ta bort anmälan för {name}?",
+    "removeBody": "Eleven väntas då till sina lektioner.",
+    "filter": "Filtrera på namn eller klass",
+    "count": "{count, plural, =0 {Inga elever är anmälda} one {En elev är anmäld} other {# elever är anmälda}} {day}.",
+    "capped": "Listan visar de {count} senaste anmälningarna.",
+    "failed": "Anmälningarna kunde inte hämtas",
+    "failedHint": "Ladda om sidan för att försöka igen.",
+    "empty": "Ingen frånvaro är anmäld den dagen.",
+    "noMatch": "Ingen anmäld elev matchar.",
+    "protected": "Skyddad identitet",
+    "until": "till {time}",
+    "from": "från {time}",
+    "change": "Ändra",
+    "changeFor": "Ändra anmälan för {name}",
+    "removeFor": "Ta bort anmälan för {name}",
+    "bySchool": "Anmäld av {name}",
+    "byGUARDIAN": "Anmäld av vårdnadshavare",
+    "byPUPIL": "Anmäld av eleven",
+    "byLEAVE": "Beviljad ledighet",
+    "byUNKNOWN": "Anmäld av okänd"
   }
 }
