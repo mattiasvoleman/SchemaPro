@@ -13,7 +13,7 @@ import { ApiLiterals } from "./api-literals";
  * read as text, as class-teacher.contract.test.ts does, and three things are held:
  *
  *   (a) the doors the gateway opens to a marked administrator (`@AsTeacher`) are the
- *       ones the web's table knows. A ninth door opened in src/ fails the gateway's
+ *       ones the web's table knows. A door opened in src/ and in no list fails the gateway's
  *       own test (test/route-guards.e2e-spec.ts, TEACHING_ADMINISTRATOR_DOORS)
  *       until it is decided there; this test fails with it until the web has
  *       decided too, so that a page cannot go on drawing a 403 for a door that
@@ -97,7 +97,7 @@ function routesOf(file: string): Route[] {
 type Call = readonly [verb: string, path: string];
 
 /**
- * The seven pages of "Min undervisning", the lesson page they open and the
+ * The eight pages of "Min undervisning", the lesson page they open and the
  * notice settings, each with the gateway routes it calls. What a page reads
  * through PostgREST (Mitt schema's CalendarLessonTeachers, Min frånvaro's pool
  * membership) is not here: it is the database's arms, proved in the RLS suite.
@@ -122,8 +122,10 @@ const PAGES: Record<string, { files: string[]; calls: Call[] }> = {
     ],
   },
   "/teacher/attendance": {
-    files: ["src/attendance/attendance.controller.ts", "src/lesson-moves/lesson-moves.controller.ts"],
+    files: ["src/attendance/attendance.controller.ts", "src/lesson-moves/lesson-moves.controller.ts", "src/call-home/call-home.controller.ts"],
     calls: [
+      // Ring hem: one pupil's numbers, in the dialog fetched at a press (components/call-home).
+      ["GET", "api/v1/call-home/students/:studentId"],
       ["POST", "api/v1/attendance/report"],
       ["GET", "api/v1/attendance/lessons/:lessonId/roster"],
       ["GET", "api/v1/attendance/lessons/:lessonId/records"],
@@ -134,6 +136,13 @@ const PAGES: Record<string, { files: string[]; calls: Call[] }> = {
       ["GET", "api/v1/lesson-moves/lessons/:lessonId/candidates"],
       ["POST", "api/v1/lesson-moves"],
       ["DELETE", "api/v1/lesson-moves/:id"],
+    ],
+  },
+  "/teacher/mentorsklass": {
+    files: ["src/call-home/call-home.controller.ts"],
+    calls: [
+      ["GET", "api/v1/call-home/mentees"],
+      ["GET", "api/v1/call-home/students/:studentId"],
     ],
   },
   "/teacher/tjanst": {
@@ -206,6 +215,7 @@ const PAGE_FILES: Record<string, string[]> = {
   "/teacher": [`${APP}/teacher/page.tsx`],
   "/teacher/crisis": [`${APP}/teacher/crisis/page.tsx`],
   "/teacher/attendance": [`${APP}/teacher/attendance/page.tsx`, `${APP}/teacher/attendance/[lessonId]/page.tsx`],
+  "/teacher/mentorsklass": [`${APP}/teacher/mentorsklass/page.tsx`],
   "/teacher/tjanst": [`${APP}/teacher/tjanst/page.tsx`],
   "/teacher/franvaro": [`${APP}/teacher/franvaro/page.tsx`],
   "/teacher/ledighet": [`${APP}/teacher/ledighet/page.tsx`],
@@ -268,6 +278,8 @@ const WEB_DOORS = [
   "POST CrisisTeacherController.mark",
   "GET ReportingRateController.mine",
   "PATCH FamilyController.referLeaveRequest",
+  "GET CallHomeController.mentees",
+  "GET CallHomeController.contacts",
 ];
 
 const gatewayRoutes = (file: string) => routesOf(file);
@@ -275,7 +287,7 @@ const find = (file: string, call: Call) => gatewayRoutes(file).find((route) => r
 
 describe("the doors the gateway opens to an administrator who teaches", () => {
   it("are the ones the web knows, exactly, in the gateway's own list", () => {
-    expect(GATEWAY_DOORS.length).toBe(8);
+    expect(GATEWAY_DOORS.length).toBe(10);
     expect([...WEB_DOORS].sort()).toEqual([...GATEWAY_DOORS].sort());
   });
 
@@ -284,7 +296,7 @@ describe("the doors the gateway opens to an administrator who teaches", () => {
     const carried = [...files].flatMap(gatewayRoutes).filter((route) => route.asTeacher);
     // A door the web has no page for is a door the table is missing: every route the web table touches that is a door is in the list.
     for (const route of carried) expect(WEB_DOORS, `${route.verb} ${route.controller}.${route.method}`).toContain(`${route.verb} ${route.controller}.${route.method}`);
-    expect(carried.length).toBe(8);
+    expect(carried.length).toBe(10);
   });
 });
 
@@ -382,7 +394,7 @@ describe("the group's rows are pages the table knows", () => {
   it("has a page in the table for every row of the group but the calendar-less ones", () => {
     const hrefs = new Set(Object.keys(PAGES));
     const rows = TEACHING_ADMIN_ROWS.map((key) =>
-      ({ mySchedule: "/teacher", myCrisis: "/teacher/crisis", attendance: "/teacher/attendance", myStaffing: "/teacher/tjanst", myCover: "/teacher/franvaro", myLeave: "/teacher/ledighet", myReporting: "/teacher/reporting-rate" })[key],
+      ({ mySchedule: "/teacher", myCrisis: "/teacher/crisis", attendance: "/teacher/attendance", myMentorClass: "/teacher/mentorsklass", myStaffing: "/teacher/tjanst", myCover: "/teacher/franvaro", myLeave: "/teacher/ledighet", myReporting: "/teacher/reporting-rate" })[key],
     );
     for (const href of rows) expect(hrefs.has(href), href).toBe(true);
   });

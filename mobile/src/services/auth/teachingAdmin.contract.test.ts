@@ -17,7 +17,8 @@ const ts = require('typescript') as typeof import('typescript');
  *       or is one of the doors the mark opens (@AsTeacher): none can answer a
  *       marked administrator 403. That is the roll call of an alarm (the three
  *       doors of CrisisTeacherController) and the administration's view of it,
- *       the register, the week's supervision, push and the notice settings.
+ *       the register and its Ring hem, the week's supervision, push and the
+ *       notice settings.
  *   (b) every call the Vikarie screen makes is to a route that is a teacher's
  *       alone (CoverRequestsTeacherController, SP409), so the tab stays off the
  *       bar for her: a gateway that opened the cover routes to her would fail
@@ -30,8 +31,8 @@ const ts = require('typescript') as typeof import('typescript');
  *       no inbox of a mentor's here to narrow (the web narrows its own).
  *
  * The doors are the gateway's own list (test/route-guards.e2e-spec.ts), read the
- * way the web reads it, and the mobile table of them is written out below: a
- * ninth door fails the gateway's test until it is decided there, and this one
+ * way the web reads it, and the mobile table of them is written out below: an
+ * eleventh door fails the gateway's test until it is decided there, and this one
  * until the app has decided too.
  */
 
@@ -210,6 +211,8 @@ const STAFF_SHELL = [
   // Närvaro: Anmäld frånvaro, and whether the lesson is registered. Schema: the lessons waiting for their register.
   'src/services/registerPrefill.ts',
   'src/services/openLessons.ts',
+  // Närvaro: Ring hem, one pupil's numbers at a press.
+  'src/services/callHome.ts',
   // Inställningar, push and how the school is reached, which every shell has.
   'src/services/notificationPreferences.ts',
   'src/services/pushRegistration.ts',
@@ -235,18 +238,25 @@ const callsIn = (files: readonly string[]): Call[] => ALL_CALLS.filter((call) =>
 const GUARDS = readFileSync(join(ROOT, 'test', 'route-guards.e2e-spec.ts'), 'utf8');
 const GATEWAY_DOORS = [...(/const TEACHING_ADMINISTRATOR_DOORS = \[([^\]]*)\]/.exec(GUARDS)?.[1] ?? '').matchAll(/'([A-Z]+ \w+\.\w+)'/g)].map((match) => match[1]!);
 
-/** The doors as the app knows them: three are the roll call's own routes and one the open lessons'; the rest are the web's. */
-const APP_USES = ['GET CrisisTeacherController.mine', 'POST CrisisTeacherController.pupils', 'POST CrisisTeacherController.mark', 'GET ReportingRateController.mine'];
+/** The doors as the app knows them: three are the roll call's own routes, one the open lessons' and one Ring hem's; the rest are the web's. */
+const APP_USES = [
+  'GET CrisisTeacherController.mine',
+  'POST CrisisTeacherController.pupils',
+  'POST CrisisTeacherController.mark',
+  'GET ReportingRateController.mine',
+  'GET CallHomeController.contacts',
+];
 const NOT_ASKED_BY_THE_APP = [
   'GET LessonLogController.list',
   'GET LessonLogController.handedOver',
   'PUT LessonLogController.putNote',
   'PATCH FamilyController.referLeaveRequest',
+  'GET CallHomeController.mentees',
 ];
 
 describe('the doors the gateway opens to an administrator who teaches', () => {
-  it('are the ones the app knows, exactly: four it asks for, four it has no screen for', () => {
-    expect(GATEWAY_DOORS).toHaveLength(8);
+  it('are the ones the app knows, exactly: five it asks for, five it has no screen for', () => {
+    expect(GATEWAY_DOORS).toHaveLength(10);
     expect([...APP_USES, ...NOT_ASKED_BY_THE_APP].sort()).toEqual([...GATEWAY_DOORS].sort());
   });
 
@@ -273,6 +283,7 @@ describe('every call the staff shell makes admits an administrator who teaches (
         'GET /api/v1/attendance/lessons/:x/records',
         'GET /api/v1/attendance/lessons/:x/reported-absences',
         'GET /api/v1/attendance/lessons/:x/roster',
+        'GET /api/v1/call-home/students/:x',
         'GET /api/v1/reporting-rate/mine',
         'GET /api/v1/cover/settings',
         'GET /api/v1/crisis/alarms',
@@ -318,7 +329,7 @@ describe('every call the staff shell makes admits an administrator who teaches (
     });
   }
 
-  it('asks for the three doors of the roll call and the one of the open lessons, and for no other door', () => {
+  it('asks for the three doors of the roll call, the one of the open lessons and Ring hem’s, and for no other door', () => {
     const doors = distinct.map((call) => routeFor(call.verb, call.path)!).filter((route) => route.asTeacher);
     expect(doors.map((route) => `${route.verb} ${route.controller}.${route.method}`).sort()).toEqual([...APP_USES].sort());
   });

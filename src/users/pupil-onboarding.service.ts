@@ -77,7 +77,7 @@ export class PupilOnboardingService {
 
       const links = await tx.guardianStudent.findMany({
         where: { studentId },
-        select: { id: true, guardian: { select: { id: true, firstName: true, lastName: true, email: true, invitedAt: true, isActive: true } } },
+        select: { id: true, guardian: { select: { id: true, firstName: true, lastName: true, email: true, phone: true, invitedAt: true, isActive: true } } },
         orderBy: [{ guardian: { lastName: 'asc' } }, { guardian: { firstName: 'asc' } }, { guardianId: 'asc' }],
       });
 
@@ -91,7 +91,11 @@ export class PupilOnboardingService {
               select: { studentGroup: { select: { id: true, name: true, halfOfId: true } } },
             });
       const adultFrom = pupil.adultDate ? dayOf(pupil.adultDate.adultFrom) : null;
-      const marks = await tx.personProtection.findMany({ where: { schoolId, userId: studentId }, select: { userId: true } });
+      const marks = await tx.personProtection.findMany({
+        where: { schoolId, userId: { in: [studentId, ...links.map((link) => link.guardian.id)] } },
+        select: { userId: true },
+      });
+      const marked = new Set(marks.map((mark) => mark.userId));
       const planned = home
         ? null
         : await tx.pupilChange.findFirst({
@@ -111,7 +115,7 @@ export class PupilOnboardingService {
           adultFrom,
           // The day is Sweden's, as app.pupil_is_of_age counts it.
           ofAge: adultFrom === null ? null : adultFrom <= dayOf(todayInZone('Europe/Stockholm', now)),
-          ...(marks.length > 0 ? { protectedIdentity: true as const } : {}),
+          ...(marked.has(studentId) ? { protectedIdentity: true as const } : {}),
         },
         placement: home
           ? {
@@ -141,6 +145,9 @@ export class PupilOnboardingService {
           firstName: guardian.firstName,
           lastName: guardian.lastName,
           email: guardian.email,
+          // To call from here (Ring hem). A marked guardian's number is not set out on the pupil's page (*Personer* has it), nor an ended one's.
+          phone: marked.has(guardian.id) || !guardian.isActive ? null : guardian.phone?.trim() || null,
+          ...(marked.has(guardian.id) ? { protectedIdentity: true as const } : {}),
           invitedAt: guardian.invitedAt ? guardian.invitedAt.toISOString() : null,
           isActive: guardian.isActive,
         })),

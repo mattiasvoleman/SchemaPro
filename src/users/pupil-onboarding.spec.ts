@@ -6,6 +6,7 @@ const guardian = (over: Partial<OnboardingGuardian> = {}): OnboardingGuardian =>
   firstName: 'Vera',
   lastName: 'Vik',
   email: 'vera@example.com',
+  phone: null,
   invitedAt: '2027-01-01T08:00:00.000Z',
   isActive: true,
   ...over,
