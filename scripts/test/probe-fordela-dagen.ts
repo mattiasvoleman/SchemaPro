@@ -40,6 +40,7 @@
  *          decision made one row at a time, and so does the Ångra of the same rows afterwards;
  *   (fd-n) the statements of that bulk at fifty and at two hundred lessons;
  *   (fd-o) a refusal far into a long list names the same lesson, and nothing is written;
+ *   (fd-p) Självstudier in bulk releasing passes: who comes back is not told that the cover is withdrawn, who leaves is, who is taken off is not put back; a stale press on a covered pass is refused;
  *   (fd-g) the real users.remove (its per-person lock first) and a real withdrawal against Ångra, Flera på en gång, the day's apply with a vikarie who is away part of the day, an
  *          assignment, a colleague's yes and a decision that puts in the co-teacher a withdrawal puts back, in both orders: no deadlock and no untranslated error (the reviews of #743;
  *          on #743's first head three of them were 40P01).
@@ -2025,6 +2026,72 @@ async function main(): Promise<void> {
         }
       }
     });
+    await check('(fd-p) Självstudier i mängd: vikarien som kommer tillbaka som lektionens lärare får inget återtaget, den vars eget par beslutas sätts inte tillbaka; ett gammalt tryck på ett täckt pass nekas', async () => {
+      await clone('probe_fd_w', TEMPLATE);
+      const w = await boardWeek('probe_fd_w', 5);
+      const S = w.admin.schoolId!;
+      const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, 'probe_fd_w')) });
+      /** A vikarie put on the lesson in its teacher's place, and away since. With `decided`, put in by the board; the grundschema's teacher of the lesson is the vikarie now. */
+      const vikarie = async (lessonId: string, decided: { absenceId: string } | null, n: number, returns = true) => {
+        const lesson = await owner.calendarLesson.findUniqueOrThrow({ where: { id: lessonId }, include: { teachers: true } });
+        const absent = lesson.teachers[0]!.teacherId;
+        const person = await owner.user.create({ data: { schoolId: S, authId: randomUUID(), role: 'TEACHER', firstName: `P${n}`, lastName: 'Vikarie', email: `fdp${n}@probe.example.com` } });
+        await owner.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: lessonId } });
+        await owner.calendarLessonTeacher.create({ data: { schoolId: S, calendarLessonId: lessonId, teacherId: person.id, role: 'SUBSTITUTE' } });
+        if (decided) {
+          await owner.teacherAbsenceCover.create({
+            data: { schoolId: S, absenceId: decided.absenceId, calendarLessonId: lessonId, absentTeacherId: absent, decision: 'SUBSTITUTE', removedTeachers: [{ teacherId: absent, role: 'LEAD' }], substituteId: person.id, decidedByUserId: w.admin.userId, decidedAt: new Date('2026-11-01T10:00:00Z') },
+          });
+        }
+        if (!returns) return person.id;
+        const year = await owner.academicYear.findFirstOrThrow({ where: { schoolId: S } });
+        const master = await owner.masterLesson.create({ data: { schoolId: S, academicYearId: year.id, subjectId: lesson.subjectId, studentGroupId: lesson.studentGroupId, teacherId: person.id, dayOfWeek: n, startTime: clock('08:00'), endTime: clock('09:00') } });
+        await owner.calendarLesson.update({ where: { id: lessonId }, data: { masterLessonId: master.id, teachersWhenLeft: { lead: absent, co: null } } });
+        return person.id;
+      };
+      const away = async (userId: string, from: Date, to: Date, status: 'ACTIVE' | 'WITHDRAWN' = 'ACTIVE') =>
+        (await owner.teacherAbsence.create({ data: { schoolId: S, userId, startsAt: from, endsAt: to, wholeDays: false, status, ...(status === 'WITHDRAWN' ? { withdrawnAt: new Date('2026-11-01T11:00:00Z') } : {}) } })).id;
+      // Monday to Friday and Monday again: `own` is the first lesson in time, so the passes released are of later lessons.
+      const [own, covered, back, second, left] = w.items as [(typeof w.items)[number], (typeof w.items)[number], (typeof w.items)[number], (typeof w.items)[number], (typeof w.items)[number]];
+      try {
+        const alone = await vikarie(own.lessonId, null, 1);
+        const ownAbsence = await away(alone, at(1), at(23, 0, WEEK[4]));
+        const standing = await vikarie(covered.lessonId, { absenceId: covered.absenceId }, 2);
+        // Withdrawn over the lesson, and away later the same day: neither makes the pass open.
+        await away(standing, at(1, 0, WEEK[1]), at(23, 0, WEEK[1]), 'WITHDRAWN');
+        await away(standing, at(10, 0, WEEK[1]), at(11, 0, WEEK[1]));
+        const returning = await vikarie(back.lessonId, { absenceId: back.absenceId }, 3);
+        await away(returning, at(1, 0, WEEK[2]), at(23, 0, WEEK[2]));
+        const alsoReturning = await vikarie(second.lessonId, { absenceId: second.absenceId }, 4);
+        await away(alsoReturning, at(1, 0, WEEK[3]), at(23, 0, WEEK[3]));
+        const leaving = await vikarie(left.lessonId, { absenceId: left.absenceId }, 5, false);
+        await away(leaving, at(1, 0, WEEK[4]), at(23, 0, WEEK[4]));
+        const branch = await services('probe_fd_w', 'branch');
+        try {
+          // With a lesson of Friday in the list, so that the absences read for the covered pass span its later hours.
+          const refused = await bulked(branch, w.admin, 'CANCELLED', [covered, left]);
+          assert.ok('status' in refused.outcome, 'a stale press on a covered pass was accepted');
+          assert.equal((refused.outcome.body as { code?: string }).code, 'COVER_STALE');
+          const done = await bulked(branch, w.admin, 'SUPERVISED_STUDY', [{ lessonId: own.lessonId, absenceId: ownAbsence, expected: 'OPEN' }, back, second, left]);
+          assert.ok('answer' in done.outcome, JSON.stringify(done.outcome));
+        } finally {
+          await branch.close();
+        }
+        const on = async (lessonId: string) => (await owner.calendarLessonTeacher.findMany({ where: { calendarLessonId: lessonId } })).map((row) => `${row.teacherId} ${row.role}`);
+        const told = (userId: string, type: 'LESSON_COVER_WITHDRAWN' | 'LESSON_SUPERVISED_STUDY') => owner.notification.count({ where: { userId, type } });
+        for (const [lessonId, person] of [[back.lessonId, returning], [second.lessonId, alsoReturning]] as const) {
+          assert.deepEqual(await on(lessonId), [`${person} LEAD`], 'the vikarie comes back as the lesson’s teacher');
+          assert.equal(await told(person, 'LESSON_COVER_WITHDRAWN'), 0, 'told of a withdrawn cover while put on the pass');
+          assert.equal(await told(person, 'LESSON_SUPERVISED_STUDY'), 1, 'who comes back is told with the class');
+        }
+        assert.deepEqual(await on(left.lessonId), []);
+        assert.equal(await told(leaving, 'LESSON_COVER_WITHDRAWN'), 1, 'who leaves the pass is told that the cover is withdrawn');
+        assert.deepEqual(await on(own.lessonId), [], 'whoever the decision takes off is not put back by the release');
+      } finally {
+        await owner.$disconnect();
+      }
+    });
+
   } finally {
     for (const name of ['probe_fd_w', 'probe_fd_a', 'probe_fd_b', TEMPLATE]) await drop(name).catch(() => undefined);
     await server.end();
