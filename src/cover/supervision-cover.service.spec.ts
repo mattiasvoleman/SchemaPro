@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { createPrismaMock, createTxMock, testUser, type PrismaMock, type TxMock } from '../../test/utils/prisma-mock';
+import { withManyNotices } from '../../test/utils/notice-mocks';
 import { recordedReads } from '../../test/utils/recorded-reads';
 import type { PrismaService } from '../database/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
@@ -49,7 +50,7 @@ describe('SupervisionCoverService', () => {
       notifyLessonsChanged: jest.fn().mockResolvedValue(undefined),
       notifyCoverBoardChanged: jest.fn(),
     };
-    notifications = { notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue([]) };
+    notifications = withManyNotices({ notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue([]) });
     const calendar = new CalendarLessonsService(
       prisma as unknown as PrismaService,
       realtime as unknown as RealtimeService,

@@ -520,7 +520,7 @@ describe('FamilyScheduleService', () => {
         'timezone',
         'lessons', 'lessons.id', 'lessons.date', 'lessons.start', 'lessons.end', 'lessons.startsAt', 'lessons.endsAt',
         'lessons.subjectId', 'lessons.subject', 'lessons.subjectColor', 'lessons.room', 'lessons.teachers', 'lessons.status',
-        'lessons.substitute', 'lessons.topic', 'lessons.homework', 'lessons.movedHere', 'lessons.movedFrom', 'lessons.supervisedStudy',
+        'lessons.substitute', 'lessons.topic', 'lessons.homework', 'lessons.movedHere', 'lessons.movedFrom', 'lessons.supervisedStudy', 'lessons.newRoom',
         'lunches', 'lunches.id', 'lunches.date', 'lunches.start', 'lunches.end',
         'rasts', 'rasts.id', 'rasts.date', 'rasts.start', 'rasts.end', 'rasts.name',
       ]),
@@ -556,6 +556,25 @@ describe('FamilyScheduleService', () => {
         ['l-1', { date: '2026-10-13', start: '10:15' }],
         ['l-2', null],
       ]);
+    });
+
+    it('says a lesson has another room for the day, and nothing of the room it left', async () => {
+      answer([
+        marked({ roomId: 'r-2', roomChangedFromId: 'r-1' }),
+        marked({ roomId: 'r-1', roomChangedFromId: 'r-1' }, 'l-2'),
+        marked({ roomId: null, roomChangedFromId: 'r-1' }, 'l-3'),
+        marked({ roomId: 'r-2', roomChangedFromId: null }, 'l-4'),
+        marked({ roomId: 'r-2', roomChangedFromId: 'r-1', status: 'CANCELLED' }, 'l-5'),
+      ]);
+      const result = await run('2026-10-13');
+      expect(result.lessons.map((l) => [l.id, l.newRoom])).toEqual([
+        ['l-1', true],
+        ['l-2', false],
+        ['l-3', false],
+        ['l-4', false],
+        ['l-5', false],
+      ]);
+      expect(JSON.stringify(result)).not.toContain('r-1');
     });
 
     it('says a lesson is held as supervised study where its note says so, words added after it or not, and reads no note', async () => {

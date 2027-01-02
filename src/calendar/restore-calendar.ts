@@ -22,6 +22,7 @@ import {
 import { DAY_WEIGHT, dayWorkOf, reconcilableRowsSql, standingDays, standsAt, twinsOf, type Arrival } from './propagate-template';
 import { isoWeekday } from './publish-days';
 import { movedRowUnder, schoolDayFor, takesOf } from './moved-from';
+import { roomChangedWhen } from './room-change';
 
 /**
  * ÅTERSTÄLLNING I DIREKT: VAD SOM HÄNDER MED DE PUBLICERADE LEKTIONERNA (E9, g520 M-3, g522 M-4 och M-5).
@@ -415,6 +416,8 @@ export interface MovableRow {
   movedFromStartsAt: Date | null;
   movedFromEndsAt: Date | null;
   movedFromRoomId: string | null;
+  /** The room it stood in before somebody changed it for the day (room-change.ts); absent: not changed. */
+  roomChangedFromId?: string | null;
 }
 
 export interface MovePlan {
@@ -495,7 +498,8 @@ export function planMoves(
     if (verdict?.kind === 'STAYS') {
       for (const key of takesOf(row)) staying.add(key);
       const roomChanges = verdict.roomId !== row.roomId || verdict.movedFromRoomId !== row.movedFromRoomId;
-      if (roomChanges) plan.writes.push({ id: row.id, date: day, startsAt: row.startsAt, endsAt: row.endsAt, roomId: verdict.roomId, staysMoved: true, movedFromRoomId: verdict.movedFromRoomId });
+      // Written too where the room it holds is now the lesson's own: it is not marked as a new room any more.
+      if (roomChanges || (row.roomChangedFromId != null && verdict.roomId === after.roomId)) plan.writes.push({ id: row.id, date: day, startsAt: row.startsAt, endsAt: row.endsAt, roomId: verdict.roomId, staysMoved: true, movedFromRoomId: verdict.movedFromRoomId });
       const follow = teacherFollow(row.teachers, before, after, row.away ? new Set(row.away) : NOBODY_AWAY);
       if (!followsNothing(follow)) addFollow(plan.teachers, row.id, follow);
       if (leftWithNobody(row, follow, after)) plan.leftOpen.push(row.id);
@@ -517,8 +521,8 @@ export function planMoves(
     const roomId = held === before.roomId ? after.roomId : held;
     const changesPlace =
       newDay !== day || startsAt.getTime() !== row.startsAt.getTime() || endsAt.getTime() !== row.endsAt.getTime() || roomId !== row.roomId;
-    // A row that comes back is written even where it already stands there: it is not moved any more.
-    if (changesPlace || verdict) plan.writes.push({ id: row.id, date: newDay, startsAt, endsAt, roomId });
+    // A row that comes back is written even where it already stands there: it is not moved any more. One given for its day the room its lesson now has is written too: it is not marked any more.
+    if (changesPlace || verdict || (row.roomChangedFromId != null && roomId === after.roomId)) plan.writes.push({ id: row.id, date: newDay, startsAt, endsAt, roomId });
     if (newDay !== day) {
       plan.landedOn.push(newDay);
       // What the row carries of its day (NO TWIN keeps the heavier of two that land together): a vikarie, a note and a room of its own, which the row says; the rest the publication reads when it takes a row.
@@ -595,7 +599,7 @@ export async function moveRows(
   // Read in one statement with the teachers of each row, and who a day's decision keeps off it: a Prisma relation read binds a parameter per row, and a year has tens of thousands.
   const rows = await tx.$queryRaw<Array<MovableRow & { masterLessonId: string }>>(Prisma.sql`
     SELECT c."id", c."masterLessonId", c."date", c."startsAt", c."endsAt", c."roomId", (c."note" IS NOT NULL AND c."note" <> '') AS "noted",
-           c."movedFromDate", c."movedFromStartsAt", c."movedFromEndsAt", c."movedFromRoomId",
+           c."movedFromDate", c."movedFromStartsAt", c."movedFromEndsAt", c."movedFromRoomId", c."roomChangedFromId",
            COALESCE((SELECT json_agg(json_build_object('teacherId', t."teacherId", 'role', t."role"))
                        FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = c."id"), '[]'::json) AS "teachers",
            (SELECT json_agg(d."absentTeacherId") FROM "TeacherAbsenceCovers" d WHERE d."calendarLessonId" = c."id") AS "away",
@@ -614,6 +618,8 @@ export async function moveRows(
   const breathe = context.breathe ?? createBreather();
   const today = await schoolDayFor(tx, rows);
   const writes: MovePlan['writes'] = [];
+  // The room each written row's lesson has after the restore, beside `writes` (room-change.ts).
+  const scheduleRooms: string[] = [];
   const teachers: TeacherWrites = { rewrite: [], create: [] };
   const stale: string[] = [];
   const landedOn: string[] = [];
@@ -641,6 +647,7 @@ export async function moveRows(
     const plan = first.rivals.length > 0 ? planMoves(own, lessonOf.get(lessonId)!, context.timezone, context.now, standing.get(lessonId), extra, today) : first;
     if (plan.moved > 0 || plan.stale.length > 0) reached.push(lessonId);
     writes.push(...plan.writes);
+    scheduleRooms.push(...plan.writes.map(() => lessonOf.get(lessonId)!.to.roomId ?? ''));
     appendWrites(teachers, plan.teachers);
     stale.push(...plan.stale);
     landedOn.push(...plan.landedOn);
@@ -652,6 +659,7 @@ export async function moveRows(
     await tx.$executeRaw(Prisma.sql`
       UPDATE "CalendarLessons" c
          SET "date" = u."date", "startsAt" = u."startsAt", "endsAt" = u."endsAt", "roomId" = NULLIF(u."roomId", '')::uuid,
+             ${roomChangedWhen(Prisma.sql`NULLIF(u."roomId", '')::uuid`, Prisma.sql`NULLIF(u."scheduleRoomId", '')::uuid`)},
              "movedFromDate" = CASE WHEN u."staysMoved" THEN c."movedFromDate" ELSE NULL END,
              "movedFromStartsAt" = CASE WHEN u."staysMoved" THEN c."movedFromStartsAt" ELSE NULL END,
              "movedFromEndsAt" = CASE WHEN u."staysMoved" THEN c."movedFromEndsAt" ELSE NULL END,
@@ -664,8 +672,9 @@ export async function moveRows(
                ${writes.map((write) => write.endsAt.toISOString())}::timestamptz[],
                ${writes.map((write) => write.roomId ?? '')}::text[],
                ${writes.map((write) => write.staysMoved === true)}::boolean[],
-               ${writes.map((write) => write.movedFromRoomId ?? '')}::text[]
-             ) AS u("id", "date", "startsAt", "endsAt", "roomId", "staysMoved", "originRoomId")
+               ${writes.map((write) => write.movedFromRoomId ?? '')}::text[],
+               ${scheduleRooms}::text[]
+             ) AS u("id", "date", "startsAt", "endsAt", "roomId", "staysMoved", "originRoomId", "scheduleRoomId")
        WHERE c."id" = u."id"
     `);
   }

@@ -120,10 +120,11 @@ export default function StudentSchedulePage() {
   const moved = t("mark.moved");
   const study = t("mark.study");
   const otherGroup = t("mark.otherGroup");
+  const newRoom = t("mark.newRoom");
   const movedFrom = useCallback((when: string) => t("mark.movedFrom", { when }), [t]);
   const grid = useMemo(
-    () => (week ? pupilWeekGrid(week, { substitute, meal, marks: (lesson) => lessonMarks(lesson, locale, { moved, movedFrom, study, otherGroup }) }) : null),
-    [week, substitute, meal, locale, moved, movedFrom, study, otherGroup],
+    () => (week ? pupilWeekGrid(week, { substitute, meal, marks: (lesson) => lessonMarks(lesson, locale, { moved, movedFrom, study, otherGroup, newRoom }) }) : null),
+    [week, substitute, meal, locale, moved, movedFrom, study, otherGroup, newRoom],
   );
   const lessons = grid?.lessons ?? [];
   const bands = useMemo(() => (grid ? [...grid.meals, ...grid.rasts] : []), [grid]);

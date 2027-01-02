@@ -227,6 +227,8 @@ async function main(): Promise<void> {
             data: { schoolId: S, academicYearId: year.id, studentGroupId: group.id, kind: 'OCCASION_MOVE', status: 'PUBLISHED', calendarLessonId: row.id, date: new Date(`${row.date}T00:00:00.000Z`), targetDate: new Date(`${date}T00:00:00.000Z`), targetStart: new Date('1970-01-01T13:00:00Z'), targetEnd: new Date('1970-01-01T14:00:00Z'), baseVersion: 'x', baseSnapshot: {}, publishedAt: new Date() },
           });
         }
+        // A row given another room for its day (A4b): the mark the two must take off or leave alike.
+        if (r.chance(0.2)) await owner.calendarLesson.update({ where: { id: row.id }, data: { roomChangedFromId: r.pick(rooms) } });
         if (r.chance(0.06)) await owner.attendanceRecord.create({ data: { schoolId: S, calendarLessonId: row.id, studentId: pupil.id, status: 'PRESENT' } });
         if (r.chance(0.08)) await owner.lessonLog.create({ data: { schoolId: S, calendarLessonId: row.id, topic: 'Bråk' } });
       }
@@ -311,7 +313,7 @@ async function main(): Promise<void> {
           const result = await fn(tx, world.before, world.after, world.options);
           const lessons = await tx.$queryRaw<Array<Record<string, unknown>>>`
             SELECT "id", "masterLessonId", "roomId", "date"::text AS "date", "startsAt", "endsAt", "status"::text AS "status", "note", "cancelCause"::text AS "cancelCause",
-                   "movedFromDate"::text AS "movedFromDate", "movedFromStartsAt", "movedFromEndsAt", "movedFromRoomId"
+                   "movedFromDate"::text AS "movedFromDate", "movedFromStartsAt", "movedFromEndsAt", "movedFromRoomId", "roomChangedFromId"
               FROM "CalendarLessons" WHERE "schoolId" = ${S}::uuid ORDER BY "id"`;
           const teachersOf = await tx.$queryRaw<Array<Record<string, unknown>>>`
             SELECT "calendarLessonId", "teacherId", "role"::text AS "role" FROM "CalendarLessonTeachers" WHERE "schoolId" = ${S}::uuid ORDER BY "calendarLessonId", "teacherId", "role"`;

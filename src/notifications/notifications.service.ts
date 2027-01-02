@@ -68,6 +68,45 @@ export interface NoticeChild {
 /** The children to name, by the guardian whose notice names them (NotificationsService.childrenToName). */
 export type NoticeChildren = ReadonlyMap<string, readonly NoticeChild[]>;
 
+/** One notice, as `notifyUsers` writes it and `notifyMany` writes many of. */
+export interface NoticeInput {
+  schoolId: string;
+  userIds: string[];
+  type: NotificationKind;
+  meta: Record<string, unknown>;
+  email?: { subject: string; body: string };
+  /**
+   * Set by a caller that may tell the same notice again (see `noticeId`): the rows get ids of the key, the person and the kind, and a row that is there already is left as it is, so a retry
+   * of a write whose answer was lost writes nobody twice. The mail and the push are queued after the commit as ever, and a try that never committed queued none.
+   *
+   * THE KEY IS THE SERVER'S AND NEVER A CLIENT'S (g579-L-9). `Notifications` has a primary key without the school (`id` alone), and `skipDuplicates` leaves a row that is
+   * there already without a word: also one of ANOTHER school, which this transaction cannot see (row-level security) and which then hides that the notice was not written.
+   * The id is of the key, the person and the kind, and a person's id is one school's, so two schools never meet while every caller builds its key from what it wrote
+   * itself (a run's id, a lesson's, a request's). A key that a request chose (a header, a field of a body) would let a client write the id of a notice it has no
+   * right to, and ask whether it exists by whether its own notice appears. A caller that has only a client's value makes its own key from a server's: `randomUUID()`.
+   * A migration that makes the key `(id, schoolId)` (as `tenant-keys-composite-sweep`) is the other way to close it, and is not made.
+   */
+  idempotencyKey?: string;
+  /** Put on the row of the guardian it is keyed by, as `meta.children`, and nowhere else: the push and the mail are built of the notice's meta alone. */
+  children?: NoticeChildren;
+  /**
+   * For a notice that says something else to some of them: the `meta` of the person keyed by, in place of `meta`. The rows are still written together, and what
+   * leaves the inbox goes out one entry per `meta`, each to the people whose rows hold it.
+   */
+  metaFor?: ReadonlyMap<string, Record<string, unknown>>;
+}
+
+/** What a writer of notices one at a time asks for: the service itself, or a list that gathers them for `notifyMany`. */
+export type NoticeSink = Pick<NotificationsService, 'notifyUsers'>;
+
+/** A sink that keeps the notices handed to it, in the order they came, so that a caller with many can write them together (`notifyMany`). */
+export const gatheredInto = (notices: NoticeInput[]): NoticeSink => ({
+  notifyUsers: async (_tx, notice) => {
+    notices.push(notice);
+    return new Set(notice.userIds).size;
+  },
+});
+
 /** Where a transaction's outbox is kept (PrismaService.commitLocal). */
 const OUTBOX = {};
 
@@ -99,93 +138,89 @@ export class NotificationsService {
    * go beyond the inbox, e-mail addresses are resolved inside the
    * transaction (as (userId, address) pairs) and the notice is delivered
    * after the commit — never blocking or failing the mutation. Recipients
-   * are taken RECIPIENT_CHUNK at a time, each chunk its own statement and
-   * its own outbox entry; every recipient is written.
+   * are taken RECIPIENT_CHUNK at a time, each chunk its own outbox entry;
+   * every recipient is written.
    */
-  async notifyUsers(
-    tx: PrismaClient,
-    options: {
-      schoolId: string;
-      userIds: string[];
-      type: NotificationKind;
-      meta: Record<string, unknown>;
-      email?: { subject: string; body: string };
-      /**
-       * Set by a caller that may tell the same notice again (see `noticeId`): the rows get ids of the key, the person and the kind, and a row that is there already is left as it is, so a retry
-       * of a write whose answer was lost writes nobody twice. The mail and the push are queued after the commit as ever, and a try that never committed queued none.
-       *
-       * THE KEY IS THE SERVER'S AND NEVER A CLIENT'S (g579-L-9). `Notifications` has a primary key without the school (`id` alone), and `skipDuplicates` leaves a row that is
-       * there already without a word: also one of ANOTHER school, which this transaction cannot see (row-level security) and which then hides that the notice was not written.
-       * The id is of the key, the person and the kind, and a person's id is one school's, so two schools never meet while every caller builds its key from what it wrote
-       * itself (a run's id, a lesson's, a request's). A key that a request chose (a header, a field of a body) would let a client write the id of a notice it has no
-       * right to, and ask whether it exists by whether its own notice appears. A caller that has only a client's value makes its own key from a server's: `randomUUID()`.
-       * A migration that makes the key `(id, schoolId)` (as `tenant-keys-composite-sweep`) is the other way to close it, and is not made.
-       */
-      idempotencyKey?: string;
-      /** Put on the row of the guardian it is keyed by, as `meta.children`, and nowhere else: the push and the mail are built of the notice's meta alone. */
-      children?: NoticeChildren;
-      /**
-       * For a notice that says something else to some of them: the `meta` of the person keyed by, in place of `meta`. The rows are still written together, and what
-       * leaves the inbox goes out one entry per `meta`, each to the people whose rows hold it.
-       */
-      metaFor?: ReadonlyMap<string, Record<string, unknown>>;
-    },
-  ): Promise<number> {
-    const userIds = [...new Set(options.userIds)];
-    if (userIds.length === 0) return 0;
-    const external = this.delivery.wants({ type: options.type, email: options.email });
-    const mails = Boolean(options.email) && this.delivery.emailConfigured();
+  async notifyUsers(tx: PrismaClient, notice: NoticeInput): Promise<number> {
+    return this.notifyMany(tx, [notice]);
+  }
 
-    for (let at = 0; at < userIds.length; at += RECIPIENT_CHUNK) {
-      const chunk = userIds.slice(at, at + RECIPIENT_CHUNK);
-      const metaOf = (userId: string) => options.metaFor?.get(userId) ?? options.meta;
-      const rows = chunk.map((userId) => ({
-        id: options.idempotencyKey === undefined ? randomUUID() : noticeId(options.idempotencyKey, userId, options.type),
-        schoolId: options.schoolId,
+  /**
+   * Several notices written together, as `notifyUsers` writes each: the rows of all of them in one statement for every RECIPIENT_CHUNK rows, the addresses of all who are
+   * mailed read once (RECIPIENT_CHUNK people at a time), and then the same outbox entries, in the order the notices came. A bulk decision writes the notices of two hundred
+   * lessons in the statements of one (cover.service.ts). Answers the recipients of all the notices, counted once for each notice.
+   *
+   * The bell and the app list a person's notices by `createdAt`, newest first, and Prisma gives every row of one `createMany` the same. Several notices written together are
+   * therefore stamped a millisecond apart, in the order they came and ending now, so that they are listed as when each was written on its own.
+   */
+  async notifyMany(tx: PrismaClient, notices: readonly NoticeInput[]): Promise<number> {
+    const now = Date.now();
+    const prepared = notices.flatMap((notice, at) => {
+      const userIds = [...new Set(notice.userIds)];
+      if (userIds.length === 0) return [];
+      const metaOf = (userId: string) => notice.metaFor?.get(userId) ?? notice.meta;
+      const rows = userIds.map((userId) => ({
+        id: notice.idempotencyKey === undefined ? randomUUID() : noticeId(notice.idempotencyKey, userId, notice.type),
+        schoolId: notice.schoolId,
         userId,
-        type: options.type,
-        meta: (options.children?.has(userId) ? { ...metaOf(userId), children: options.children.get(userId) } : metaOf(userId)) as Prisma.InputJsonValue,
+        type: notice.type,
+        meta: (notice.children?.has(userId) ? { ...metaOf(userId), children: notice.children.get(userId) } : metaOf(userId)) as Prisma.InputJsonValue,
+        ...(notices.length > 1 ? { createdAt: new Date(now - (notices.length - 1 - at)) } : {}),
       }));
-      await tx.notification.createMany({ data: rows, ...(options.idempotencyKey === undefined ? {} : { skipDuplicates: true }) });
+      const external = this.delivery.wants({ type: notice.type, email: notice.email });
+      return [{ notice, userIds, rows, metaOf, external, mails: external && Boolean(notice.email) && this.delivery.emailConfigured() }];
+    });
+    const rows = prepared.flatMap((entry) => entry.rows);
+    // A row that is there already is left as it is, for the notices that may be told again; the others have ids nobody has.
+    const again = prepared.some((entry) => entry.notice.idempotencyKey !== undefined);
+    for (let at = 0; at < rows.length; at += RECIPIENT_CHUNK) {
+      await tx.notification.createMany({ data: rows.slice(at, at + RECIPIENT_CHUNK), ...(again ? { skipDuplicates: true } : {}) });
+    }
+
+    const mailed = [...new Set(prepared.flatMap((entry) => (entry.mails ? entry.userIds : [])))];
+    const addresses: Array<{ userId: string; email: string }> = [];
+    for (let at = 0; at < mailed.length; at += RECIPIENT_CHUNK) {
+      const found = await tx.user.findMany({
+        where: { id: { in: mailed.slice(at, at + RECIPIENT_CHUNK) }, isActive: true },
+        select: { id: true, email: true },
+      });
+      // A person with no address (Personer utan e-postadress) gets the notice in the inbox they cannot open yet, and no mail.
+      for (const row of found) if (row.email !== null) addresses.push({ userId: row.id, email: row.email });
+    }
+
+    for (const { notice, rows: own, metaOf, external, mails } of prepared) {
       if (!external) continue;
-
-      const emailRecipients = mails
-        ? (
-            await tx.user.findMany({
-              where: { id: { in: chunk }, isActive: true },
-              select: { id: true, email: true },
-            })
-          )
-            // A person with no address (Personer utan e-postadress) gets the notice in the inbox they cannot open yet, and no mail.
-            .flatMap((r) => (r.email === null ? [] : [{ userId: r.id, email: r.email }]))
-        : [];
-
       const outbox = this.outboxOf(tx);
       if (!outbox) {
         // Not a withRls transaction: there is no commit to wait for, and
         // delivering now could tell somebody about a write that never lands.
-        // The inbox rows are still written, every chunk of them.
-        if (at === 0) this.logger.warn(`Notice not delivered: no transaction to wait for [type=${options.type}]`);
+        // The inbox rows are still written, every one of them.
+        this.logger.warn(`Notice not delivered: no transaction to wait for [type=${notice.type}]`);
         continue;
       }
-      // One entry per meta: everybody's, where the notice says the same to all.
-      const byMeta = new Map<Record<string, unknown>, typeof rows>();
-      for (const row of rows) byMeta.set(metaOf(row.userId), [...(byMeta.get(metaOf(row.userId)) ?? []), row]);
-      for (const [meta, told] of byMeta) {
-        const theirs = new Set(told.map((row) => row.userId));
-        outbox.push({
-          schoolId: options.schoolId,
-          type: options.type,
-          meta,
-          recipients: told.map((row) => ({ userId: row.userId, notificationId: row.id })),
-          ...(options.email
-            ? { email: { subject: options.email.subject, body: options.email.body, recipients: emailRecipients.filter((r) => theirs.has(r.userId)) } }
-            : {}),
-        });
+      const theirAddresses = new Set(own.map((row) => row.userId));
+      const emailRecipients = mails ? addresses.filter((entry) => theirAddresses.has(entry.userId)) : [];
+      for (let at = 0; at < own.length; at += RECIPIENT_CHUNK) {
+        const chunk = own.slice(at, at + RECIPIENT_CHUNK);
+        // One entry per meta: everybody's, where the notice says the same to all.
+        const byMeta = new Map<Record<string, unknown>, typeof chunk>();
+        for (const row of chunk) byMeta.set(metaOf(row.userId), [...(byMeta.get(metaOf(row.userId)) ?? []), row]);
+        for (const [meta, told] of byMeta) {
+          const theirs = new Set(told.map((row) => row.userId));
+          outbox.push({
+            schoolId: notice.schoolId,
+            type: notice.type,
+            meta,
+            recipients: told.map((row) => ({ userId: row.userId, notificationId: row.id })),
+            ...(notice.email
+              ? { email: { subject: notice.email.subject, body: notice.email.body, recipients: emailRecipients.filter((r) => theirs.has(r.userId)) } }
+              : {}),
+          });
+        }
       }
     }
 
-    return userIds.length;
+    return prepared.reduce((sum, entry) => sum + entry.userIds.length, 0);
   }
 
   /**

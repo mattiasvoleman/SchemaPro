@@ -149,6 +149,7 @@ describe("the pupil's week", () => {
   it.each([
     ["otherGroup", { movedHere: true }],
     ["study", { supervisedStudy: true, teachers: [] as string[] }],
+    ["newRoom", { newRoom: true }],
   ])("lists a lesson marked %s though nothing was moved", (word, change) => {
     const [first] = week().lessons;
     state.answer = week({ lessons: [{ ...first!, ...change }] });

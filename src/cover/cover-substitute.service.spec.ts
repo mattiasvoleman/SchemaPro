@@ -1,4 +1,5 @@
 import { createPrismaMock, createTxMock, testUser, type PrismaMock, type TxMock } from '../../test/utils/prisma-mock';
+import { withManyNotices } from '../../test/utils/notice-mocks';
 import { recordedReads } from '../../test/utils/recorded-reads';
 import { CalendarLessonsService } from '../calendar/calendar-lessons.service';
 import type { PrismaService } from '../database/prisma.service';
@@ -102,7 +103,9 @@ describe('CoverSubstituteService', () => {
     tx = createTxMock();
     prisma = createPrismaMock(tx);
     const realtime = { notifyLessonChanged: jest.fn(), notifyLessonsChanged: jest.fn().mockResolvedValue(undefined), notifyCoverBoardChanged: jest.fn() };
-    const notifications = { notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue([]), outboxMark: jest.fn().mockReturnValue(0), outboxTruncate: jest.fn() };
+    // A variable of its own: written straight into the call, the mocks the helper does not ask for are refused by the typecheck.
+    const told = { notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue([]), outboxMark: jest.fn().mockReturnValue(0), outboxTruncate: jest.fn() };
+    const notifications = withManyNotices(told);
     const calendar = new CalendarLessonsService(prisma as unknown as PrismaService, realtime as unknown as RealtimeService, notifications as unknown as NotificationsService);
     cover = new CoverService(prisma as unknown as PrismaService, realtime as unknown as RealtimeService, notifications as unknown as NotificationsService, calendar);
     jest.spyOn(cover, 'tellWithin').mockResolvedValue(undefined);
@@ -399,6 +402,7 @@ describe('CoverSubstituteService', () => {
       const dto = await body({ [L4]: ['COVER_TEACHER_BOOKED'] });
       tx.$executeRaw.mockClear();
       expect(await service.apply(dto, testUser())).toEqual({ applied: 4 });
+      expect(cover.tellWithin).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ byWeek: true }));
       expect(written().teachers.map((row) => row.calendarLessonId).sort()).toEqual([L1, L3, L4, L5].sort());
       expect(written().teachers.every((row) => row.teacherId === S)).toBe(true);
       expect(written().decisions.map((row) => row.substituteId)).toEqual([S, S, S, S]);

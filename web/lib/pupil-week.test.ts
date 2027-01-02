@@ -62,7 +62,8 @@ describe("pupilWeekGrid, a lesson's marks", () => {
   const moved = { kind: "moved" as const, word: "Flyttad", text: "Flyttad från tis 10:15" };
   const study = { kind: "study" as const, word: "Självstudier", text: "Självstudier" };
   const switched = { kind: "otherGroup" as const, word: "Bytt lektion", text: "Bytt lektion" };
-  const drawn = (marks: Array<typeof moved | typeof study | typeof switched>, over: Partial<FamilyLesson> = {}) =>
+  const room = { kind: "room" as const, word: "Ny sal", text: "Ny sal" };
+  const drawn = (marks: Array<typeof moved | typeof study | typeof switched | typeof room>, over: Partial<FamilyLesson> = {}) =>
     pupilWeekGrid({ lessons: [lesson(over)], lunches: [], rasts: [] }, { ...words, marks: () => marks }).lessons[0]!;
 
   it("puts the move's word in the card's corner and its sentence with it, and nothing on a plain lesson", () => {
@@ -78,6 +79,15 @@ describe("pupilWeekGrid, a lesson's marks", () => {
     expect(drawn([switched], { substitute: true, teachers: [] }).subtitle).toBe("Bytt lektion · Vikarie");
     const both = drawn([study, moved, switched]);
     expect([both.subtitle, both.mark]).toEqual(["Bytt lektion · Självstudier", "Flyttad"]);
+  });
+
+  it("puts a new room's word in the corner, and on the line where the corner has the move's", () => {
+    const alone = drawn([room]);
+    expect([alone.mark, alone.markLabel, alone.subtitle]).toEqual(["Ny sal", "Ny sal", "AB, CD"]);
+    expect(alone).not.toHaveProperty("lineMarks");
+    const both = drawn([moved, room, switched]);
+    expect([both.mark, both.markLabel, both.subtitle]).toEqual(["Flyttad", "Flyttad från tis 10:15", "Bytt lektion · Ny sal · AB, CD"]);
+    expect(both.lineMarks).toEqual(["Bytt lektion", "Ny sal"]);
   });
 
   it("keeps what the line says of a change, for a card that draws no line", () => {

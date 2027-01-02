@@ -11496,6 +11496,14 @@
     står anteckningen om flytten kvar på den också efter att den gått tillbaka.
   </p>
   <p>
+    En lektion som får en annan sal för sin dag, med
+    <span class="ui">Byt sal</span> eller en flytt, märks <em>Ny sal</em> i
+    elevens, vårdnadshavarens och lärarens vecka. Salen jämförs med den som
+    gällde före det första bytet för dagen: går lektionen tillbaka till den
+    försvinner märket. En sal som ändras i grundschemat är lektionens vanliga
+    sal och märks inte.
+  </p>
+  <p>
     Ändrar du grundschemat efter en flytt står lektionen kvar på flyttens dag och
     tid så länge lektionen i grundschemat har den veckodag och de klockslag den
     flyttades från (5.7). Ändras de går den till den nya tiden, i den sal den
@@ -11759,19 +11767,35 @@
     på en lektion som redan hållits ändras, varken här eller i bulk.
   </p>
   <p>
-    <strong>Beskeden följer med beslutet.</strong> Gäller beslutet högst 30
+    <strong>Beskeden följer med beslutet.</strong> Gäller beslutet högst 200
     lektioner skrivs beskeden till klassen, vårdnadshavarna och lärarna i
     samma ögonblick som beslutet. Går det inte just då, för att beslutet tog
-    lång tid eller för att något gick fel, skrivs de strax efter. Gäller det
-    fler (en bulk av en hel dag, Fördela dagen, Fördela veckan eller en frånvaro som tas
-    tillbaka) skrivs beskeden strax efter, 25 lektioner i taget, och varje bit
+    lång tid eller för att något gick fel, skrivs de strax efter, och
+    detsamma när det gäller fler lektioner än så, till exempel när en lång
+    frånvaro tas tillbaka. Då skrivs beskeden strax efter, 25 lektioner i
+    taget, och varje bit
     försöks tre gånger utan att någon får samma besked två gånger. Går en bit
     ändå inte att skriva, eller går det längre än en minut, står beslutet kvar,
     och ett meddelande säger för hur många lektioner eller rastvaktspass
     beskedet inte gick iväg: <em>Ändringen är gjord, men beskedet till klassen,
     vårdnadshavarna och lärarna gick inte iväg för N lektioner eller
     rastvaktspass. Berätta för dem på något annat sätt.</em> Då är det du som
-    berättar det för dem.
+    berättar det för dem. Efter Fördela dagen, Fördela veckan och Vikarie till
+    markerade skrivs de i stället i ett stycke, så att ingen får veckans besked
+    i delar.
+  </p>
+  <p>
+    <strong>Ett besked per person och vecka.</strong> Efter Fördela dagen,
+    Fördela veckan och Vikarie till markerade får den som berörs av två eller
+    flera lektioner i samma vecka ett besked för dem. Vikarien får
+    <em>Du har 5 nya vikariepass vecka 3, det första …</em> och i mejlet en rad
+    för varje pass med tid, ämne, grupp och sal. Elever, vårdnadshavare och de
+    lärare som togs bort får <em>5 lektioner har vikarie vecka 3, den första
+    …</em> och en rad för varje lektion. Mejlet nämner inget barns namn: för en
+    vårdnadshavare med flera barn står namnen före beskedet i klockan och appen,
+    och gäller lektionerna olika barn säger mejlet att schemat visar vilket
+    barn varje lektion gäller. Pushen säger antalet. Avbokade pass, inställda lektioner och ångrade beslut får
+    ett besked för varje lektion, och två tryck ger två besked.
   </p>
 
   <h4>Förslagen</h4>
@@ -11841,7 +11865,23 @@
     lektionerna — de med minst antal möjliga vikarier — fördelas först, och en
     person som får ett pass flyttas ner i resten av dagens förslag. Bocka ur
     det du inte vill ha, eller uteslut en person och räkna om, och tillämpa
-    resten i ett svep. Har dagen ändrats sedan förslaget gjordes tillämpas
+    resten i ett svep.
+  </p>
+  <p>
+    Den som i veckan redan står som vikarie på andra lektioner med samma grupp
+    går före i förslaget, så att gruppen möter samma vikarie, vem det än är som
+    är borta. Förturen går inte förbi en kollega med bättre behörighet för
+    lektionen. Används vikariepoolen sist går egen personal före som vanligt,
+    och en poolvikaries behörighet stoppar då inte förturen. Den får inte den
+    som har önskat vara ledig då, som med lektionen skulle gå över sitt mål,
+    som kan vara ute med sin klass på en aktivitet eller som inte hinner från
+    ett skolområde till ett annat; de står där poängen ställer dem. Har flera gruppens lektioner går den med flest först. Raden
+    säger hur många andra lektioner personen har gruppen på i veckan, de
+    föreslagna medräknade. Det gäller bara förslagen: listan för en enda
+    lektion är sorterad som vanligt.
+  </p>
+  <p>
+    Har dagen ändrats sedan förslaget gjordes tillämpas
     ingenting, och ett nytt förslag räknas fram. Gick svaret förlorat efter
     att förslaget hade tillämpats, och du trycker en gång till, säger sidan att
     det redan var gjort. Skulle tillämpningen ta längre tid än servern tillåter
@@ -11853,15 +11893,27 @@
     I veckovyn gör <span class="ui">Fördela veckan</span> samma sak för alla
     lektioner från i dag och veckan ut som behöver vikarie. Förslaget räknas
     dag för dag, med samma regler och samma rangordning: det en person har
-    fått en dag räknas med dagarna efter, för dygnsvilan, för arbetsdagarna
-    och för vem som står på tur. Raderna står dag för dag, och du bockar ur,
-    utesluter en person (ur hela veckan) och räknar om på samma sätt. Det du
-    har bockat ur förblir urbockat när veckan räknas om, så länge samma person
-    föreslås. En lektion där en fråga till kollegorna är ute föreslås inte,
-    utan står under <em>Frågade</em> med namnen på dem som inte har svarat.
-    Den som inte har svarat räknas i förslaget som upptagen den lektionens
-    tid, så att förslaget inte ger hen något annat då. Har alla svarat nej
-    föreslås lektionen som de andra.
+    fått en dag räknas med dagarna efter, för dygnsvilan, för arbetsdagarna,
+    för vem som står på tur och för vem som redan har gruppens lektioner.
+    Veckan tittar också framåt: har en person fått en lektion med en grupp
+    räknas gruppens lektioner som ännu inte delats ut som hens vikariepass när
+    turen avgörs, så att nästa grupp hellre går till någon annan. När en lektion
+    delas ut går framåträkningen inte före behörigheten, och inte före en
+    önskan, målet, en aktivitet eller restiden. Förslaget som helhet kan ändå
+    bli ett annat, eftersom en annan då kan vara upptagen på en senare lektion,
+    så se över raderna. Vikariepassen på raden är de vanliga, så lektioner som
+    räknats framåt syns inte där.
+    <span class="ui">Fördela dagen</span> ser bara sin
+    dag, så en vecka som fördelas en dag i taget kan bli mer ojämn.
+    Raderna står dag för dag, och du bockar ur, utesluter en person (ur hela
+    veckan) och räknar om på samma sätt. Det du har bockat ur förblir urbockat
+    när veckan räknas om, så länge samma person föreslås. En lektion
+    där en fråga till kollegorna är ute föreslås inte, utan står under
+    <em>Frågade</em> med namnen på dem som inte har svarat. Den som inte har
+    svarat räknas i förslaget som upptagen den lektionens tid, så att
+    förslaget inte ger hen något annat då. Lektionen räknas också in i hens
+    tak för dagen, dygnsvila och arbetsdagar i veckan. Har alla svarat nej föreslås
+    lektionen som de andra.
   </p>
   <p>
     <span class="ui">Tillämpa</span> skriver alla ibockade rader eller ingen,

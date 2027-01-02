@@ -109,6 +109,7 @@ describe('the family schedule (e2e)', () => {
           // The lesson is cancelled: nothing is said of a move or of supervised study.
           movedFrom: null,
           supervisedStudy: false,
+          newRoom: false,
         },
       ],
       lunches: [],
