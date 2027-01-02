@@ -20,6 +20,31 @@ import type { DayProposal, ProposalItem } from './day-proposal';
  */
 export const WEEK_PROPOSAL_CAP = 100;
 
+/** Per group, the lessons of the week that each vikarie stands on (the förtur, day-proposal.ts). */
+export type Held = Map<string, Map<string, Set<string>>>;
+
+export function addHeld(held: Held, studentGroupId: string, userId: string, lessonId: string): void {
+  const group = held.get(studentGroupId) ?? new Map<string, Set<string>>();
+  group.set(userId, (group.get(userId) ?? new Set<string>()).add(lessonId));
+  held.set(studentGroupId, group);
+}
+
+/** A SUBSTITUTE row of the week as the förtur reads it. */
+export interface HeldRow {
+  teacherId: string;
+  calendarLesson: { id: string; studentGroupId: string; startsAt: Date; endsAt: Date };
+}
+
+/** Two vikaries on one lesson both have it. One who is away then (`away`: their own active absences) does not. A question still out counts for nobody. */
+export function heldBy(rows: readonly HeldRow[], away: readonly { userId: string; startsAt: Date; endsAt: Date }[]): Held {
+  const held: Held = new Map();
+  for (const { teacherId, calendarLesson: lesson } of rows) {
+    const gone = away.some((absence) => absence.userId === teacherId && absence.startsAt < lesson.endsAt && absence.endsAt > lesson.startsAt);
+    if (!gone) addHeld(held, lesson.studentGroupId, teacherId, lesson.id);
+  }
+  return held;
+}
+
 /** A lesson an earlier day's pick takes from the teacher it is covered for. */
 export interface Taken {
   userId: string;

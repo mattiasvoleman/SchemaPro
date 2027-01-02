@@ -310,6 +310,11 @@ jest.mock('../services/familySchedule', () => {
     })),
   };
 });
+// The school has written two days, so the lunch card and the box over a day without lunch are among what is laid out and painted.
+jest.mock('../services/schoolMenu', () => ({
+  ...jest.requireActual('../services/schoolMenu'),
+  fetchSchoolMenu: jest.fn(async () => ({ days: [{ date: '2026-10-19', text: 'Köttbullar\nPotatis' }, { date: '2026-10-20', text: 'Fisksoppa' }] })),
+}));
 jest.mock('../services/familyComing', () => {
   const row = (type: string, id: string, rest: object = {}) => ({
     type, id, date: '2026-10-22', subject: 'Matematik', subjectColor: null, title: 'Bråk', details: null, start: null, end: null, cancelled: false,

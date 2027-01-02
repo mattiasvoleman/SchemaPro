@@ -1,4 +1,5 @@
 import { ApiError, apiRequest } from './api';
+import { NO_ANSWER_IN_TIME, withinTime } from './answerLimit';
 import { isNetworkError } from './coverRequests';
 import type { Translate } from '../i18n';
 import type { LeaveContactMode, LeavePolicy, LeaveRequestRow, LeaveRequestStatus, LeaveShortNotice } from '../types';
@@ -38,12 +39,17 @@ import type { LeaveContactMode, LeavePolicy, LeaveRequestRow, LeaveRequestStatus
  * Whoever filed a request that still waits, or the pupil of age it is about,
  * takes it back with POST .../withdraw. The gateway refuses anybody else, and
  * a request that has been decided or ended in the meantime (withdrawErrorText).
+ *
+ * The list, a filing, a consent and a withdrawal each have a time limit
+ * (answerLimit.ts), and one of the three writes that gets no answer is not
+ * taken as refused: the gateway may have done it, so the list is read before
+ * anything is said (isUnanswered).
  */
 
 const LEAVES_SHOWN = 50;
 
 export async function fetchLeaveRequests(): Promise<LeaveRequestRow[]> {
-  const rows = await apiRequest<LeaveRequestRow[]>('/api/v1/leave-requests');
+  const rows = await withinTime((signal) => apiRequest<LeaveRequestRow[]>('/api/v1/leave-requests', { signal }));
   return rows.slice(0, LEAVES_SHOWN);
 }
 
@@ -84,18 +90,49 @@ export function requestLeave(input: LeaveRequestInput): Promise<LeaveRequestFile
     contactPhone: filled(input.contactPhone),
     contactRelation: filled(input.contactRelation),
   };
-  return apiRequest('/api/v1/leave-requests', {
-    method: 'POST',
-    body: {
-      studentId: input.studentId,
-      startDate: input.startDate,
-      endDate: input.endDate,
-      reason: input.reason.trim(),
-      ...(contact.contactName !== undefined ? { contactName: contact.contactName } : {}),
-      ...(contact.contactPhone !== undefined ? { contactPhone: contact.contactPhone } : {}),
-      ...(contact.contactRelation !== undefined ? { contactRelation: contact.contactRelation } : {}),
-    },
-  });
+  const body = {
+    studentId: input.studentId,
+    startDate: input.startDate,
+    endDate: input.endDate,
+    reason: input.reason.trim(),
+    ...(contact.contactName !== undefined ? { contactName: contact.contactName } : {}),
+    ...(contact.contactPhone !== undefined ? { contactPhone: contact.contactPhone } : {}),
+    ...(contact.contactRelation !== undefined ? { contactRelation: contact.contactRelation } : {}),
+  };
+  return withinTime((signal) => apiRequest('/api/v1/leave-requests', { method: 'POST', body, signal }));
+}
+
+/**
+ * No answer of the gateway's own: nothing at all, none in time, or a 5xx, which a server on the way may have given.
+ * What was asked for may have been done.
+ */
+export function isUnanswered(error: unknown): boolean {
+  return !(error instanceof ApiError) || error.status >= 500;
+}
+
+/**
+ * The gateway may still be at work: the app gave up waiting for it, or a server on the way did. A list without the
+ * request settles nothing then, so the person is not told that it is not there and to try again.
+ */
+export function mayStillArrive(error: unknown): boolean {
+  if (error instanceof ApiError) return error.status === 502 || error.status === 504;
+  return error instanceof Error && error.message === NO_ANSWER_IN_TIME;
+}
+
+/**
+ * Whether the list holds a waiting request like the one that was sent: the same pupil, days and reason, filed by `me`.
+ * Another guardian's with the same words is not this one. A row that does not say who filed it counts.
+ */
+export function listedAsSent(rows: readonly LeaveRequestRow[], sent: LeaveRequestInput, me: string | null): boolean {
+  return rows.some(
+    (row) =>
+      row.status === 'PENDING' &&
+      (row.requestedById === undefined || row.requestedById === me) &&
+      row.studentId === sent.studentId &&
+      row.startDate.slice(0, 10) === sent.startDate &&
+      row.endDate.slice(0, 10) === sent.endDate &&
+      row.reason === sent.reason.trim(),
+  );
 }
 
 /** What a school that has chosen nothing has: no consent, no minimum, no contact. */
@@ -150,15 +187,12 @@ export interface LeaveConsentAnswered {
  * final too. Throws the gateway's ApiError (consentErrorText words it).
  */
 export function answerLeaveConsent(id: string, consent: boolean): Promise<LeaveConsentAnswered> {
-  return apiRequest(`/api/v1/leave-requests/${encodeURIComponent(id)}/consent`, {
-    method: 'POST',
-    body: { consent },
-  });
+  return withinTime((signal) => apiRequest(`/api/v1/leave-requests/${encodeURIComponent(id)}/consent`, { method: 'POST', body: { consent }, signal }));
 }
 
 /** POST /api/v1/leave-requests/:id/withdraw: the filer's own request, taken back before it is decided. */
 export function withdrawLeaveRequest(id: string): Promise<{ readonly id: string; readonly status: 'WITHDRAWN' }> {
-  return apiRequest(`/api/v1/leave-requests/${encodeURIComponent(id)}/withdraw`, { method: 'POST' });
+  return withinTime((signal) => apiRequest(`/api/v1/leave-requests/${encodeURIComponent(id)}/withdraw`, { method: 'POST', signal }));
 }
 
 /**
@@ -285,6 +319,25 @@ export function consentErrorText(error: unknown, t: Translate): ConsentFailure {
     }
   }
   return { text: isNetworkError(error) ? t('leave.consent.errorOffline') : t('leave.consent.errorFailed'), moved: false };
+}
+
+/**
+ * What to say where no answer came to a consent: the network can drop after the gateway has recorded it, so the list is read
+ * first and `row` is what it says now of the request; undefined where the list could not be read or no longer has it.
+ * `recorded` where the answer that was sent is there.
+ */
+export function unansweredConsent(row: LeaveRequestRow | undefined, consent: boolean, failure: unknown, t: Translate): { readonly text: string; readonly recorded: boolean } {
+  const mine = row?.consent?.mine;
+  if (mine === (consent ? 'GIVEN' : 'REFUSED')) return { text: t(consent ? 'leave.consent.announceGiven' : 'leave.consent.announceRefused'), recorded: true };
+  const not = (text: string) => ({ text, recorded: false });
+  if (!row) return not(t('leave.consent.noAnswer'));
+  if (mine === 'GIVEN' || mine === 'REFUSED') return not(t('leave.consent.errorAnswered'));
+  if (mine === 'ENDED') return not(t('leave.consent.errorCustodyEnded'));
+  if (row.status !== 'PENDING') return not(t('leave.consent.errorEnded'));
+  // The gateway may still be at work: the question standing in the list settles nothing, and nobody is asked to answer again.
+  if (mayStillArrive(failure)) return not(t('leave.consent.noAnswer'));
+  // Still asked after a 5xx: the connection is not what failed.
+  return not(t(failure instanceof ApiError ? 'leave.consent.errorFailed' : 'leave.consent.errorOffline'));
 }
 
 /** Who decided, as the list says it: the mentor, rektor, or nothing (still waiting, or decided before roles were recorded). */

@@ -135,10 +135,11 @@ export function StudentLeaveScreen(): React.JSX.Element {
                       <LeaveRequestForm
                         own
                         studentId={pupilId}
+                        me={pupilId}
                         today={schoolDate(schoolToday)}
                         // A pupil of age asks no guardian, so what the school asks of the form leaves that out, as on the web.
                         policy={{ ...policy, requireAllGuardians: false }}
-                        onFiled={load}
+                        reload={load}
                       />
                     </View>
                     <View style={wide ? styles.half : null}>

@@ -48,6 +48,11 @@ const app = () => (
   </SyncProvider>
 );
 
+// Each test starts signed in as the first teacher, in whichever order they run.
+beforeEach(() => {
+  mockWho = 'u1';
+});
+
 it('hands an opened lesson to its opener only, and keeps where it was opened from through an update', async () => {
   let tree!: TestRenderer.ReactTestRenderer;
   await act(async () => {
@@ -74,7 +79,6 @@ it('hands an opened lesson to its opener only, and keeps where it was opened fro
 
 it('lets whoever signs in next open a lesson of their own', async () => {
   let tree!: TestRenderer.ReactTestRenderer;
-  mockWho = 'u1';
   await act(async () => {
     tree = TestRenderer.create(app());
   });
