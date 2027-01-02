@@ -283,6 +283,12 @@ describe('FamilyScheduleService', () => {
       await expect(run()).resolves.toMatchObject({ classChange: { kind: 'MOVE', date: '2026-11-02', className: '7B', currentClassName: '7A' } });
     });
 
+    it('is said to the pupil about their own week, too', async () => {
+      plannedRows = [move];
+      const pupil = testUser({ role: 'STUDENT' as never, userId: CHILD });
+      await expect(service.week({ studentId: CHILD }, pupil)).resolves.toMatchObject({ classChange: { className: '7B', currentClassName: '7A' } });
+    });
+
     it('says nothing of a day that has come, which is the job’s', async () => {
       plannedRows = [{ ...move, day: day('2026-10-14') }];
       expect(await run()).not.toHaveProperty('classChange');
