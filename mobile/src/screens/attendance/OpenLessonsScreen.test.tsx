@@ -104,6 +104,19 @@ it('opens the register of the lesson tapped, without a room', async () => {
   expect(mockPush).toHaveBeenCalledWith('/(app)/attendance');
 });
 
+it('opens a lesson once for two taps before the screen is drawn again', async () => {
+  openLesson.mockReturnValue(new Promise(() => undefined));
+  const rendered = await render();
+  const card = row(rendered);
+
+  await act(async () => {
+    card.props.onPress();
+    card.props.onPress();
+  });
+
+  expect(openLesson).toHaveBeenCalledTimes(1);
+});
+
 it('says why a lesson did not open, and stays', async () => {
   openLesson.mockImplementation(async (_lesson, reload) => {
     await reload();
