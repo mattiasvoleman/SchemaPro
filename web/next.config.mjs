@@ -17,6 +17,9 @@ const nextConfig = {
       // The browser never uses Supabase Storage; see utils/supabase/storage-stub.ts.
       // The server render keeps the real package.
       "@supabase/storage-js": { browser: "./utils/supabase/storage-stub.ts" },
+      // No Edge Functions and no passkeys either; see the two stubs.
+      "@supabase/functions-js": { browser: "./utils/supabase/functions-stub.ts" },
+      "./lib/webauthn": { browser: "./utils/supabase/webauthn-stub.ts" },
     },
   },
 };
