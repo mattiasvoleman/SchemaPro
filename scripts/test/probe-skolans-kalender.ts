@@ -26,6 +26,10 @@
  *   (ki) AN EXPEDITION AND A LÄSARE are refused, and nothing is taken;
  *   (kj) A PUBLICATION AT THE SAME TIME LEAVES NO LESSON ON THE DAY, whichever of the two goes first: the lov waits
  *        for a publication that has the lock, and a publication waits for the lov and then reads it.
+ *   (kk) A RECIPIENT'S ROW SOMEBODY ELSE HOLDS costs five seconds and not the transaction: the write answers 409
+ *        WRITE_CONFLICT with nothing saved and nothing taken;
+ *   (kl) A REGISTER SAVED WHILE THE LOV TAKES THE LESSON is waited for and then refuses the write (409
+ *        WRITE_CONFLICT): the register is never deleted with its lesson.
  */
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
@@ -354,7 +358,7 @@ async function checks(owner: PrismaClient, api: PrismaService, slug: string): Pr
     }
   };
   /** Until somebody waits for a lock of this kind, as pg_locks says it at that moment. */
-  const waiting = async (client: Client, locktype: 'relation' | 'advisory') => {
+  const waiting = async (client: Client, locktype: 'relation' | 'advisory' | 'transactionid') => {
     for (let turn = 0; turn < 60; turn += 1) {
       const { rows } = await client.query<{ n: number }>(`SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted AND locktype = $1`, [locktype]);
       if (rows[0]!.n > 0) return;
@@ -392,6 +396,65 @@ async function checks(owner: PrismaClient, api: PrismaService, slug: string): Pr
     await publishing;
     assert.equal((await saving!).removedCalendarLessons, 0);
     assert.deepEqual([await onDay(second), await onDay(day(second, 1))], [1, 0]);
+  });
+
+  /** A transaction of the owner's, held open while `body` runs. */
+  const ownerTransaction = async (body: (client: Client) => Promise<void>) => {
+    const client = new Client({ connectionString: requiredEnv('PROBE_OWNER_URL') });
+    await client.connect();
+    try {
+      await client.query('BEGIN');
+      await body(client);
+    } finally {
+      await client.query('ROLLBACK').catch(() => undefined);
+      await client.end();
+    }
+  };
+  const conflict = (error: unknown) => {
+    const answer = (error as { getResponse?: () => unknown }).getResponse?.() as { code?: string } | undefined;
+    return { status: (error as { getStatus?: () => number }).getStatus?.(), code: answer?.code, message: error instanceof Error ? error.message : String(error) };
+  };
+
+  await check('(kk) a recipient’s locked row costs five seconds: 409 WRITE_CONFLICT, and nothing saved or taken', async () => {
+    const iso = monday(120);
+    await furnish(iso);
+    const lovBefore = await breakCount();
+    await ownerTransaction(async (client) => {
+      await client.query('SELECT 1 FROM "Users" WHERE "id" = $1 FOR UPDATE', [substitute.id]);
+      const started = Date.now();
+      const refused = await telling.applyCalendar({ academicYearId: year.id, breaks: [{ name: 'Låst', startDate: iso, endDate: iso }] }, asAdmin).then(
+        () => assert.fail('the write went through'),
+        conflict,
+      );
+      const waited = Date.now() - started;
+      assert.deepEqual([refused.status, refused.code], [409, 'WRITE_CONFLICT'], refused.message);
+      assert.ok(waited >= 4_000 && waited < 20_000, `waited ${waited} ms`);
+    });
+    assert.equal(await breakCount(), lovBefore);
+    assert.deepEqual(await held(iso), { lessons: 2, lunches: 1, rasts: 1, passes: 1 });
+  });
+
+  await check('(kl) a register saved while the lov takes the lesson refuses the write and keeps the register', async () => {
+    const iso = monday(130);
+    const marked = await lesson(g7.id, iso);
+    const pupil = await owner.user.create({
+      data: { schoolId: s, authId: randomUUID(), role: 'STUDENT', firstName: 'Elev', lastName: 'Probe', email: `elev-${slug}@probe.test`, studentGroupId: g7.id },
+    });
+    let saving: Promise<ReturnType<typeof conflict> | 'saved'> | undefined;
+    await ownerTransaction(async (client) => {
+      await client.query(
+        `INSERT INTO "AttendanceRecords" ("id", "schoolId", "calendarLessonId", "studentId", "status", "recordedById", "recordedAt", "updatedAt") VALUES (gen_random_uuid(), $1, $2, $3, 'PRESENT', $4, now(), now())`,
+        [s, marked.id, pupil.id, teacher.id],
+      );
+      saving = service.applyCalendar({ academicYearId: year.id, breaks: [{ name: 'Närvaro', startDate: iso, endDate: iso }] }, asAdmin).then(() => 'saved' as const, conflict);
+      await waiting(client, 'transactionid');
+      await client.query('COMMIT');
+    });
+    const answer = await saving!;
+    assert.notEqual(answer, 'saved');
+    assert.deepEqual([(answer as ReturnType<typeof conflict>).status, (answer as ReturnType<typeof conflict>).code], [409, 'WRITE_CONFLICT'], (answer as ReturnType<typeof conflict>).message);
+    assert.equal(await owner.attendanceRecord.count({ where: { calendarLessonId: marked.id } }), 1);
+    assert.equal(await owner.calendarLesson.count({ where: { id: marked.id } }), 1);
   });
 }
 
