@@ -121,11 +121,15 @@ describe('CoverService: what the mutants of the review asked for', () => {
   describe('a bulk and an undo of lessons', () => {
     const world = () => {
       tx.teacherAbsence.findUnique.mockResolvedValue({ id: ABSENCE, userId: A, startsAt: new Date('2026-10-13T22:00:00.000Z'), endsAt: new Date('2026-10-14T22:00:00.000Z'), status: 'ACTIVE' });
-      tx.teacherAbsence.findMany.mockResolvedValue([]);
+      // A bulk reads the absences of its rows as a set; nobody else is away.
+      tx.teacherAbsence.findMany.mockImplementation(({ where }: { where?: { id?: unknown } }) =>
+        Promise.resolve(where?.id ? [{ id: ABSENCE, userId: A, startsAt: new Date('2026-10-13T22:00:00.000Z'), endsAt: new Date('2026-10-14T22:00:00.000Z'), status: 'ACTIVE' }] : []),
+      );
       tx.teacherAbsenceCover.findMany.mockResolvedValue([]);
       tx.user.findUnique.mockResolvedValue({ id: S, role: 'TEACHER', isActive: true });
       tx.calendarLesson.findFirst.mockResolvedValue(null);
       tx.calendarLesson.update.mockResolvedValue({ id: LESSON, status: 'SCHEDULED', note: null });
+      tx.calendarLesson.updateMany.mockImplementation(({ where }: { where: { id: { in: string[] } } }) => Promise.resolve({ count: where.id.in.length }));
     };
     const item = { lessonId: LESSON, absenceId: ABSENCE, expected: 'OPEN' as const };
 

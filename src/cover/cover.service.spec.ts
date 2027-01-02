@@ -331,6 +331,16 @@ describe('CoverService', () => {
       expect(cancelled.email.subject).toBe('Inställd lektion: Matematik ons 14 okt 10:00');
     });
 
+    it('tells a pupil who was moved onto the lesson for the day that it is cancelled, though the cancellation has taken their move with it', async () => {
+      world();
+      // Named on the lesson as the decision reads it; not as the notices read it afterwards.
+      tx.calendarLesson.findUnique.mockResolvedValue(lessonRow({ participants: [{ studentId: 'moved' }] }));
+
+      await cover.decide(LESSON, { absenceId: ABSENCE, kind: 'CANCELLED', expected: 'OPEN' }, testUser());
+
+      expect(notifications.recipientsForLessons).toHaveBeenCalledWith(tx, [expect.objectContaining({ participantIds: ['moved'] })]);
+    });
+
     it('SUPERVISED_STUDY removes the absent row, writes the constant note and keeps the old one', async () => {
       world({ note: 'Ta med miniräknare' });
       await cover.decide(LESSON, { absenceId: ABSENCE, kind: 'SUPERVISED_STUDY', expected: 'OPEN' }, testUser());
@@ -821,13 +831,37 @@ describe('CoverService', () => {
   });
 
   describe('bulk', () => {
+    it.each([
+      ['the lesson they were moved from first', [LESSON, LESSON_B], false],
+      ['the lesson they were moved to first', [LESSON_B, LESSON], true],
+    ])('tells a pupil moved for the day of the lesson they were moved to as deciding one at a time does: %s', async (_order, ids, named) => {
+      world();
+      tx.calendarLesson.updateMany.mockImplementation(({ where }: { where: { id: { in: string[] } } }) => Promise.resolve({ count: where.id.in.length }));
+      tx.teacherAbsence.findMany.mockImplementation(({ where }: { where?: { id?: unknown } }) =>
+        Promise.resolve(
+          where?.id ? [{ id: ABSENCE, userId: A, startsAt: new Date('2026-10-13T22:00:00.000Z'), endsAt: new Date('2026-10-14T22:00:00.000Z'), status: 'ACTIVE' }] : [],
+        ),
+      );
+      // The decisions read the move's row on the second lesson; the notices, after the cancellations, read it gone.
+      tx.calendarLesson.findMany.mockResolvedValueOnce([lessonRow(), lessonRow({ id: LESSON_B, participants: [{ studentId: 'moved' }] })]);
+      tx.lessonPupilMove.findMany.mockResolvedValue([{ studentId: 'moved', fromLessonId: LESSON, toLessonId: LESSON_B }]);
+
+      await cover.bulk({ action: 'CANCELLED', items: ids.map((lessonId) => ({ lessonId, absenceId: ABSENCE, expected: 'OPEN' as const })) }, testUser());
+
+      const told = notifications.recipientsForLessons.mock.calls.flatMap(([, lessons]) => (lessons as Array<{ participantIds?: string[] }>).flatMap((lesson) => lesson.participantIds ?? []));
+      expect(told).toEqual(named ? ['moved'] : []);
+    });
+
     it('is all or nothing: the second item’s refusal names its lesson, and nobody is told anything', async () => {
       world();
-      tx.calendarLesson.findUnique.mockImplementation(({ where }: { where: { id: string } }) =>
+      // The second lesson is over. A bulk reads its lessons and its absences as sets.
+      tx.calendarLesson.findMany.mockResolvedValue([
+        lessonRow(),
+        lessonRow({ id: LESSON_B, startsAt: new Date('2026-10-14T04:00:00.000Z'), endsAt: new Date('2026-10-14T05:00:00.000Z') }),
+      ]);
+      tx.teacherAbsence.findMany.mockImplementation(({ where }: { where?: { id?: unknown } }) =>
         Promise.resolve(
-          where.id === LESSON
-            ? lessonRow()
-            : lessonRow({ id: LESSON_B, startsAt: new Date('2026-10-14T04:00:00.000Z'), endsAt: new Date('2026-10-14T05:00:00.000Z') }),
+          where?.id ? [{ id: ABSENCE, userId: A, startsAt: new Date('2026-10-13T22:00:00.000Z'), endsAt: new Date('2026-10-14T22:00:00.000Z'), status: 'ACTIVE' }] : [],
         ),
       );
       const error = await cover

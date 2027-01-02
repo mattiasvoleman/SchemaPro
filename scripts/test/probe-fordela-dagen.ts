@@ -36,6 +36,11 @@
  *          counting ahead of the rows still to come, is switched off for that comparison; with it on, each week is proposed and written on a copy of its own;
  *   (fd-k) Fördela veckan: a day with a ticked row that moved after the proposal refuses the whole week, naming it, and nothing is written;
  *   (fd-l) Fördela veckan at the cap, as many rows over five days as a week's apply takes: the statements and the time of the proposal and of the write, with its locks;
+ *   (fd-m) Inställt and Självstudier in bulk (G5e): random days, with passes that are released and pupils moved for the day; the bulk answers, writes and tells as the board's
+ *          decision made one row at a time, and so does the Ångra of the same rows afterwards;
+ *   (fd-n) the statements of that bulk at fifty and at two hundred lessons;
+ *   (fd-o) a refusal far into a long list names the same lesson, and nothing is written;
+ *   (fd-p) Självstudier in bulk releasing passes: who comes back is not told that the cover is withdrawn, who leaves is, who is taken off is not put back; a stale press on a covered pass is refused;
  *   (fd-g) the real users.remove (its per-person lock first) and a real withdrawal against Ångra, Flera på en gång, the day's apply with a vikarie who is away part of the day, an
  *          assignment, a colleague's yes and a decision that puts in the co-teacher a withdrawal puts back, in both orders: no deadlock and no untranslated error (the reviews of #743;
  *          on #743's first head three of them were 40P01).
@@ -1234,6 +1239,168 @@ async function main(): Promise<void> {
     }
   }
 
+  // ---- Inställt och Självstudier i mängd (G5e) ------------------------------
+
+  /** The day of `build` with what a bulk of the board meets beside it: passes that follow their lesson again when released (a grundschema lesson with another teacher now), and pupils moved for the day. */
+  async function forBoard(database: string, world: World, r: Rng) {
+    const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, database)) });
+    try {
+      const S = world.S;
+      // Never ordered by id, which is random: a seed gives the same day each time.
+      const lessons = await owner.calendarLesson.findMany({ where: { schoolId: S, date: new Date(`${DAY}T00:00:00.000Z`) }, include: { teachers: true }, orderBy: [{ startsAt: 'asc' }, { studentGroup: { name: 'asc' } }] });
+      const free = world.teachers.filter((t) => !world.absences.has(t));
+      // A grundschema lesson's teacher and class stand in one place at an hour.
+      const held = new Set<string>();
+      for (const lesson of lessons) {
+        const standing = lesson.teachers.find((t) => t.role === 'SUBSTITUTE');
+        if (!standing || free.length === 0 || !r.chance(0.8)) continue;
+        const decision = await owner.teacherAbsenceCover.findFirst({ where: { schoolId: S, calendarLessonId: lesson.id, substituteId: standing.teacherId } });
+        if (!decision) continue;
+        const hour = lesson.startsAt.getUTCHours() + 1;
+        const teacherId = r.pick(free);
+        if (held.has(`${hour} ${teacherId}`) || held.has(`${hour} ${lesson.studentGroupId}`)) continue;
+        held.add(`${hour} ${teacherId}`).add(`${hour} ${lesson.studentGroupId}`);
+        const master = await owner.masterLesson.create({
+          data: { schoolId: S, academicYearId: world.Y, subjectId: lesson.subjectId, studentGroupId: lesson.studentGroupId, teacherId, dayOfWeek: 1, startTime: clock(hh(hour)), endTime: clock(hh(hour + 1)) },
+        });
+        await owner.calendarLesson.update({ where: { id: lesson.id }, data: { masterLessonId: master.id, teachersWhenLeft: { lead: decision.absentTeacherId, co: null } } });
+      }
+      const pupils = await owner.user.findMany({ where: { schoolId: S, role: 'STUDENT' }, select: { id: true, studentGroupId: true }, orderBy: { email: 'asc' } });
+      for (let i = 0; i < 12; i += 1) {
+        const from = r.pick(lessons);
+        const beside = lessons.filter((l) => l.startsAt.getTime() === from.startsAt.getTime() && l.studentGroupId !== from.studentGroupId);
+        const own = pupils.filter((pupil) => pupil.studentGroupId === from.studentGroupId);
+        if (beside.length === 0 || own.length === 0) continue;
+        const to = r.pick(beside);
+        const studentId = r.pick(own).id;
+        await owner
+          .$transaction(async (tx) => {
+            const move = await tx.lessonPupilMove.create({ data: { schoolId: S, studentId, fromLessonId: from.id, toLessonId: to.id } });
+            await tx.calendarLessonStudent.create({ data: { schoolId: S, calendarLessonId: to.id, studentId, moveId: move.id } });
+          })
+          .catch(() => undefined);
+      }
+    } finally {
+      await owner.$disconnect();
+    }
+  }
+
+  type BoardItemRef = { lessonId: string; absenceId: string; expected: 'OPEN' };
+
+  /** One bulk of the board, with the effects it hands to its notices, or the refusal it gives instead. */
+  async function bulked(on: Services, user: AuthenticatedUser, action: 'CANCELLED' | 'SUPERVISED_STUDY' | 'UNDO', items: BoardItemRef[]) {
+    let effects: unknown = null;
+    const tell = on.cover.tellWithin.bind(on.cover);
+    on.cover.tellWithin = (async (tx: Parameters<typeof tell>[0], who: AuthenticatedUser, given: Parameters<typeof tell>[2]) => {
+      effects = JSON.parse(JSON.stringify(given));
+      return tell(tx, who, given);
+    }) as typeof on.cover.tellWithin;
+    try {
+      return { outcome: { answer: await on.cover.bulk({ action, items } as never, user) }, effects };
+    } catch (error) {
+      const refusal = error as { getStatus?: () => number; getResponse?: () => unknown };
+      if (!refusal.getStatus) throw error;
+      return { outcome: { status: refusal.getStatus(), body: refusal.getResponse!() }, effects: null };
+    } finally {
+      on.cover.tellWithin = tell as typeof on.cover.tellWithin;
+    }
+  }
+
+  const boarded = { worlds: 0, items: 0, done: 0, undone: 0, released: 0, named: 0, both: 0, refused: new Map<string, number>() };
+
+  async function boardWorld(seed: number): Promise<void> {
+    const r = rng(seed * 13 + 5);
+    await clone('probe_fd_w', TEMPLATE);
+    const w = await build('probe_fd_w', r, { lessonsPerClass: [3, 5], classCount: r.int(4, 8) });
+    await forBoard('probe_fd_w', w, r);
+    const mine = await services('probe_fd_w', 'branch');
+    const open = (await mine.cover.board(DAY, DAY, w.admin)).items.filter((item) => item.status === 'OPEN').map((item) => ({ lessonId: item.lessonId, absenceId: item.absenceId, expected: 'OPEN' as const }));
+    await mine.close();
+    if (open.length === 0) return;
+    let items = r.chance(0.5) ? open : r.some(open, r.int(1, open.length));
+    // Now and then a pair twice, or one that is not there to decide: the same refusal, at the same lesson, with nothing written.
+    if (r.chance(0.08)) items = [...items, { ...r.pick(items) }];
+    if (r.chance(0.05)) items = [...items, { lessonId: items[0]!.lessonId, absenceId: randomUUID(), expected: 'OPEN' as const }];
+    const action = seed % 2 === 0 ? ('CANCELLED' as const) : ('SUPERVISED_STUDY' as const);
+    await clone('probe_fd_a', 'probe_fd_w');
+    await clone('probe_fd_b', 'probe_fd_w');
+    const before = await snapshot('probe_fd_w', w.S);
+    const known = new Set<string>();
+    for (const rows of before.values()) strings(rows, known);
+    const facit = await services('probe_fd_a', 'facit');
+    const branch = await services('probe_fd_b', 'branch');
+    try {
+      const a = await bulked(facit, w.admin, action, items);
+      const b = await bulked(branch, w.admin, action, items);
+      assert.deepEqual(settle(b.outcome, known), settle(a.outcome, known), 'outcome');
+      assert.deepEqual(settle(b.effects, known), settle(a.effects, known), 'effects');
+      const after = await snapshot('probe_fd_b', w.S);
+      compareTables(before, await snapshot('probe_fd_a', w.S), after);
+      boarded.worlds += 1;
+      boarded.items += items.length;
+      if ('status' in a.outcome) {
+        const code = String((a.outcome.body as { code?: string }).code ?? a.outcome.status);
+        boarded.refused.set(code, (boarded.refused.get(code) ?? 0) + 1);
+        return;
+      }
+      boarded.done += 1;
+      const lessonsOfItems = new Set(items.map((item) => item.lessonId));
+      boarded.both += items.length - lessonsOfItems.size;
+      const kept = (rows: Array<Record<string, unknown>>) => rows.filter((row) => row['teachersWhenLeft'] !== null).length;
+      if (action === 'SUPERVISED_STUDY') boarded.released += kept(before.get('CalendarLessons')!) - kept(after.get('CalendarLessons')!);
+      boarded.named += (a.effects as { classNotices: Array<{ named?: string[] }> }).classNotices.reduce((sum, notice) => sum + (notice.named?.length ?? 0), 0);
+      // Ångra on the same rows, over what each side wrote: the order of the decisions, what they removed and the notes are what it reads.
+      const undo = items.map((item) => ({ ...item }));
+      const ua = await bulked(facit, w.admin, 'UNDO', undo);
+      const ub = await bulked(branch, w.admin, 'UNDO', undo);
+      assert.deepEqual(settle(ub.outcome, known), settle(ua.outcome, known), 'the outcome of Ångra');
+      assert.deepEqual(settle(ub.effects, known), settle(ua.effects, known), 'the effects of Ångra');
+      compareTables(before, await snapshot('probe_fd_a', w.S), await snapshot('probe_fd_b', w.S));
+      if ('answer' in ua.outcome) boarded.undone += 1;
+    } catch (error) {
+      throw new Error(`seed ${seed} (${action}, ${items.length} items): ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      await facit.close();
+      await branch.close();
+    }
+  }
+
+  /** `count` lessons over the five days, each with a teacher who is away the week, and a class with pupils and guardians. */
+  async function boardWeek(database: string, count: number) {
+    const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, database)) });
+    try {
+      const school = await owner.school.create({ data: { name: 'probe-fordela-dagen', slug: 'probe-fordela-dagen-board', timezone: TZ } });
+      const S = school.id;
+      let n = 0;
+      const person = (role: 'SCHOOL_ADMIN' | 'TEACHER' | 'STUDENT' | 'GUARDIAN', extra: Record<string, unknown> = {}) => {
+        n += 1;
+        return owner.user.create({ data: { schoolId: S, authId: randomUUID(), role, firstName: `B${n}`, lastName: 'Dag', email: `b${n}@probe.example.com`, ...(role === 'SCHOOL_ADMIN' ? { adminProfile: 'FULL' as const } : {}), ...extra } });
+      };
+      const admin = await person('SCHOOL_ADMIN');
+      const year = await owner.academicYear.create({ data: { schoolId: S, name: 'probe-fd-n', startDate: new Date('2096-08-13'), endDate: new Date('2097-06-10'), gradeNumbering: 'NIOARIG', isActive: true } });
+      const subject = await owner.subject.create({ data: { schoolId: S, name: 'Matematik' } });
+      const group = await owner.studentGroup.create({ data: { schoolId: S, academicYearId: year.id, name: '7A', kind: 'CLASS', gradeLevel: 7 } });
+      for (let i = 0; i < 3; i += 1) {
+        const pupil = await person('STUDENT', { studentGroupId: group.id });
+        await owner.guardianStudent.create({ data: { schoolId: S, guardianId: (await person('GUARDIAN')).id, studentId: pupil.id } });
+      }
+      const teachers: string[] = [];
+      for (let i = 0; i < 10; i += 1) teachers.push((await person('TEACHER')).id);
+      const lessons = Array.from({ length: count }, (_, i) => ({ id: randomUUID(), day: WEEK[i % 5]!, hour: 8 + (Math.floor(i / 5) % 8), teacherId: teachers[i % 10]! }));
+      await owner.calendarLesson.createMany({
+        data: lessons.map((lesson) => ({ id: lesson.id, schoolId: S, subjectId: subject.id, studentGroupId: group.id, date: new Date(`${lesson.day}T00:00:00.000Z`), startsAt: at(lesson.hour, 0, lesson.day), endsAt: at(lesson.hour + 1, 0, lesson.day), status: 'SCHEDULED' as const })),
+      });
+      await owner.calendarLessonTeacher.createMany({ data: lessons.map((lesson) => ({ schoolId: S, calendarLessonId: lesson.id, teacherId: lesson.teacherId, role: 'LEAD' as const })) });
+      const absences = new Map<string, string>();
+      for (const userId of teachers) absences.set(userId, (await owner.teacherAbsence.create({ data: { schoolId: S, userId, startsAt: at(1), endsAt: at(23, 0, WEEK[4]), wholeDays: false, status: 'ACTIVE' } })).id);
+      await owner.$executeRawUnsafe('ANALYZE');
+      const principal: AuthenticatedUser = { authId: admin.authId, userId: admin.id, schoolId: S, role: Role.SCHOOL_ADMIN, adminProfile: 'FULL', hrRead: false, channel: 'OTHER' };
+      return { admin: principal, items: lessons.map((lesson) => ({ lessonId: lesson.id, absenceId: absences.get(lesson.teacherId)!, expected: 'OPEN' as const })) };
+    } finally {
+      await owner.$disconnect();
+    }
+  }
+
   let failures = 0;
   // By hand, ONLY=fd-a runs the checks whose label starts so (a mutant run).
   const only = process.env['ONLY'];
@@ -1785,6 +1952,146 @@ async function main(): Promise<void> {
         await branch.close();
       }
     });
+
+    await check(`(fd-m) Inställt och Självstudier i mängd: ${WORLDS} slumpade dagar mot tavlans beslut ett i taget, och Ångra efteråt`, async () => {
+      for (let seed = SEED; seed < SEED + WORLDS; seed += 1) await boardWorld(seed);
+      console.log(
+        `     ${boarded.worlds} dagar, ${boarded.items} rader, ${boarded.done} skrivna, ${boarded.undone} ångrade; ${boarded.released} pass släppta, ${boarded.named} namngivna elever, ${boarded.both} andra rader på en lektion; avslag ${JSON.stringify([...boarded.refused])}`,
+      );
+      assert.ok(boarded.done > 0 && boarded.undone > 0, 'no day was written and taken back');
+    });
+
+    await check('(fd-n) Inställt och Självstudier vid taket: transaktionens satser växer inte med lektionerna, utom beskedens', async () => {
+      for (const action of ['CANCELLED', 'SUPERVISED_STUDY'] as const) {
+        const sent: number[] = [];
+        for (const count of [50, 200]) {
+          await clone('probe_fd_w', TEMPLATE);
+          const w = await boardWeek('probe_fd_w', count);
+          const branch = await services('probe_fd_w', 'branch');
+          // The statements of the decision's transaction, its notices (from their savepoint to its release) set aside.
+          let all = 0;
+          let notices = 0;
+          let from: number | null = null;
+          let committed: number | null = null;
+          const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
+          const query = prototype.query;
+          prototype.query = function (this: Client, ...args: unknown[]) {
+            const text = String(typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string }).text);
+            all += 1;
+            if (committed === null && /^SAVEPOINT cover_notices/.test(text)) from = all;
+            if (committed === null && from !== null && /^RELEASE SAVEPOINT cover_notices/.test(text)) notices = all - from + 1;
+            if (committed === null && /^COMMIT/i.test(text)) committed = all;
+            return query.apply(this, args);
+          };
+          const started = Date.now();
+          try {
+            const answer = await branch.cover.bulk({ action, items: w.items } as never, w.admin);
+            assert.equal(answer.done, count);
+          } finally {
+            prototype.query = query;
+            await branch.close();
+          }
+          sent.push(committed! - notices);
+          console.log(`     ${action}, ${count} lektioner: ${committed! - notices} satser i beslutets transaktion och ${notices} för beskeden, ${Date.now() - started} ms`);
+        }
+        assert.equal(sent[1], sent[0], `${action}: the statements grow with the lessons`);
+        assert.ok(sent[1]! <= 60, `${action}: ${sent[1]} statements`);
+      }
+    });
+
+    await check('(fd-o) ett avslag långt in i listan: samma lektion namnges som när de beslutas en och en, och ingenting är skrivet, inte heller ett besked', async () => {
+      for (const action of ['CANCELLED', 'SUPERVISED_STUDY'] as const) {
+        await clone('probe_fd_w', TEMPLATE);
+        const w = await boardWeek('probe_fd_w', 200);
+        const named = w.items[150]!.lessonId;
+        const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, 'probe_fd_w')) });
+        const school = await owner.calendarLesson.update({ where: { id: named }, data: { status: 'CANCELLED' }, select: { schoolId: true } });
+        await owner.$disconnect();
+        await clone('probe_fd_a', 'probe_fd_w');
+        await clone('probe_fd_b', 'probe_fd_w');
+        const before = await snapshot('probe_fd_w', school.schoolId);
+        const facit = await services('probe_fd_a', 'facit');
+        const branch = await services('probe_fd_b', 'branch');
+        try {
+          const a = await bulked(facit, w.admin, action, w.items);
+          const b = await bulked(branch, w.admin, action, w.items);
+          assert.ok('status' in a.outcome, `${action}: the day was not refused`);
+          assert.deepEqual(b.outcome, a.outcome, action);
+          assert.equal((a.outcome.body as { params?: { lessonId?: string } }).params?.lessonId, named, action);
+          const after = await snapshot('probe_fd_b', school.schoolId);
+          for (const [table, rows] of before) assert.deepEqual(after.get(table), rows, `${action}: a refused bulk wrote ${table}`);
+        } finally {
+          await facit.close();
+          await branch.close();
+        }
+      }
+    });
+    await check('(fd-p) Självstudier i mängd: vikarien som kommer tillbaka som lektionens lärare får inget återtaget, den vars eget par beslutas sätts inte tillbaka; ett gammalt tryck på ett täckt pass nekas', async () => {
+      await clone('probe_fd_w', TEMPLATE);
+      const w = await boardWeek('probe_fd_w', 5);
+      const S = w.admin.schoolId!;
+      const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, 'probe_fd_w')) });
+      /** A vikarie put on the lesson in its teacher's place, and away since. With `decided`, put in by the board; the grundschema's teacher of the lesson is the vikarie now. */
+      const vikarie = async (lessonId: string, decided: { absenceId: string } | null, n: number, returns = true) => {
+        const lesson = await owner.calendarLesson.findUniqueOrThrow({ where: { id: lessonId }, include: { teachers: true } });
+        const absent = lesson.teachers[0]!.teacherId;
+        const person = await owner.user.create({ data: { schoolId: S, authId: randomUUID(), role: 'TEACHER', firstName: `P${n}`, lastName: 'Vikarie', email: `fdp${n}@probe.example.com` } });
+        await owner.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: lessonId } });
+        await owner.calendarLessonTeacher.create({ data: { schoolId: S, calendarLessonId: lessonId, teacherId: person.id, role: 'SUBSTITUTE' } });
+        if (decided) {
+          await owner.teacherAbsenceCover.create({
+            data: { schoolId: S, absenceId: decided.absenceId, calendarLessonId: lessonId, absentTeacherId: absent, decision: 'SUBSTITUTE', removedTeachers: [{ teacherId: absent, role: 'LEAD' }], substituteId: person.id, decidedByUserId: w.admin.userId, decidedAt: new Date('2026-11-01T10:00:00Z') },
+          });
+        }
+        if (!returns) return person.id;
+        const year = await owner.academicYear.findFirstOrThrow({ where: { schoolId: S } });
+        const master = await owner.masterLesson.create({ data: { schoolId: S, academicYearId: year.id, subjectId: lesson.subjectId, studentGroupId: lesson.studentGroupId, teacherId: person.id, dayOfWeek: n, startTime: clock('08:00'), endTime: clock('09:00') } });
+        await owner.calendarLesson.update({ where: { id: lessonId }, data: { masterLessonId: master.id, teachersWhenLeft: { lead: absent, co: null } } });
+        return person.id;
+      };
+      const away = async (userId: string, from: Date, to: Date, status: 'ACTIVE' | 'WITHDRAWN' = 'ACTIVE') =>
+        (await owner.teacherAbsence.create({ data: { schoolId: S, userId, startsAt: from, endsAt: to, wholeDays: false, status, ...(status === 'WITHDRAWN' ? { withdrawnAt: new Date('2026-11-01T11:00:00Z') } : {}) } })).id;
+      // Monday to Friday and Monday again: `own` is the first lesson in time, so the passes released are of later lessons.
+      const [own, covered, back, second, left] = w.items as [(typeof w.items)[number], (typeof w.items)[number], (typeof w.items)[number], (typeof w.items)[number], (typeof w.items)[number]];
+      try {
+        const alone = await vikarie(own.lessonId, null, 1);
+        const ownAbsence = await away(alone, at(1), at(23, 0, WEEK[4]));
+        const standing = await vikarie(covered.lessonId, { absenceId: covered.absenceId }, 2);
+        // Withdrawn over the lesson, and away later the same day: neither makes the pass open.
+        await away(standing, at(1, 0, WEEK[1]), at(23, 0, WEEK[1]), 'WITHDRAWN');
+        await away(standing, at(10, 0, WEEK[1]), at(11, 0, WEEK[1]));
+        const returning = await vikarie(back.lessonId, { absenceId: back.absenceId }, 3);
+        await away(returning, at(1, 0, WEEK[2]), at(23, 0, WEEK[2]));
+        const alsoReturning = await vikarie(second.lessonId, { absenceId: second.absenceId }, 4);
+        await away(alsoReturning, at(1, 0, WEEK[3]), at(23, 0, WEEK[3]));
+        const leaving = await vikarie(left.lessonId, { absenceId: left.absenceId }, 5, false);
+        await away(leaving, at(1, 0, WEEK[4]), at(23, 0, WEEK[4]));
+        const branch = await services('probe_fd_w', 'branch');
+        try {
+          // With a lesson of Friday in the list, so that the absences read for the covered pass span its later hours.
+          const refused = await bulked(branch, w.admin, 'CANCELLED', [covered, left]);
+          assert.ok('status' in refused.outcome, 'a stale press on a covered pass was accepted');
+          assert.equal((refused.outcome.body as { code?: string }).code, 'COVER_STALE');
+          const done = await bulked(branch, w.admin, 'SUPERVISED_STUDY', [{ lessonId: own.lessonId, absenceId: ownAbsence, expected: 'OPEN' }, back, second, left]);
+          assert.ok('answer' in done.outcome, JSON.stringify(done.outcome));
+        } finally {
+          await branch.close();
+        }
+        const on = async (lessonId: string) => (await owner.calendarLessonTeacher.findMany({ where: { calendarLessonId: lessonId } })).map((row) => `${row.teacherId} ${row.role}`);
+        const told = (userId: string, type: 'LESSON_COVER_WITHDRAWN' | 'LESSON_SUPERVISED_STUDY') => owner.notification.count({ where: { userId, type } });
+        for (const [lessonId, person] of [[back.lessonId, returning], [second.lessonId, alsoReturning]] as const) {
+          assert.deepEqual(await on(lessonId), [`${person} LEAD`], 'the vikarie comes back as the lesson’s teacher');
+          assert.equal(await told(person, 'LESSON_COVER_WITHDRAWN'), 0, 'told of a withdrawn cover while put on the pass');
+          assert.equal(await told(person, 'LESSON_SUPERVISED_STUDY'), 1, 'who comes back is told with the class');
+        }
+        assert.deepEqual(await on(left.lessonId), []);
+        assert.equal(await told(leaving, 'LESSON_COVER_WITHDRAWN'), 1, 'who leaves the pass is told that the cover is withdrawn');
+        assert.deepEqual(await on(own.lessonId), [], 'whoever the decision takes off is not put back by the release');
+      } finally {
+        await owner.$disconnect();
+      }
+    });
+
   } finally {
     for (const name of ['probe_fd_w', 'probe_fd_a', 'probe_fd_b', TEMPLATE]) await drop(name).catch(() => undefined);
     await server.end();

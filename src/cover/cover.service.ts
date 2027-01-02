@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import type { CoverDecisionKind, PrismaClient } from '@prisma/client';
 import { recordRead } from '../access-log/access-log';
+import { loadBoardStore, type BoardStore, type BoardWrites } from './board-store';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { requireSchoolId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
@@ -45,6 +46,7 @@ import {
   decisionsOn,
   lockAbsent,
   lockLessons,
+  lockLessonsTogether,
   lockTeachers,
   SUPERVISED_STUDY_NOTE,
   staleVikarie,
@@ -99,6 +101,8 @@ export interface ClassNotice {
   lessonId: string;
   type: 'LESSON_SUBSTITUTE' | 'LESSON_CANCELLED' | 'LESSON_SUPERVISED_STUDY' | 'LESSON_REINSTATED';
   teacherIds: string[];
+  /** The pupils named on the lesson before it was cancelled. One moved onto it for the day is taken off it with the cancellation (the move lapses), and is told all the same. */
+  named?: string[];
 }
 
 /** Somebody who came onto a pass that was released when the co-teacher took the day (releaseAfterDecision): told that it goes ahead, as at Ångra, and nobody else is. */
@@ -541,7 +545,9 @@ export class CoverService {
       const lessonIds = dto.items.map((item) => item.lessonId);
       const restoring = dto.action === 'UNDO' ? (await decisionsOn(tx, lessonIds)).flatMap((row) => row.removedTeachers.map((removed) => removed.teacherId)) : [];
       await lockAbsent(tx, lessonIds, dto.items.map((item) => item.absenceId), restoring);
-      await lockLessons(tx, lessonIds);
+      // Inställt and Självstudier read and write as sets, so their lessons are locked in one statement too; in the same order as one at a time.
+      if (dto.action === 'UNDO') await lockLessons(tx, lessonIds);
+      else await lockLessonsTogether(tx, lessonIds);
       let items = dto.items;
       if (dto.action === 'UNDO') {
         // Everybody an undo of the batch could put back, locked once, in
@@ -562,8 +568,15 @@ export class CoverService {
         // A vikarie who is away has a pair of their own on the pass. Deciding the pair they stand in for takes them off the pass, and their pair with them: theirs is taken first.
         items = await this.vikariePairsFirst(tx, dto.items);
       }
+      // Read once for all of them and written as sets (board-store.ts). A lesson with two pairs under Självstudier is decided as one alone is: the second pair must see
+      // what the first released.
+      const alone = dto.action === 'SUPERVISED_STUDY' ? sharedLessons(items) : new Set<string>();
+      const board =
+        dto.action === 'UNDO'
+          ? undefined
+          : await loadBoardStore(tx, schoolId, items.filter((item) => !alone.has(item.lessonId)));
       // A cancellation is of the lesson, so a second pair of it in the batch needs no decision of its own: it is asked to be open like the first, before anything is written.
-      const settled = dto.action === 'CANCELLED' ? await this.sharingACancellation(tx, items) : new Set<(typeof items)[number]>();
+      const settled = dto.action === 'CANCELLED' ? await this.sharingACancellation(board!.reads, items) : new Set<(typeof items)[number]>();
       // The passes a bulk cancel stops from following their lessons keep the teachers in one go, not one by one (held-passes.ts).
       if (dto.action === 'CANCELLED') await rememberLessonTeachers(tx, lessonIds);
       const all = emptyEffects();
@@ -577,11 +590,18 @@ export class CoverService {
                   tx,
                   { lessonId: item.lessonId, absenceId: item.absenceId, kind: dto.action, expected: item.expected, remembered: true },
                   user,
+                  undefined,
+                  alone.has(item.lessonId) ? undefined : board,
                 );
           merge(all, one);
         } catch (error) {
           throw naming(error, item.lessonId);
         }
+      }
+      if (board) {
+        // Somebody a release put back on a lesson they were taken off as vikarie is not told that their cover is withdrawn.
+        const back = await board.flush();
+        all.notices = all.notices.filter((notice) => !(notice.kind === 'WITHDRAWN' && back.has(`${notice.lessonId} ${notice.userId}`)));
       }
       await this.tellWithin(tx, user, all);
       return all;
@@ -592,10 +612,9 @@ export class CoverService {
   }
 
   /** The items whose lesson an earlier item of the batch cancels. */
-  private async sharingACancellation<T extends { lessonId: string; absenceId: string; expected?: CoverStatusValue }>(tx: PrismaClient, items: readonly T[]): Promise<Set<T>> {
+  private async sharingACancellation<T extends { lessonId: string; absenceId: string; expected?: CoverStatusValue }>(reads: PairReads, items: readonly T[]): Promise<Set<T>> {
     const first = new Set<string>();
     const rest = items.filter((item) => first.has(item.lessonId) || !first.add(item.lessonId));
-    const reads = this.directPairReads(tx);
     for (const item of rest) {
       try {
         const { derived } = await this.readPair(reads, item.absenceId, item.lessonId, this.now());
@@ -639,11 +658,15 @@ export class CoverService {
     user: AuthenticatedUser,
     /** A vikarie's decision read and written elsewhere than `tx` (cover-store.ts): a day's apply, which decides SUBSTITUTE only. */
     store?: CoverStore,
+    /** Inställt or Självstudier read and written for a whole bulk at once (board-store.ts). */
+    board?: BoardStore,
   ): Promise<CoverEffects> {
     if (store && args.kind !== 'SUBSTITUTE') throw new Error('A store decides a vikarie only.');
+    if (board && args.kind !== 'CANCELLED' && args.kind !== 'SUPERVISED_STUDY') throw new Error('A bulk store decides Inställt or Självstudier only.');
     const schoolId = requireSchoolId(user);
     const now = this.now();
-    const reads = store ?? this.directPairReads(tx);
+    const reads = store ?? board?.reads ?? this.directPairReads(tx);
+    const writes = board?.writes ?? this.directBoardWrites(tx);
     const state = await this.readPair(reads, args.absenceId, args.lessonId, now);
     const { lesson, absence } = state;
     if (lesson.endsAt.getTime() <= now.getTime()) throw held();
@@ -658,7 +681,7 @@ export class CoverService {
     // Decided otherwise than with a new vikarie, one who is away themself leaves the pass as any vikarie taken off does, and is told the same.
     const leaving = args.kind === 'SUBSTITUTE' ? null : vikarieLeaving(state.decision, state.decisions, lesson.teachers ?? [], absence.userId);
     const takeOffLeaving = async (): Promise<void> => {
-      if (leaving) await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: lesson.id, teacherId: leaving, role: 'SUBSTITUTE' } });
+      if (leaving) await writes.removeTeacher(lesson.id, leaving, 'SUBSTITUTE');
     };
     /** Not told that the cover is withdrawn when the release puts them on the pass as the lesson's teacher. */
     const tellLeaving = (arrived: readonly string[]): void => {
@@ -706,15 +729,18 @@ export class CoverService {
         // A lesson that has begun is not cancelled (as an avbokning never
         // cancels one): the class is in the room.
         if (lesson.startsAt.getTime() <= now.getTime()) throw started();
-        await this.calendarLessons.cancelInTransaction(tx, lesson, { cause: 'TEACHER_UNAVAILABLE' }, { remembered: args.remembered });
+        // Read before the cancellation: after it nobody moved onto the lesson is named on it.
+        const named = (lesson.participants ?? []).map((row) => row.studentId);
+        await this.calendarLessons.cancelInTransaction(tx, lesson, { cause: 'TEACHER_UNAVAILABLE' }, { remembered: args.remembered, ...(board ? { write: writes.updateLesson } : {}) });
         await takeOffLeaving();
         tellLeaving([]);
         effects.classNotices.push({
           lessonId: lesson.id,
           type: 'LESSON_CANCELLED',
           teacherIds: (lesson.teachers ?? []).map((t) => t.teacherId).filter((teacherId) => teacherId !== leaving),
+          ...(named.length > 0 ? { named } : {}),
         });
-        await writeDecision(tx, {
+        await writes.writeDecision({
           schoolId,
           absenceId: absence.id,
           lessonId: lesson.id,
@@ -728,12 +754,10 @@ export class CoverService {
         return effects;
       }
       case 'SUPERVISED_STUDY': {
-        if (absentRow) {
-          await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: lesson.id, teacherId: absence.userId } });
-        }
+        if (absentRow) await writes.removeTeacher(lesson.id, absence.userId);
         await takeOffLeaving();
-        await tx.calendarLesson.update({ where: { id: lesson.id }, data: { note: SUPERVISED_STUDY_NOTE } });
-        await writeDecision(tx, {
+        await writes.updateLesson(lesson.id, { note: SUPERVISED_STUDY_NOTE });
+        await writes.writeDecision({
           schoolId,
           absenceId: absence.id,
           lessonId: lesson.id,
@@ -746,13 +770,18 @@ export class CoverService {
           existing: state.decision,
         });
         // A vikarie who was away takes the pass's lock with them. Asked after the decision, which keeps them off. Whoever the release puts on the pass supervises it, and is told so with the class.
-        const arrived = absentRow?.role === 'SUBSTITUTE' || leaving ? await this.releaseAfterDecision(tx, lesson.id) : [];
+        const releases = absentRow?.role === 'SUBSTITUTE' || Boolean(leaving);
+        const classNotice: ClassNotice = { lessonId: lesson.id, type: 'LESSON_SUPERVISED_STUDY', teacherIds: removedAbsent.map((row) => row.teacherId) };
+        effects.classNotices.push(classNotice);
+        if (releases && board) {
+          // Released with the others when the bulk is written; who came back onto the pass is said then.
+          board.releaseLater({ lessonId: lesson.id, classNotice, leaving });
+          tellLeaving([]);
+          return effects;
+        }
+        const arrived = releases ? await this.releaseAfterDecision(tx, lesson.id) : [];
         tellLeaving(arrived);
-        effects.classNotices.push({
-          lessonId: lesson.id,
-          type: 'LESSON_SUPERVISED_STUDY',
-          teacherIds: [...removedAbsent.map((row) => row.teacherId), ...arrived],
-        });
+        classNotice.teacherIds.push(...arrived);
         return effects;
       }
       case 'CO_TEACHER': {
@@ -786,6 +815,17 @@ export class CoverService {
         return effects;
       }
     }
+  }
+
+  /** What a decision that puts nobody new on a lesson writes, one at a time into the transaction (board-store.ts keeps and writes the same for a whole bulk). */
+  private directBoardWrites(tx: PrismaClient): BoardWrites {
+    return {
+      updateLesson: (id, data) => tx.calendarLesson.update({ where: { id }, data }),
+      removeTeacher: async (lessonId, teacherId, role) => {
+        await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: lessonId, teacherId, ...(role ? { role } : {}) } });
+      },
+      writeDecision: (args) => writeDecision(tx, args),
+    };
   }
 
   /** A decision that took the pass's last vikarie off released it: it follows its lesson (held-passes.ts). Answers who that put on it, for the caller to tell. */
@@ -1326,6 +1366,12 @@ export class CoverService {
     return new Set(rows.map((row) => row.userId));
   }
 }
+
+/** The lessons that more than one of these items are about. */
+const sharedLessons = (items: ReadonlyArray<{ lessonId: string }>): Set<string> => {
+  const seen = new Set<string>();
+  return new Set(items.filter((item) => seen.has(item.lessonId) || !seen.add(item.lessonId)).map((item) => item.lessonId));
+};
 
 const closedRequest = (asked: OpenQuestion): ClosedRequest => ({
   requestId: asked.request.id,

@@ -62,4 +62,28 @@ describe('CalendarLessonsService.boardNotices', () => {
     expect(classes.map((notice) => notice.children?.get('g')?.map((child) => child.id))).toEqual([['a'], ['b']]);
     expect(recipientsPerLesson.mock.calls[0]![1].map((scope: { movedOffIds?: string[] }) => scope.movedOffIds)).toEqual([['x'], undefined]);
   });
+
+  it('asks for the pupils a notice names beside those the lesson still names, each lesson with its own', async () => {
+    const recipientsPerLesson = jest.fn().mockResolvedValue([[], []]);
+    const service = new CalendarLessonsService(
+      {} as unknown as PrismaService,
+      {} as unknown as RealtimeService,
+      { recipientsPerLesson, childrenToName: jest.fn().mockResolvedValue(new Map()) } as unknown as NotificationsService,
+    );
+    const first = { ...lesson('L1', '7A', []), participants: [{ studentId: 'stays' }] };
+    const tx = { calendarLesson: { findMany: jest.fn().mockResolvedValue([first, lesson('L2', '7B', [])]) } } as unknown as PrismaClient;
+
+    await service.boardNotices(tx, {
+      arriving: [],
+      classes: [
+        { lessonId: 'L1', type: 'LESSON_CANCELLED', teacherIds: [], named: ['stays', 'moved'] },
+        { lessonId: 'L2', type: 'LESSON_CANCELLED', teacherIds: [] },
+      ],
+      timezone: 'Europe/Stockholm',
+      idempotencyKey: 'key',
+    });
+
+    const asked = recipientsPerLesson.mock.calls[0]![1] as Array<{ participantIds: string[] }>;
+    expect(asked.map((scope) => [...new Set(scope.participantIds)])).toEqual([['stays', 'moved'], []]);
+  });
 });

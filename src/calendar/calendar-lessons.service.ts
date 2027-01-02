@@ -172,6 +172,13 @@ export const LESSON_FOR_ACTION_SELECT = {
   movesFrom: { select: { studentId: true } },
 } as const;
 
+/** What a cancellation changes of a lesson. */
+export interface LessonCancellation {
+  status: 'CANCELLED';
+  note: string | null;
+  cancelCause: NonNullable<CancelLessonDto['cause']> | 'MANUAL';
+}
+
 /** What the notice to a lesson's class, its guardians and its teachers says of the lesson. */
 type NoticedLesson = Pick<LessonForAction, 'schoolId' | 'startsAt' | 'subject'>;
 
@@ -368,27 +375,21 @@ export class CalendarLessonsService {
     tx: PrismaClient,
     lesson: LessonForAction,
     dto: CancelLessonDto,
-    /** `remembered`: the caller has kept the lessons' teachers for all of its passes at once (the board's bulk). */
-    options: { remembered?: boolean } = {},
+    /** `remembered`: the caller has kept the lessons' teachers for all of its passes at once (the board's bulk). `write`: the lesson's change is kept and written by the caller. */
+    options: { remembered?: boolean; write?: (id: string, data: LessonCancellation) => Promise<LessonActionResult> } = {},
   ): Promise<LessonActionResult> {
     if (lesson.status !== 'SCHEDULED') {
       throw new BadRequestException({ message: 'Only scheduled lessons can be cancelled.', code: CALENDAR_LESSON_NOT_SCHEDULED });
     }
     // It stops following its lesson: what the lesson's teachers are now is kept, and released it follows from there (held-passes.ts).
     if (!options.remembered) await rememberLessonTeachers(tx, [lesson.id]);
-    return tx.calendarLesson.update({
-      where: { id: lesson.id },
-      // The cause is the category the timplan counts lost minutes by; the
-      // reason stays free text in the note, which pupils read. No cause
-      // sent is the school's own decision (MANUAL), as every cancel was
-      // before the absence page started saying TEACHER_UNAVAILABLE.
-      data: {
-        status: 'CANCELLED',
-        note: dto.reason ?? lesson.note,
-        cancelCause: dto.cause ?? 'MANUAL',
-      },
-      select: { id: true, status: true, note: true },
-    });
+    // The cause is the category the timplan counts lost minutes by; the
+    // reason stays free text in the note, which pupils read. No cause
+    // sent is the school's own decision (MANUAL), as every cancel was
+    // before the absence page started saying TEACHER_UNAVAILABLE.
+    const data: LessonCancellation = { status: 'CANCELLED', note: dto.reason ?? lesson.note, cancelCause: dto.cause ?? 'MANUAL' };
+    if (options.write) return options.write(lesson.id, data);
+    return tx.calendarLesson.update({ where: { id: lesson.id }, data, select: { id: true, status: true, note: true } });
   }
 
   async reinstate(id: string, user: AuthenticatedUser): Promise<LessonActionResult> {
@@ -1242,6 +1243,8 @@ export class CalendarLessonsService {
         lessonId: string;
         type: 'LESSON_SUBSTITUTE' | 'LESSON_CANCELLED' | 'LESSON_SUPERVISED_STUDY' | 'LESSON_REINSTATED';
         teacherIds: readonly string[];
+        /** Pupils named on the lesson before the change, told whether or not they are named on it after it. */
+        named?: readonly string[];
       }>;
       timezone: string;
       /** Told under this key, a notice that is told again writes nobody twice (NotificationsService.notifyUsers). */
@@ -1278,11 +1281,17 @@ export class CalendarLessonsService {
     if (args.classes.length === 0) return { arriving: ofArrivals, classes: [] };
 
     const classLessons = [...new Set(args.classes.map((notice) => notice.lessonId))].map(lessonOf);
-    // (A pupil moved off the lesson for the day is not told what becomes of it; one moved onto it is a named
-    // pupil, read before the change, so a cancellation still reaches the pupil who was to be there.)
+    // The lessons are read AFTER the decision. A cancellation has then taken the moves of the lesson with it: a pupil who was moved onto it is no longer named on it, so the notice
+    // carries who was (`named`), and one who was moved off it is back on it and is told. Otherwise a pupil moved off the lesson for the day is not told what becomes of it.
+    const namedBefore = new Map<string, string[]>();
+    for (const notice of args.classes) {
+      if (notice.named) namedBefore.set(notice.lessonId, [...(namedBefore.get(notice.lessonId) ?? []), ...notice.named]);
+    }
     const audiences = await this.notifications.recipientsPerLesson(
       tx,
-      classLessons.map((lesson) => scopeOf({ ...lesson, movedOff: lesson.movesFrom })),
+      classLessons.map((lesson) =>
+        scopeOf({ ...lesson, participants: [...lesson.participants, ...(namedBefore.get(lesson.id) ?? []).map((studentId) => ({ studentId }))], movedOff: lesson.movesFrom }),
+      ),
     );
     const audienceOf = new Map(classLessons.map((lesson, at) => [lesson.id, audiences[at] ?? []]));
     const told = args.classes.flatMap((notice) => {

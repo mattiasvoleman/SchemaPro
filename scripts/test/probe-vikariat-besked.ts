@@ -20,6 +20,7 @@
  *   (vb-d) en liten `bulk` (10 lektioner) skriver beskeden i beslutets egen transaktion: kommer beslutet, kommer beskeden, och en `bulk` som nekas skriver inga.
  *   (vb-f) beskeden är verkligen i beslutets transaktion: när varje bit efter commit nekas har en `bulk` på 100 lektioner ändå alla sina besked och säger inget som förlorat.
  *   (vb-k) håller någon annan en mottagares personrad väntar beskeden i beslutets transaktion högst NOTICE_LOCK_WAIT på den: beslutet är sparat medan raden ännu hålls, och alla besked skrivs efteråt;
+ *   (vb-l) får en elev som flyttats till en lektion för dagen, och hens vårdnadshavare, besked när tavlan ställer in den, fast flytten faller med inställningen; en elev flyttad från lektionen får besked som förut;
  *   (vb-j) fem lektioner i ett tryck kommer i elevens lista (nyast först, på `createdAt`) i den ordning de skrevs, som när varje besked skrevs för sig;
  *   (vb-h) lärarnas appar får sändningen för varje lektion i en `bulk` exakt en gång, också för lektionerna i en bit vars besked inte gick att skriva (appen hör om en lektion bara genom sändningen); den riktiga
  *          RealtimeService läser lektionerna som API-rollen med beslutsfattarens claims och en inspelande gateway tar emot det den skickar: bara lektionens egen lärare, lektionens nya status;
@@ -315,6 +316,51 @@ async function main(): Promise<void> {
       assert.equal((answer as { unnotified?: string[] }).unnotified, undefined, 'nothing is said as lost');
       const notices = await noticesOf(school);
       assert.equal(notices.length, expectedNotices(school), `the notices written: ${notices.length} of ${expectedNotices(school)}`);
+    });
+
+    await check('(vb-l) a pupil moved onto a lesson for the day is told when the board cancels it, with their guardian, although the cancellation takes the move with it: in a bulk and one by one; one moved off it is told as before', async () => {
+      const school = await plant(owner, 'l', 10);
+      const lessons = await owner.$queryRawUnsafe<Array<{ lessonId: string; className: string; hour: number }>>(
+        `SELECT c."id"::text AS "lessonId", g."name" AS "className", extract(hour FROM c."startsAt" AT TIME ZONE 'Europe/Stockholm')::int AS hour
+           FROM "CalendarLessons" c JOIN "StudentGroups" g ON g."id"=c."studentGroupId" WHERE c."schoolId"='${school.schoolId}'`,
+      );
+      const lessonAt = (className: string, hour: number) => school.lessons.find((lesson) => lesson.lessonId === lessons.find((row) => row.className === className && row.hour === hour)!.lessonId)!;
+      const pupilOf = async (className: string) =>
+        (
+          await owner.$queryRawUnsafe<Array<{ id: string; guardianId: string }>>(
+            `SELECT s."id"::text AS id, gs."guardianId"::text AS "guardianId" FROM "Users" s JOIN "StudentGroups" g ON g."id"=s."studentGroupId" JOIN "GuardianStudents" gs ON gs."studentId"=s."id"
+              WHERE s."schoolId"='${school.schoolId}' AND g."name"='${className}' ORDER BY s."email" LIMIT 1`,
+          )
+        )[0]!;
+      const move = async (studentId: string, fromLessonId: string, toLessonId: string) => {
+        const made = await owner.lessonPupilMove.create({ data: { schoolId: school.schoolId, studentId, fromLessonId, toLessonId } });
+        await owner.calendarLessonStudent.create({ data: { schoolId: school.schoolId, calendarLessonId: toLessonId, studentId, moveId: made.id } });
+      };
+      const told = async () => {
+        const rows = await owner.$queryRawUnsafe<Array<{ userId: string; startsAt: string }>>(
+          `SELECT "userId"::text AS "userId", meta->>'startsAt' AS "startsAt" FROM "Notifications" WHERE "schoolId"='${school.schoolId}' AND type='LESSON_CANCELLED'`,
+        );
+        await owner.$executeRawUnsafe(`DELETE FROM "Notifications" WHERE "schoolId"='${school.schoolId}'`);
+        return new Set(rows.map((row) => row.userId));
+      };
+      const moved = await pupilOf('K1');
+      const movedOff = await pupilOf('K2');
+      for (const [hour, how] of [
+        [8, 'bulk'],
+        [9, 'one by one'],
+      ] as const) {
+        const cancelledLesson = lessonAt('K2', hour);
+        await move(moved.id, lessonAt('K1', hour).lessonId, cancelledLesson.lessonId);
+        const item = { lessonId: cancelledLesson.lessonId, absenceId: cancelledLesson.absenceId, expected: 'OPEN' as const };
+        if (how === 'bulk') await cover.bulk({ action: 'CANCELLED', items: [item] } as never, school.admin);
+        else await cover.decide(item.lessonId, { absenceId: item.absenceId, kind: 'CANCELLED', expected: 'OPEN' } as never, school.admin);
+        assert.equal(await owner.lessonPupilMove.count({ where: { schoolId: school.schoolId } }), 0, `${how}: the move lapses with the cancellation`);
+        assert.deepEqual([...(await told())].sort(), [...cancelledLesson.recipients, moved.id, moved.guardianId].sort(), how);
+      }
+      const third = lessonAt('K2', 10);
+      await move(movedOff.id, third.lessonId, lessonAt('K1', 10).lessonId);
+      await cover.bulk({ action: 'CANCELLED', items: [{ lessonId: third.lessonId, absenceId: third.absenceId, expected: 'OPEN' }] } as never, school.admin);
+      assert.deepEqual([...(await told())].sort(), [...third.recipients].sort(), 'the pupil moved off the lesson is back on it with the move gone, and is told as the rest of the class');
     });
 
     await check('(vb-j) five lessons of one class in one bulk are listed to each pupil, newest first as the bell and the app read them, in the reverse of the order they were told, as when each notice was written on its own', async () => {

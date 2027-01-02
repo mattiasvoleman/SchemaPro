@@ -566,6 +566,11 @@ describe('Vikarieplanering (e2e)', () => {
     });
 
     it('bulk is all or nothing and names the lesson that refused', async () => {
+      // A bulk reads its lessons and its absences as sets.
+      harness.tx.calendarLesson.findMany.mockResolvedValue([lessonRow()]);
+      harness.tx.teacherAbsence.findMany.mockImplementation(({ where }: { where?: { id?: unknown } }) =>
+        Promise.resolve(where?.id ? [{ id: ABSENCE, userId: TEACHER_ID, startsAt: at(FUTURE, 0), endsAt: at(isoDay(4), 0), status: 'ACTIVE' }] : []),
+      );
       const bulk = await request(http())
         .post('/api/v1/cover/bulk')
         .set('x-test-user', admin())
@@ -573,6 +578,8 @@ describe('Vikarieplanering (e2e)', () => {
         .expect(409);
       expect(bulk.body).toMatchObject({ code: 'COVER_STALE', params: { current: 'OPEN', lessonId: LESSON } });
       expect(harness.tx.teacherAbsenceCover.create).not.toHaveBeenCalled();
+      expect(harness.tx.teacherAbsenceCover.createMany).not.toHaveBeenCalled();
+      expect(harness.tx.calendarLesson.updateMany).not.toHaveBeenCalled();
     });
   });
 
