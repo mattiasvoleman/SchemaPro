@@ -309,7 +309,18 @@ describe('OpenAPI document of /api/v1 (openapi)', () => {
           .filter((operation) => operation['x-rate-limit']?.per === 'address')
           .map((operation) => ({ path, limit: operation['x-rate-limit']!.limit })),
       );
-      expect(ceilings.length).toBeGreaterThan(0);
+      // Each of these has a guard of its own that counts per login: a route that gets a ceiling without one has no limit for the person.
+      expect(ceilings.map(({ path }) => path).sort()).toEqual([
+        '/api/v1/analysis/cost-basis',
+        '/api/v1/analysis/key-figures',
+        '/api/v1/analysis/payroll-basis',
+        '/api/v1/analysis/payroll-basis/export',
+        '/api/v1/first-schedule',
+        '/api/v1/me/schools',
+        '/api/v1/school-day',
+        '/api/v1/school-day/free',
+        '/api/v1/users/invitations',
+      ]);
       const named = (path: string) => LIMITS_UNDER_A_CEILING.find((entry) => path.startsWith(entry.path));
       noneOf(ceilings.filter(({ path, limit }) => !(limit > (named(path)?.limit.limit ?? Infinity))).map(({ path }) => path), 'Routes with a ceiling per address whose limit per login the description does not name');
       noneOf(LIMITS_UNDER_A_CEILING.filter((entry) => !ceilings.some(({ path }) => path.startsWith(entry.path))).map((entry) => entry.path), 'Limits the description names for routes with no ceiling per address');

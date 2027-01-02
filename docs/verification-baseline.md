@@ -877,11 +877,12 @@ validation dispatch before merge is run 1. Then:
 
 Setting that threshold also makes the write and its baseline required rows.
 
-**What it costs the nightly.** No extra sleep — the 300ms between writes is
-split in two — so the baseline adds 300 serial GETs, about 3–5s and at most
-15s. One disclosed trade-off: each write now follows 150ms idle and a GET
-instead of 300ms idle, so later absolute write numbers are not strictly
-continuous with the table above. The benchmark step took 226–228s with the
+**What it costs the nightly.** The 1.1s between writes is split in two, so the
+baseline adds 300 serial GETs inside it, about 3–5s and at most 15s. The pause
+is there for the route's limit and makes the serial write about five and a half
+minutes. Each write follows 550ms idle and a GET, so later absolute write
+numbers are not strictly continuous with the table above. With 300ms between
+writes the benchmark step took 226–228s with the
 floor rounds on `849858c`, 304s in 34832429087, which ran both writes, and 138s
 in 34825468923 with neither the floor rounds nor the 300-sample write. The three
 floor rounds, about 60s, now run every night and before the write rather than

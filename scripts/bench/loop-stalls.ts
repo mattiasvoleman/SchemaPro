@@ -269,7 +269,7 @@ export async function measured(bearer: string, label: string, method: 'GET' | 'P
     await wait(300);
   }
   await wait(150);
-  const sentBefore = sentSoFar();
+  let sentBefore = sentSoFar();
   let t0 = Date.now();
   const ask = () =>
     fetch(`${API}/api/v1/${path}`, {
@@ -282,6 +282,8 @@ export async function measured(bearer: string, label: string, method: 'GET' | 'P
   while (response.status === 429) {
     await response.text();
     await wait((Number(response.headers.get('retry-after')) || 60) * 1000);
+    // The refused request ran the login's lookup: its statements are not this request's.
+    sentBefore = sentSoFar();
     t0 = Date.now();
     response = await ask();
   }

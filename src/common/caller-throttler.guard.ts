@@ -18,7 +18,7 @@ const byAddress = (request: Record<string, unknown>): string => String(request['
 export const AddressCeiling = (ceiling: { limit: number; ttl: number }): MethodDecorator & ClassDecorator => Throttle({ default: { ...ceiling, getTracker: byAddress } });
 
 /**
- * The global rate limit, per caller and route (app.module.ts): the verified login, or the address where nobody is signed in (the public routes and the integration keys). Every limit a route sets with
+ * The global rate limit, per caller and route (app.module.ts): the verified login, or the address where nobody is signed in (the public routes and the integration keys of SS12000 v1). Every limit a route sets with
  * `@Throttle` is counted the same way.
  *
  * The web and the app call the API from each person's own device, and a school's devices share one address: the limit is the person's and not the address's. JwtAuthGuard is the first of the global
