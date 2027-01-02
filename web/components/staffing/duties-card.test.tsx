@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { boundsOf } from "@/lib/__fixtures__/date-bounds";
 import type { TeacherDuty } from "@/lib/types";
 import { DutiesCard } from "./duties-card";
 
@@ -26,6 +27,7 @@ vi.mock("@/lib/staffing-queries", () => ({
 vi.mock("@/lib/queries", () => ({
   useAcademicYears: () => ({ data: [{ id: "y1", startDate: "2026-08-17", endDate: "2027-06-11" }] }),
 }));
+vi.mock("@/components/ui/date-field", async (importOriginal) => (await import("@/lib/__fixtures__/date-bounds")).dateFieldWithBounds(importOriginal));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("next-intl", () => ({
   useLocale: () => "sv",
@@ -261,7 +263,7 @@ describe("DutiesCard", () => {
     await user.click(screen.getByRole("button", { name: "addDuty" }));
     type("dutyLabel", "Mentor 7B");
     type("dutyMinutesLabel", "90");
-    fireEvent.change(screen.getByLabelText(/dutyValidTo/), { target: { value: "2026-12-18" } });
+    fireEvent.change(screen.getByLabelText(/dutyValidTo/, { selector: "input" }), { target: { value: "2026-12-18" } });
     await user.click(screen.getByRole("switch", { name: "dutyBlockTime" }));
     type("dutyStart", "08:00");
     type("dutyEnd", "08:30");
@@ -287,10 +289,34 @@ describe("DutiesCard", () => {
     await user.click(screen.getByRole("button", { name: "addDuty" }));
     type("dutyLabel", "Mentor 7B");
     type("dutyMinutesLabel", "90");
-    fireEvent.change(screen.getByLabelText(/dutyValidTo/), { target: { value: "2027-06-30" } });
+    fireEvent.change(screen.getByLabelText(/dutyValidTo/, { selector: "input" }), { target: { value: "2027-06-30" } });
     expect(screen.getByRole("alert")).toHaveTextContent("problem_dutyDateOutsideYear(2027-06-30|2026-08-17|2027-06-11)");
     expect(screen.getByRole("button", { name: "save" })).toBeDisabled();
-    expect((screen.getByLabelText(/dutyValidTo/) as HTMLInputElement).max).toBe("2027-06-11");
+    expect(boundsOf(screen.getByLabelText(/dutyValidFrom/, { selector: "input" }))).toEqual(["2026-08-17", "2027-06-11"]);
+    expect(boundsOf(screen.getByLabelText(/dutyValidTo/, { selector: "input" }))).toEqual(["2026-08-17", "2027-06-11"]);
+  });
+
+  it.each([/dutyValidFrom/, /dutyValidTo/])("saves no uppdrag while its box %s holds text that is no day, and keeps the text there", async (name) => {
+    const user = userEvent.setup();
+    renderCard();
+    await user.click(screen.getByRole("button", { name: "addDuty" }));
+    type("dutyLabel", "Mentor 7B");
+    type("dutyMinutesLabel", "90");
+    const save = screen.getByRole("button", { name: "save" });
+    expect(save).toBeEnabled();
+    const box = screen.getByLabelText(name, { selector: "input" });
+    await user.type(box, "31/6 2027");
+    await user.click(save);
+    expect(create).not.toHaveBeenCalled();
+    expect(save).toBeDisabled();
+    expect(box).toHaveValue("31/6 2027");
+    // Cancelled with the text in the box, the next uppdrag starts without it.
+    await user.click(screen.getByRole("button", { name: "cancel" }));
+    await user.click(screen.getByRole("button", { name: "addDuty" }));
+    type("dutyLabel", "Mentor 7B");
+    type("dutyMinutesLabel", "90");
+    await user.click(screen.getByRole("button", { name: "save" }));
+    expect(create).toHaveBeenCalledTimes(1);
   });
 
   it("says nothing is wrong with a form nobody has typed in yet, and keeps Save off until it is whole", async () => {

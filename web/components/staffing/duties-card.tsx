@@ -27,6 +27,7 @@ import type { TeacherDuty, TeacherDutyKind } from "@/lib/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { DateField } from "@/components/ui/date-field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { LoadError } from "@/components/ui/load-error";
@@ -153,6 +154,10 @@ export function DutiesCard({
     setDraft((previous) => ({ ...previous, ...change }));
     setTouched((previous) => new Set([...previous, ...(Object.keys(change) as (keyof DutyDraft)[])]));
   };
+  // A date box holding text that is no day: the uppdrag is not saved while it stands.
+  const [unread, setUnread] = useState({ from: false, to: false });
+  const dateUnread = (box: "from" | "to") => (bad: boolean) =>
+    setUnread((current) => (current[box] === bad ? current : { ...current, [box]: bad }));
   const problem: DutyProblem | null = editing ? validateDutyDraft(draft, year) : null;
   const patchSlot = (index: number, change: Partial<SlotDraft>) =>
     patch({ slots: draft.slots.map((slot, at) => (at === index ? { ...slot, ...change } : slot)) });
@@ -425,13 +430,14 @@ export function DutiesCard({
                   {t("dutyValidFrom")}{" "}
                   <span className="text-muted-foreground">({tCommon("optional")})</span>
                 </Label>
-                <Input
+                <DateField
                   id={idFor("validFrom")}
-                  type="date"
+                  label={t("dutyValidFrom")}
                   min={year?.startDate}
                   max={year?.endDate}
                   value={draft.validFrom}
-                  onChange={(event) => patch({ validFrom: event.target.value })}
+                  onChange={(validFrom) => patch({ validFrom })}
+                  onUnread={dateUnread("from")}
                 />
               </div>
               <div className="space-y-1.5">
@@ -439,13 +445,14 @@ export function DutiesCard({
                   {t("dutyValidTo")}{" "}
                   <span className="text-muted-foreground">({tCommon("optional")})</span>
                 </Label>
-                <Input
+                <DateField
                   id={idFor("validTo")}
-                  type="date"
+                  label={t("dutyValidTo")}
                   min={year?.startDate}
                   max={year?.endDate}
                   value={draft.validTo}
-                  onChange={(event) => patch({ validTo: event.target.value })}
+                  onChange={(validTo) => patch({ validTo })}
+                  onUnread={dateUnread("to")}
                 />
               </div>
             </div>
@@ -559,7 +566,7 @@ export function DutiesCard({
             <Button variant="outline" size="sm" onClick={() => setEditing(null)}>
               {tCommon("cancel")}
             </Button>
-            <Button size="sm" onClick={() => void save()} disabled={problem !== null || pending}>
+            <Button size="sm" onClick={() => void save()} disabled={problem !== null || pending || unread.from || unread.to}>
               {pending ? tCommon("saving") : tCommon("save")}
             </Button>
           </div>

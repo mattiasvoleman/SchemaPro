@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
 import { DirectReachDeclined } from "@/lib/direct-reach";
 import CandidatesPage from "./page";
+import { boundsOf } from "@/lib/__fixtures__/date-bounds";
 
 /*
  * /admin/generate/candidates, in the generate page's test style: every read
@@ -215,6 +216,7 @@ vi.mock("./use-candidate-details", () => ({
 }));
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock("@/components/ui/date-field", async (importOriginal) => (await import("@/lib/__fixtures__/date-bounds")).dateFieldWithBounds(importOriginal));
 vi.mock("sonner", () => ({ toast }));
 // What *Uppdatera förslagen* asks with.
 const upcoming = vi.hoisted(() => ({ upcomingHandovers: vi.fn() }));
@@ -536,7 +538,11 @@ describe("the comparison table", () => {
       state.origin = [master("g-7a", "s-ma", "t-1", 1, "08:00", "09:00", { startDate: "2026-08-17" })];
       render(<CandidatesPage />);
       const worse = () => screen.getByRole("heading", { name: "scheduleCandidates.worse.title" }).closest("section")!;
+      expect(boundsOf(field())).toEqual(["2026-08-17", "2027-06-11"]);
+      expect(field()).toHaveClass("h-11");
+      // An emptied box is not a week to count, and holds the day again once it is left.
       fireEvent.change(field(), { target: { value: "" } });
+      fireEvent.blur(field());
       expect(field().value).toBe("2026-10-14");
       fireEvent.change(field(), { target: { value: "2027-07-01" } });
       expect(within(worse()).getByText("scheduleCandidates.idleWeek.outside")).toBeInTheDocument();

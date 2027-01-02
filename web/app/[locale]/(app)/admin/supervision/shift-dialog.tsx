@@ -27,6 +27,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { FormField } from "@/components/ui/form-field";
+import { DateField } from "@/components/ui/date-field";
 import { Input } from "@/components/ui/input";
 import { Notice } from "@/components/ui/notice";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -158,7 +159,7 @@ function ShiftForm({
   const tDays = useTranslations("days");
   const [draft, setDraft] = useState<ShiftDraft>(() => draftOf(shift, seed));
   const [touched, setTouched] = useState(false);
-  /** A date field the browser holds half-typed: it reports "", which is not "no date". */
+  /** The date boxes that hold text that is no day; the draft still has the day that was there before it. */
   const [badDates, setBadDates] = useState<{ from: boolean; to: boolean }>({ from: false, to: false });
   /** A refusal the dialog could not foresee, above the form. */
   const [error, setError] = useState<string | null>(null);
@@ -267,11 +268,9 @@ function ShiftForm({
     }
   };
 
-  const dateChange = (key: "validFrom" | "validTo", flag: "from" | "to") => (event: React.ChangeEvent<HTMLInputElement>) => {
-    const bad = event.target.validity.badInput;
-    setBadDates((current) => ({ ...current, [flag]: bad }));
-    change({ [key]: bad ? "" : event.target.value });
-  };
+  // Text in a date box that is no day: the field says it and keeps it, and the dialog is not saved while it stands.
+  const dateUnread = (flag: "from" | "to") => (bad: boolean) =>
+    setBadDates((current) => (current[flag] === bad ? current : { ...current, [flag]: bad }));
 
   // A deactivated teacher's pass: what it watches, by its own dates beside
   // the day they were deactivated. Nothing to say of a pass that ended before.
@@ -405,12 +404,13 @@ function ShiftForm({
             hint={firstRun ? t("firstRun", { date: firstRun }) : undefined}
             error={errors.from}
           >
-            <Input
-              type="date"
+            <DateField
+              label={t("validFrom")}
               min={year?.startDate}
               max={year?.endDate}
               value={draft.validFrom}
-              onChange={dateChange("validFrom", "from")}
+              onChange={(value) => change({ validFrom: value })}
+              onUnread={dateUnread("from")}
             />
           </FormField>
           <FormField
@@ -420,12 +420,13 @@ function ShiftForm({
             hint={lastRun ? t("lastRun", { date: lastRun }) : undefined}
             error={errors.to}
           >
-            <Input
-              type="date"
+            <DateField
+              label={t("validTo")}
               min={year?.startDate}
               max={year?.endDate}
               value={draft.validTo}
-              onChange={dateChange("validTo", "to")}
+              onChange={(value) => change({ validTo: value })}
+              onUnread={dateUnread("to")}
             />
           </FormField>
         </div>

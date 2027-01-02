@@ -30,6 +30,7 @@ import { lengthOfClocks, withStart } from "@/lib/end-follows-start";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
+import { DateField } from "@/components/ui/date-field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Notice } from "@/components/ui/notice";
@@ -91,6 +92,7 @@ export function ChangeFormView({
 
   const [form, setForm] = useState<ChangeForm>(() => (draft ? formOfChange(draft, spot) : initialForm(kind, spot)));
   const [failure, setFailure] = useState<ChangeProblem | null>(null);
+  const [dateUnread, setDateUnread] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => headingRef.current?.focus(), []);
 
@@ -122,7 +124,7 @@ export function ChangeFormView({
 
   const pending = actions.create.isPending || actions.update.isPending;
   const save = async () => {
-    if (pending || issues.length > 0) return;
+    if (pending || issues.length > 0 || dateUnread) return;
     setFailure(null);
     try {
       if (draft) {
@@ -270,7 +272,7 @@ export function ChangeFormView({
       {kind === "OCCASION_MOVE" ? (
         <div className={grid}>
           <FormField id={fieldId("date")} label={t("form.date")} error={faultOf("date")} className="sm:col-span-2">
-            <Input type="date" value={form.date} onChange={(event) => set({ date: event.target.value })} />
+            <DateField label={t("form.date")} value={form.date} onChange={(date) => set({ date })} onUnread={setDateUnread} />
           </FormField>
           {timeFields()}
           <div className="sm:col-span-2">{roomField(false)}</div>
@@ -368,7 +370,7 @@ export function ChangeFormView({
         <Button type="button" variant="outline" onClick={onCancel} disabled={pending}>
           {t("form.cancel")}
         </Button>
-        <Button type="submit" disabled={issues.length > 0 || refused || pending}>
+        <Button type="submit" disabled={issues.length > 0 || refused || pending || dateUnread}>
           {pending ? t("form.saving") : draft ? t("form.saveEdit") : t("form.save")}
         </Button>
       </div>

@@ -129,8 +129,8 @@ describe("/admin/publishing/print", () => {
     renderPage();
     await screen.findByRole("heading", { level: 2, name: "7A" });
     const field = screen.getByLabelText(/^Vecka/);
-    // A browser's date field writes each digit of the year as it is typed.
-    for (const value of ["0002-10-15", "0020-10-15", "0202-10-15", "2027-10-15"]) fireEvent.change(field, { target: { value } });
+    // A year being typed, a day outside the years the gateway answers for, and an emptied box ask for nothing.
+    for (const value of ["0202-10-15", "1927-10-15", "2127-10-15", "", "2027-10-15"]) fireEvent.change(field, { target: { value } });
     expect(field).toHaveValue("2027-10-15");
     await waitFor(() => expect(askedFor().at(-1)).toEqual({ kind: "GROUP", date: "2027-10-15", teachers: "NONE", meals: "true" }));
     expect(askedFor().map((query) => query.date)).toEqual(["2026-10-14", "2027-10-15"]);

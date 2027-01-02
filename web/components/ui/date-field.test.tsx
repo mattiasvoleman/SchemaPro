@@ -734,6 +734,82 @@ describe("DateField", () => {
       );
     });
 
+    it("draws both boxes 44 px tall with the stronger edge for a page that asks for tall ones", () => {
+      renderField({ value: "2027-02-24", tall: true });
+
+      for (const control of [screen.getByRole("textbox"), screen.getByRole("button", { name: /openCalendar/ })]) {
+        expect(control).toHaveClass("h-11", "border-muted-foreground");
+        expect(control).not.toHaveClass("h-9");
+      }
+      expect(screen.getByRole("button", { name: /openCalendar/ })).toHaveClass("w-11");
+    });
+
+    it("draws the ordinary height where nothing is asked", () => {
+      renderField({ value: "2027-02-24" });
+
+      for (const control of [screen.getByRole("textbox"), screen.getByRole("button", { name: /openCalendar/ })]) {
+        expect(control).toHaveClass("h-9", "border-input-strong");
+        expect(control).not.toHaveClass("h-11");
+      }
+    });
+
+    it("tells a form that asks about text that is no day, and keeps the text in the box until something else is there", async () => {
+      const onUnread = vi.fn<(unread: boolean) => void>();
+      const onChange = vi.fn<(value: string) => void>();
+      const Form = ({ day }: { day: string }) => <DateField value={day} onChange={onChange} onUnread={onUnread} aria-label="Dag" />;
+      const view = render(<Form day="2027-02-24" />);
+      const user = userEvent.setup();
+      const box = screen.getByRole("textbox");
+      const told = () => onUnread.mock.calls.at(-1)?.[0];
+
+      await user.clear(box);
+      await user.type(box, "fredag");
+      expect(told()).toBe(false);
+      await user.tab();
+      expect(box).toHaveValue("fredag");
+      expect(box).toHaveAttribute("aria-invalid", "true");
+      expect(told()).toBe(true);
+
+      await user.type(box, "{Backspace}");
+      expect(told()).toBe(false);
+      await user.tab();
+      expect(told()).toBe(true);
+      // A value from outside takes the text away, and with it what the form was told.
+      view.rerender(<Form day="2027-03-01" />);
+      expect(box).toHaveValue("2027-03-01");
+      expect(told()).toBe(false);
+    });
+
+    it("shows the day chosen in the calendar when it is the day the form already has, and not the text that could not be read", async () => {
+      const onUnread = vi.fn<(unread: boolean) => void>();
+      render(<DateField value="2027-02-24" onChange={vi.fn()} onUnread={onUnread} aria-label="Dag" />);
+      const user = userEvent.setup();
+      const box = screen.getByRole("textbox");
+
+      await user.clear(box);
+      await user.type(box, "31/9 2027");
+      await user.click(screen.getByRole("button", { name: /openCalendar/ }));
+      expect(onUnread.mock.calls.at(-1)?.[0]).toBe(true);
+      await user.click(screen.getByRole("button", { name: /\b24 februari 2027/ }));
+      expect(box).toHaveValue("2027-02-24");
+      expect(box).not.toHaveAttribute("aria-invalid");
+      expect(onUnread.mock.calls.at(-1)?.[0]).toBe(false);
+    });
+
+    it("does not send the form on Enter while a form that asks holds unread text", async () => {
+      const onSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
+      render(
+        <form onSubmit={onSubmit}>
+          <DateField value="" onChange={vi.fn()} onUnread={vi.fn()} aria-label="Dag" />
+          <button type="submit">spara</button>
+        </form>,
+      );
+      const user = userEvent.setup();
+
+      await user.type(screen.getByRole("textbox"), "2027-01{Enter}");
+      expect(onSubmit).not.toHaveBeenCalled();
+    });
+
     it("keeps its own aria-invalid rather than letting a caller's spread win", async () => {
       // `{...aria}` is spread last, so a prop added to the type later could
       // silently overwrite the state the component computes. The type allows

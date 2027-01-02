@@ -54,7 +54,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FilterBar, FilterField } from "@/components/ui/filter-bar";
-import { Input } from "@/components/ui/input";
+import { DateField } from "@/components/ui/date-field";
 import { Label } from "@/components/ui/label";
 import { LoadError } from "@/components/ui/load-error";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -740,16 +740,15 @@ export default function CandidatesPage() {
                 <div className="mb-3 space-y-2">
                   <FilterBar>
                     <FilterField id={weekId} label={t("idleWeek.label")} className="w-full max-w-64">
-                      <Input
+                      <DateField
                         id={weekId}
-                        type="date"
-                        className="h-11 border-muted-foreground tabular-nums"
+                        tall
+                        label={t("idleWeek.label")}
                         min={year.startDate.slice(0, 10)}
                         max={year.endDate.slice(0, 10)}
                         value={countedDay}
                         aria-describedby={`${weekId}-week`}
-                        onChange={(event) => {
-                          const day = event.target.value;
+                        onChange={(day) => {
                           if (!day) return;
                           // The week view starts over at the field's week.
                           if (mondayOf(day) !== countedMonday) setNextWeek(false);

@@ -25,6 +25,7 @@ import {
 import { useProfile } from "@/components/profile-context";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { DateField } from "@/components/ui/date-field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SectionCard } from "@/components/ui/section-card";
@@ -67,6 +68,7 @@ export function ScopeAssessmentCard({ teacher, academicYearId, assessment, fullT
   const [editing, setEditing] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [draft, setDraft] = useState<ScopeAssessmentDraft>(EMPTY_SCOPE_DRAFT);
+  const [dayUnread, setDayUnread] = useState(false);
   if (!decides) return null;
 
   const name = `${teacher.firstName} ${teacher.lastName}`;
@@ -86,7 +88,8 @@ export function ScopeAssessmentCard({ teacher, academicYearId, assessment, fullT
   };
 
   const save = async () => {
-    if (problem) return;
+    // The day's box is drawn for the own initiative only, and what it held goes with it.
+    if (problem || (draft.exceptionKind === "OWN_INITIATIVE" && dayUnread)) return;
     try {
       await actions.save.mutateAsync({ userId: teacher.id, academicYearId, ...scopeDraftToBody(draft) });
       toast.success(t("saved"));
@@ -198,7 +201,7 @@ export function ScopeAssessmentCard({ teacher, academicYearId, assessment, fullT
           {draft.exceptionKind === "OWN_INITIATIVE" ? (
             <div className="space-y-1.5">
               <Label htmlFor={id("day")}>{t("day")}</Label>
-              <Input id={id("day")} type="date" max={today} value={draft.ownInitiativeOn} onChange={(event) => patch({ ownInitiativeOn: event.target.value })} />
+              <DateField id={id("day")} label={t("day")} max={today} value={draft.ownInitiativeOn} onChange={(ownInitiativeOn) => patch({ ownInitiativeOn })} onUnread={setDayUnread} />
               <p className="text-xs text-muted-foreground">{t("dayHint")}</p>
             </div>
           ) : null}
@@ -215,7 +218,7 @@ export function ScopeAssessmentCard({ teacher, academicYearId, assessment, fullT
             </p>
           ) : null}
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" disabled={problem !== null || actions.save.isPending}>
+            <Button type="submit" disabled={problem !== null || actions.save.isPending || (draft.exceptionKind === "OWN_INITIATIVE" && dayUnread)}>
               {t("save")}
             </Button>
             <Button type="button" variant="outline" onClick={() => setEditing(false)}>
