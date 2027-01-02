@@ -14,7 +14,7 @@ import {
 } from "@/lib/queries";
 import { calendarLessonToGrid, calendarRastToBand, gridClock } from "@/lib/lesson-mapper";
 import { teacherRastBands } from "@/lib/teacher-rast-bands";
-import { movedFromWhen } from "@/lib/family-schedule";
+import { hasNewRoom, movedFromWhen } from "@/lib/family-schedule";
 import { sheetFromGrid } from "@/lib/print-sheet";
 import { isPassEntry, useSupervisionWeek, weekPassesToGrid } from "@/lib/supervision-week";
 import { addDays, startOfIsoWeek, toDateString } from "@/lib/utils";
@@ -78,10 +78,12 @@ export default function TeacherSchedulePage() {
 
   // A lesson the teacher covers says so under its group: "7A · Vikarie".
   // Marked here, not in the shared mapper every schedule draws through. So is
-  // one moved for its day, with where it stood, on the same clock as the cards.
+  // one moved for its day, with where it stood, on the same clock as the cards,
+  // and one given another room for the day: beside a move that stands on the line.
   const substituteMarker = t("substituteMarker");
   const movedMark = t("mark.moved");
   const movedFrom = useCallback((when: string) => t("mark.movedFrom", { when }), [t]);
+  const newRoomMark = t("mark.newRoom");
   const gridLessons = useMemo(
     () =>
       (lessons ?? []).map((lesson) => {
@@ -90,12 +92,19 @@ export default function TeacherSchedulePage() {
           lesson.status !== "CANCELLED" && lesson.movedFromDate && lesson.movedFromStartsAt
             ? { date: lesson.movedFromDate.slice(0, 10), start: gridClock(lesson.movedFromStartsAt) }
             : null;
-        const marked = from ? { ...grid, mark: movedMark, markLabel: movedFrom(movedFromWhen(from, lesson.date, locale)) } : grid;
-        return lesson.assignmentRole === "SUBSTITUTE"
-          ? { ...marked, subtitle: marked.subtitle ? `${marked.subtitle} · ${substituteMarker}` : substituteMarker }
+        const newRoom = hasNewRoom(lesson);
+        const beside = from && newRoom ? newRoomMark : null;
+        const marked = from
+          ? { ...grid, mark: movedMark, markLabel: movedFrom(movedFromWhen(from, lesson.date, locale)), ...(beside ? { lineMarks: [beside] } : {}) }
+          : newRoom
+            ? { ...grid, mark: newRoomMark, markLabel: newRoomMark }
+            : grid;
+        const substitute = lesson.assignmentRole === "SUBSTITUTE" ? substituteMarker : null;
+        return beside || substitute
+          ? { ...marked, subtitle: [beside, marked.subtitle, substitute].filter(Boolean).join(" · ") }
           : marked;
       }),
-    [lessons, subjectById, groupById, roomById, substituteMarker, movedMark, movedFrom, locale],
+    [lessons, subjectById, groupById, roomById, substituteMarker, movedMark, movedFrom, newRoomMark, locale],
   );
 
   // Their passes as blocks beside the lessons, and on the printed week.

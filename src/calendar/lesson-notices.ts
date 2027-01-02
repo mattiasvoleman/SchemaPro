@@ -41,7 +41,7 @@ export function lessonEmail(
     case 'LESSON_SUBSTITUTE':
       return { subject: `Vikarie: ${what}`, body: `${what} har en vikarie.\n\n${see}` };
     case 'LESSON_ROOM_CHANGED':
-      return { subject: `Ny sal: ${what}`, body: `${what} har flyttat till en annan sal.\n\n${see}` };
+      return { subject: `Ändrad sal: ${what}`, body: `Salen för ${what} har ändrats.\n\n${see}` };
     case 'LESSON_REINSTATED':
       return { subject: `Lektionen blir av: ${what}`, body: `${what} blir av som planerat.\n\n${see}` };
     case 'LESSON_SUPERVISED_STUDY':

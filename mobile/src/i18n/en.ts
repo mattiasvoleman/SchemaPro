@@ -430,6 +430,7 @@ export const en: Messages = {
     movedFrom: 'Moved from {when}',
     study: 'Supervised study',
     otherGroup: 'Switched lesson',
+    newRoom: 'New room',
   },
   schoolMenu: {
     menu: 'Lunch menu',
