@@ -10693,6 +10693,7 @@ No migration. The activation is unchanged: its graduates stay active, in no clas
 
 - **Who is listed.** Nothing records that a pupil graduated, so it is read off the class history (`src/users/left-school.ts`): an active pupil in no class, with no start planned, whose latest segment is in a läsår the active one was rolled from and held to that läsår's last day, in a class from which the successor links do not reach the active läsår and whose grade is at or above the next year's graduating grade. That is the label the activation gives, asked again afterwards. A pupil who goes a year again has a class; one taken out of a class during the year is not listed.
 - **Who may read it.** `GET /api/v1/users/students/left-school` answers ids by läsår (and which of them the elevregister knows), `…/counts` the numbers alone. Both are the Personal area's, refused in the service: a GET asks no area in the guard. The first records the pupils as read (ROSTER).
+- **Not before the last day.** The next läsår can be activated before this one has ended. The web then gives the step after the activation one sentence, the day the läsår ends, and Personer no button until that day.
 - **Ending them.** `POST /api/v1/users/students/bulk-update` takes `leftOn` with `isActive: false`, refused pupil by pupil where `PATCH /users/:id` refuses it (a dry run too), and written for the whole set in one statement. Nothing is sent to the guardians, whose accounts are not touched.
 - **The elevregister.** The sync makes a pupil active again only where it ended the pupil itself. One ended here is a conflict row (*avslutad i Rastra*) in the sync's list while the register keeps them, which is not a change and does not hold the automatic apply.
 
@@ -10706,4 +10707,4 @@ Revert the code of the merge. A `leftOn` already written stays on the person's d
 
 ### 93.4 Tests
 
-`src/users/left-school.spec.ts`, the `bulkUpdateStudents` and `leftSchool` groups of `users.service.spec.ts`, `web/components/people/left-school.test.tsx` and the activation steps in `admin/years/page.test.tsx`.
+`src/users/left-school.spec.ts`, the `bulkUpdateStudents` and `leftSchool` groups of `users.service.spec.ts`, `web/components/people/left-school.test.tsx` and the activation steps in `admin/years/page.test.tsx`. On a real database, both run by the adapter probe: `scripts/test/probe-de-som-gar-ut.ts` (gu1–gu3, a real activation) and the sync's night after more pupils are ended than its brake (`ss-o` in `scripts/test/probe-ss12000-sync.ts`).

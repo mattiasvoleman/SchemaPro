@@ -1501,6 +1501,7 @@
     "heading": "Gick ut {name}",
     "intro": "Elever som gick ut och fortfarande är aktiva. Avsluta dem med deras sista skoldag.",
     "notEnded": "Gick ut, inte avslutade:",
+    "notYet": "Läsåret {name} slutar {date}. Från och med den dagen avslutas eleverna under Personer.",
     "select": "Gick ut {name} ({count})",
     "lastDay": "Sista skoldag",
     "lastDayHint": "Förifylld med sista dagen i läsåret {name}. Elevernas tid räknas till och med den.",

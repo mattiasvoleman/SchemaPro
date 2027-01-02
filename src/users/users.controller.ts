@@ -90,11 +90,6 @@ export class UsersController {
     return this.channel.read();
   }
 
-  /**
-   * Massåtgärder: many pupils removed at once, all or nothing; with dryRun,
-   * what would go, what would not and why, and what goes with them. Pupils
-   * only. Answers 200 with the report either way (src/common/bulk.ts).
-   */
   /** The pupils who left school and are still active, by läsår (ids); recorded in the läslogg. */
   @Get('students/left-school')
   leftSchool(@CurrentUser() user: AuthenticatedUser) {
@@ -107,6 +102,11 @@ export class UsersController {
     return this.users.leftSchoolCounts(user);
   }
 
+  /**
+   * Massåtgärder: many pupils removed at once, all or nothing; with dryRun,
+   * what would go, what would not and why, and what goes with them. Pupils
+   * only. Answers 200 with the report either way (src/common/bulk.ts).
+   */
   @Post('students/bulk-delete')
   @HttpCode(HttpStatus.OK)
   bulkRemoveStudents(@Body() dto: BulkDeleteDto, @CurrentUser() user: AuthenticatedUser) {

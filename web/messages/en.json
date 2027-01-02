@@ -1501,6 +1501,7 @@
     "heading": "Left in {name}",
     "intro": "Pupils who left school and are still active. End them with their last day at school.",
     "notEnded": "Left school, not ended:",
+    "notYet": "The school year {name} ends on {date}. From that day the pupils are ended under People.",
     "select": "Left in {name} ({count})",
     "lastDay": "Last day at school",
     "lastDayHint": "Filled in with the last day of {name}. The pupils' time counts up to and including it.",

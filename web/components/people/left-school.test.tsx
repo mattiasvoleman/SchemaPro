@@ -2,10 +2,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
-import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import sv from "@/messages/sv.json";
 import { api } from "@/lib/api";
-import { LeftSchoolSelection } from "./left-school";
+import { LeftAfterActivation, LeftSchoolSelection } from "./left-school";
 
 /**
  * Who left school and is still active, on Personer: a button per läsår from the counts (no names read until one is
@@ -24,6 +24,8 @@ const state = vi.hoisted(() => ({ people: [] as { id: string; firstName: string;
 vi.mock("@/lib/queries", () => ({ usePeople: () => ({ data: state.people }) }));
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
+// The step after an activation asks who is signed in: ending a pupil is Personal's.
+vi.mock("@/components/profile-context", () => ({ useProfile: () => ({ profile: { adminProfile: "FULL" }, school: null }) }));
 
 const LIST = "/api/v1/users/students/left-school";
 const UPDATE = "/api/v1/users/students/bulk-update";
@@ -47,7 +49,7 @@ const serve = (ids: string[], registerIds: string[] = []) => {
 
 const writesAll = async (_path: string, body: Body) => ({ applied: !body.dryRun, dryRun: body.dryRun, done: body.ids, refused: [] });
 
-const renderSelection = () =>
+const renderSelection = (element = <LeftSchoolSelection />) =>
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <NextIntlClientProvider
@@ -58,7 +60,7 @@ const renderSelection = () =>
           throw error;
         }}
       >
-        <LeftSchoolSelection />
+        {element}
       </NextIntlClientProvider>
     </QueryClientProvider>,
   );
@@ -175,5 +177,53 @@ describe("LeftSchoolSelection", () => {
     expect(calls.slice(0, 2).map((call) => [call.ids.length, call.dryRun])).toEqual([[500, true], [1, true]]);
     expect(calls.filter((call) => !call.dryRun).map((call) => call.ids.length)).toEqual([500, 1]);
     expect(toast.success).not.toHaveBeenCalled();
+  });
+});
+
+/** The next läsår can be activated before this one has had its last day: nobody is ended while they still go to school. */
+describe("a läsår that has not had its last day", () => {
+  const at = (day: string) => vi.setSystemTime(new Date(`${day}T10:00:00Z`));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    post.mockImplementation(writesAll);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("has no button on Personer until the day, and one on it", async () => {
+    state.people = [];
+    get.mockResolvedValue({
+      years: [
+        { academicYearId: "y25", name: "2025/26", endDate: "2026-06-13", count: 2 },
+        { academicYearId: "y24", name: "2024/25", endDate: END, count: 1 },
+      ],
+    });
+    at(END);
+    renderSelection();
+    expect(await screen.findByRole("button", { name: "Gick ut 2024/25 (1)" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /2025\/26/ })).toBeNull();
+  });
+
+  it("ends the pupils of one that ends today", async () => {
+    serve(["a"]);
+    at(END);
+    renderSelection(<LeftAfterActivation studentIds={["a"]} onDone={vi.fn()} />);
+    expect(await screen.findByRole("checkbox", { name: "Elev000 Berg" })).toBeChecked();
+    expect(screen.getByRole("textbox", { name: "Sista skoldag" })).toHaveValue(END);
+    expect(await screen.findByRole("button", { name: "Avsluta 1 elev" })).toBeEnabled();
+  });
+
+  it("says the day and nothing else of one that ends tomorrow", async () => {
+    serve(["a"]);
+    at("2026-06-11");
+    renderSelection(<LeftAfterActivation studentIds={["a"]} onDone={vi.fn()} />);
+    expect(
+      await screen.findByText("Läsåret 2025/26 slutar 2026-06-12. Från och med den dagen avslutas eleverna under Personer."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(post).not.toHaveBeenCalled();
   });
 });

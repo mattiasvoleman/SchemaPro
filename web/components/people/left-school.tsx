@@ -7,6 +7,9 @@
 // are is the gateway's (GET /users/students/left-school, recorded in the läslogg as a read of them); the names come
 // from the register the page already holds. The day is dry-run over every batch first, so that a pupil it cannot be
 // set for is named before anything is ended.
+//
+// A läsår whose last day has not come (the next one activated early) has nobody to end yet: its pupils still go to
+// school. The step after the activation says the day and nothing else, and Personer shows no button for it.
 
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -88,7 +91,7 @@ export function EndLeftPupils({
   const locale = useLocale();
   const queryClient = useQueryClient();
   const today = todayInSweden();
-  const [day, setDay] = useState(year.endDate < today ? year.endDate : today);
+  const [day, setDay] = useState(year.endDate);
   const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
   const [saving, setSaving] = useState(false);
   /** How far the last press came, where it stopped short. */
@@ -243,13 +246,19 @@ function YearSections({
   onEnded: (yearId: string) => void;
 }) {
   const t = useTranslations("leftSchool");
+  const locale = useLocale();
   const nameOf = useNames();
+  const today = todayInSweden();
   return (
     <>
       {data.map((year) => (
         <section key={year.academicYearId} aria-label={t("heading", { name: year.name })} className="space-y-2">
           {data.length > 1 ? <h3 className="text-sm font-semibold">{t("heading", { name: year.name })}</h3> : null}
-          <EndLeftPupils year={year} nameOf={nameOf} onEnded={() => onEnded(year.academicYearId)} />
+          {year.endDate > today ? (
+            <p className="text-sm">{t("notYet", { name: year.name, date: formatDay(year.endDate, locale) })}</p>
+          ) : (
+            <EndLeftPupils year={year} nameOf={nameOf} onEnded={() => onEnded(year.academicYearId)} />
+          )}
         </section>
       ))}
     </>
@@ -288,7 +297,7 @@ function EndGraduates({ studentIds, onDone }: { studentIds: string[]; onDone: ()
   return <YearSections data={years} onEnded={() => (years.length === 1 ? onDone() : undefined)} />;
 }
 
-/** On Personer: a button for each läsår with pupils who left and are not ended. Reads counts only until one is pressed. */
+/** On Personer: a button for each ended läsår with pupils who left and are not ended. Reads counts only until one is pressed. */
 export function LeftSchoolSelection() {
   const t = useTranslations("leftSchool");
   const tCommon = useTranslations("common");
@@ -298,7 +307,8 @@ export function LeftSchoolSelection() {
     retry: false,
     queryFn: () => api.get<{ years: LeftSchoolCount[] }>(`${LIST}/counts`),
   });
-  const years = counts.data?.years ?? [];
+  const today = todayInSweden();
+  const years = (counts.data?.years ?? []).filter((year) => year.endDate <= today);
   const shown = years.find((year) => year.academicYearId === open);
   if (years.length === 0 && open === null) return null;
   return (
