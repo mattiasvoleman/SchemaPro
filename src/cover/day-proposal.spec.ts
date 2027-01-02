@@ -326,6 +326,35 @@ describe('Fördela veckan: a week’s groups are counted ahead', () => {
     expect(assignment(proposal)).toMatchObject({ L3: 'A', L1: 'B' });
   });
 
+  it('finds who would have had it with nothing counted ahead by their real week, not by the counted one', () => {
+    const ranked = deps([person('A'), person('B')], {});
+    // Equal on score and covers as they stand, so A comes first by id; A has 7a’s lesson of the Monday before and four to come.
+    const proposal = proposeDay([{ ...lesson('L1', 8, 9, ['A', 'B']), studentGroupId: 'g8' }], {
+      ...ranked,
+      held: (studentGroupId, userId) => (studentGroupId === 'g7' && userId === 'A' ? ['w0'] : []),
+      later: ['R1', 'R2', 'R3', 'R4'].map((id) => row(id, 'g7')),
+      score: (_, userId, __, ahead = 0) => ({ score: 10 - 5 * ahead, reasons: [], week: ahead, level: userId === 'A' ? 30 : 15 }),
+    });
+    expect(assignment(proposal)).toEqual({ L1: 'A' });
+  });
+
+  it('does not pass who has no wish, target, activity or walk against them for somebody who has one, whatever is to come', () => {
+    for (const code of ['PREFERS_FREE', 'FREE_DAY_WISH', 'OVER_TARGET', 'AT_EVENT', 'TRAVEL_TOO_SHORT'] as const) {
+      const ranked = deps([person('A'), person('B')], {});
+      // Equal on score as they stand, so A comes first by id; A has 7a’s lesson of the Monday before and four to come.
+      const about = (withIt: string[]) =>
+        proposeDay([{ ...lesson('L1', 8, 9, ['A', 'B']), studentGroupId: 'g8' }], {
+          ...ranked,
+          held: (studentGroupId, userId) => (studentGroupId === 'g7' && userId === 'A' ? ['w0'] : []),
+          later: ['R1', 'R2', 'R3', 'R4'].map((id) => row(id, 'g7')),
+          score: (_, userId, __, ahead = 0) => ({ score: 10 - 5 * ahead, reasons: withIt.includes(userId) ? [{ code, params: {}, points: -10 }] : [], week: ahead }),
+        });
+      expect(assignment(about(['B']))).toEqual({ L1: 'A' });
+      // Where the first has one too, the lessons to come decide.
+      expect(assignment(about(['A', 'B']))).toEqual({ L1: 'B' });
+    }
+  });
+
   it('counts nothing ahead for a day alone', () => {
     const { asked } = run();
     expect(Object.values(asked)).toEqual(Object.values(asked).map(() => 0));

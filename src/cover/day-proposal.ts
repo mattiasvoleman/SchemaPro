@@ -45,11 +45,14 @@ import type { RankReason } from './cover-rank';
  * counts, for each candidate, the lessons not yet given out, today's and the
  * later days', of the groups they already have a lesson of: each lesson once,
  * the ones they stand on and the lesson at hand not among them. Only the order
- * is moved by it: the reasons of a row say the counter as it is. It never gives
- * the lesson to a lesser behörighet than would have had it: the first by the
- * counter as it is sets the tier and the level, and among those the counter
- * with the lessons to come decides. "Fördela dagen" reads no later day and is
- * not moved.
+ * is moved by it: the reasons of a row say the counter as it is. As a lesson is
+ * given out, it does not move it to a lesser behörighet than would have had it,
+ * nor past a wish, the target, an activity or the walk between sites: the first
+ * by the counter as it is sets what whoever passes them must have, and among
+ * those the counter with the lessons to come decides. That holds for each
+ * choice, not for the proposal as a whole: somebody else taking one lesson can
+ * leave the behörig one busy at another. "Fördela dagen" reads no later day and
+ * is not moved.
  *
  * Deterministic: every tie breaks by id, so the same input is the same
  * proposal.
@@ -227,7 +230,7 @@ export function proposeDay(lessons: readonly ProposalLesson[], deps: ProposalDep
 
   /**
    * Who can take the lesson against the evolving day: the förtur first if there is one, then the ranking's own order with the lessons to come counted, except that
-   * the first is never of a lesser behörighet than the ranking's first without them. In step 4, `rescued` is the lesson the move makes room for.
+   * the first is never of a lesser behörighet than the ranking's first without them, nor has a reason against them that theirs has not. In step 4, `rescued` is the lesson the move makes room for.
    */
   function preferred(lesson: ProposalLesson, rescued?: ProposalLesson) {
     const open = stillOpen(lesson.lessonId, ...(rescued ? [rescued.lessonId] : []));
@@ -253,7 +256,8 @@ export function proposeDay(lessons: readonly ProposalLesson[], deps: ProposalDep
     if (keeper) return [keeper, ...counted.filter((option) => option !== keeper)];
     // Who would have had it with nothing counted ahead: nobody of a lesser behörighet passes them for what is still to come. Nor does a later tier: both orders are by tier first.
     const plain = ranked((option) => option.asItIs)[0];
-    const head = counted.find((option) => (option.level ?? 0) >= (plain?.level ?? 0));
+    // Nor does a wish, a target, an activity or the walk between sites give way to what is still to come: where theirs stands free of those, so must whoever passes them.
+    const head = counted.find((option) => (option.level ?? 0) >= (plain?.level ?? 0) && (refused(plain!.reasons) || !refused(option.reasons)));
     return head ? [head, ...counted.filter((option) => option !== head)] : counted;
   }
 
