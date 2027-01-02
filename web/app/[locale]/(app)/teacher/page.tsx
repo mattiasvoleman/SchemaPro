@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useProfile } from "@/components/profile-context";
@@ -22,6 +22,14 @@ import { Page } from "@/components/layout/page";
 import { Notice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/layout/page-header";
 import { WeekSchedule } from "@/components/schedule/week-schedule";
+
+/* The menu of the week shown (Matsedel). Lazy, and nothing where its chunk does not arrive: the week never depends on it. */
+const WeekMenu = lazy<React.ComponentType<{ from: string }>>(() =>
+  import("@/components/school-menu/week-menu").then(
+    (module) => ({ default: module.WeekMenu }),
+    () => ({ default: () => null }),
+  ),
+);
 
 /**
  * `?week=YYYY-MM-DD` opens the week that day is in: the link of the notice that the schedule has changed. A part of its own, in a
@@ -177,6 +185,9 @@ export default function TeacherSchedulePage() {
                 })
         }
       />
+      <Suspense fallback={null}>
+        <WeekMenu from={fromDate} />
+      </Suspense>
     </Page>
   );
 }

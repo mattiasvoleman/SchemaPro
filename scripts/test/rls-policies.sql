@@ -20645,6 +20645,7 @@ INSERT INTO area_gates (tbl, ins, upd, del, rd) VALUES
   ('SchoolDaySettings', '{DECIDES}', '{DECIDES}', '{}', '{}'),
   ('SchoolExportChunks', '{}', '{}', '{}', '{DECIDES}'),
   ('SchoolExports', '{DECIDES}', '{}', '{DECIDES}', '{DECIDES}'),
+  ('SchoolMenuDays', '{DRIFT}', '{DRIFT}', '{DRIFT}', '{}'),
   ('SchoolParts', '{DECIDES}', '{DECIDES}', '{DECIDES}', '{}'),
   ('SchoolSignInMethods', '{INTEGRATIONER}', '{INTEGRATIONER}', '{INTEGRATIONER}', '{}'),
   ('SchoolTravelTimes', '{PLANERING}', '{PLANERING}', '{PLANERING}', '{}'),

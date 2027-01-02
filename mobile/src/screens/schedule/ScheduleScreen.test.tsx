@@ -28,6 +28,7 @@ const mockGroupAsked: string[][] = [];
 /** The meta of the notice a screen opened by one reads, and the days each lesson read asked for. */
 let mockNoticeMeta: Record<string, unknown> | null = null;
 const mockAsked: string[] = [];
+/** The columns each read asked for. */
 const mockSelected: string[] = [];
 
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
@@ -71,11 +72,11 @@ jest.mock('../../services/roster', () => ({ openLessonForAttendance: jest.fn() }
 jest.mock('../../services/supabase', () => {
   const answering = (answer: () => unknown) => {
     const query: Record<string, unknown> = { then: (resolve: (value: unknown) => unknown) => resolve(answer()) };
-    query.eq = () => query;
     query.select = (columns: string) => {
       mockSelected.push(columns);
       return query;
     };
+    query.eq = () => query;
     for (const step of ['gte', 'lte']) {
       query[step] = (_column: string, day: string) => {
         mockAsked.push(`${step} ${day}`);
@@ -100,9 +101,17 @@ jest.mock('../../services/supervisionWeek', () => ({
   fetchSupervisionWeek: jest.fn(),
 }));
 
+jest.mock('../../services/schoolMenu', () => ({
+  ...jest.requireActual('../../services/schoolMenu'),
+  fetchSchoolMenu: jest.fn(async () => ({ days: [] })),
+}));
+
 import { fetchSupervisionWeek } from '../../services/supervisionWeek';
 import { fetchOpenLessons, type OpenLesson } from '../../services/openLessons';
 import { queuedLessonIds } from '../../services/queuedRegisters';
+import { ApiError } from '../../services/api';
+import { fetchSchoolMenu } from '../../services/schoolMenu';
+import { shiftDate } from '../../i18n/format';
 import { ScheduleScreen } from './ScheduleScreen';
 import { formatDayHeading } from '../../i18n/format';
 
@@ -196,6 +205,7 @@ beforeEach(() => {
   jest.mocked(fetchSupervisionWeek).mockResolvedValue([]);
   jest.mocked(fetchOpenLessons).mockReset().mockResolvedValue({ openAfterDays: 2, open: [] });
   jest.mocked(queuedLessonIds).mockReset().mockResolvedValue(new Set<string>());
+  jest.mocked(fetchSchoolMenu).mockResolvedValue({ days: [] });
 });
 
 afterEach(async () => {
@@ -394,6 +404,15 @@ describe('ScheduleScreen', () => {
       expect(textsIn(own)).not.toContain(t('schedule.substitute'));
     });
 
+    // A lesson reaches Rooms by more than one key (the room it is in, the room it was moved from): PostgREST refuses an embed that does not name one.
+    it('names the key the room is read by', async () => {
+      mockSelected.length = 0;
+      mockLessonRows = [lessonOf('a', 'LEAD', null, 'Svenska')];
+      tree = await render();
+      expect(mockSelected.join('\n')).toContain('room:Rooms!CalendarLessons_roomId_schoolId_fkey(name)');
+      expect(mockSelected.join('\n')).not.toMatch(/Rooms\(/);
+    });
+
     it('says on a moved lesson where it stood, on the card and aloud', async () => {
       const moved = lessonOf('a', 'LEAD', null, 'Svenska');
       mockLessonRows = [
@@ -434,12 +453,9 @@ describe('ScheduleScreen', () => {
       }
     });
 
-    it('reads the room by the key the lesson stands in, which is one of three to Rooms', async () => {
+    it('reads the two rooms the word "Ny sal" is said from', async () => {
       tree = await render();
-      const select = mockSelected.find((text) => text.includes('CalendarLessons'));
-      expect(select).toContain('room:Rooms!CalendarLessons_roomId_schoolId_fkey(name)');
-      // The two the word "Ny sal" is said from.
-      expect(select).toContain('roomId, roomChangedFromId');
+      expect(mockSelected.find((text) => text.includes('CalendarLessons'))).toContain('roomId, roomChangedFromId');
     });
 
     it('says nothing of a move on a cancelled lesson', async () => {
@@ -470,6 +486,131 @@ describe('ScheduleScreen', () => {
       expect(mockGroupAsked).toEqual([]);
       expect(hasText(tree, 'Svenska')).toBe(true);
     });
+  });
+});
+
+describe('the school’s menu in the teacher’s schedule', () => {
+  const MONDAY = { date: '2026-10-19', text: 'Köttbullar\nPotatis' };
+  const menu = jest.mocked(fetchSchoolMenu);
+  const FAILED = `${t('schoolMenu.loadFailed')}.`;
+  /** Every text of the screen, in the order it is drawn. */
+  const drawnTexts = (tree: Tree): string[] => tree.root.findAll((n) => isHostOf(n, 'Text')).map(textOf);
+
+  it('is asked for the days the schedule shows, and stands first under the day’s heading', async () => {
+    mockLessonRows = [LESSON];
+    menu.mockResolvedValue({ days: [MONDAY] });
+    tree = await render();
+    const [from, to] = menu.mock.calls[menu.mock.calls.length - 1]!;
+    expect(to).toBe(shiftDate(from, 7));
+    const texts = drawnTexts(tree);
+    const heading = texts.indexOf('måndag 19 oktober');
+    expect(heading).toBeGreaterThanOrEqual(0);
+    expect(texts.indexOf(t('schoolMenu.menu'))).toBe(heading + 1);
+    expect(texts.indexOf('Svenska')).toBeGreaterThan(texts.indexOf('Köttbullar\nPotatis'));
+    const dishes = tree.root.findAll((n) => isHostOf(n, 'Text') && n.props.accessibilityLabel === 'Matsedel måndag: Köttbullar, Potatis');
+    expect(dishes).toHaveLength(1);
+    expect(dishes[0]!.props.accessibilityLanguage).toBe('sv-SE');
+  });
+
+  it('gives a day without lessons its heading too, and still says that there are none', async () => {
+    menu.mockResolvedValue({ days: [MONDAY] });
+    tree = await render();
+    expect(hasText(tree, 'måndag 19 oktober')).toBe(true);
+    expect(hasText(tree, 'Köttbullar\nPotatis')).toBe(true);
+    expect(hasText(tree, t('schedule.emptyTitle'))).toBe(true);
+    expect(listStyle(tree).flexGrow).toBeUndefined();
+  });
+
+  it.each([
+    ['a school that has written none', () => Promise.resolve({ days: [] })],
+    ['a gateway from before the menu', () => Promise.reject(new ApiError(404, 'Cannot GET /api/v1/menu'))],
+  ])('draws nothing and says nothing for %s', async (_case, answer) => {
+    mockLessonRows = [LESSON];
+    menu.mockImplementation(answer);
+    tree = await render();
+    expect(hasText(tree, t('schoolMenu.menu'))).toBe(false);
+    expect(hasText(tree, FAILED)).toBe(false);
+    expect(hasText(tree, 'Svenska')).toBe(true);
+  });
+
+  it('says that it cannot be read without costing a lesson, and a pull reads it again', async () => {
+    mockLessonRows = [LESSON];
+    menu.mockRejectedValue(new Error('offline'));
+    tree = await render();
+    expect(hasText(tree, FAILED)).toBe(true);
+    expect(hasText(tree, 'Svenska')).toBe(true);
+    menu.mockResolvedValue({ days: [MONDAY] });
+    await refresh(tree);
+    expect(hasText(tree, FAILED)).toBe(false);
+    expect(hasText(tree, 'Köttbullar\nPotatis')).toBe(true);
+  });
+
+  it('leaves the schedule’s own error to say it, when neither the schedule nor the menu could be read', async () => {
+    mockLessonError = { message: 'permission denied' };
+    menu.mockRejectedValue(new Error('offline'));
+    tree = await render();
+    expect(hasText(tree, t('schedule.loadError'))).toBe(true);
+    expect(hasText(tree, FAILED)).toBe(false);
+  });
+
+  it('shows none of the days left behind when the menu of the week a notice opens cannot be read', async () => {
+    const day = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+    menu.mockResolvedValue({ days: [MONDAY] });
+    tree = await render();
+    expect(hasText(tree, 'Köttbullar\nPotatis')).toBe(true);
+    menu.mockRejectedValue(new Error('offline'));
+    mockNoticeMeta = { date: day };
+    mockParams = { notice: 'n1' };
+    try {
+      await act(async () => tree!.update(<ScheduleScreen />));
+      await settle();
+      expect(hasText(tree, FAILED)).toBe(true);
+      expect(hasText(tree, 'Köttbullar\nPotatis')).toBe(false);
+    } finally {
+      mockParams = {};
+      mockNoticeMeta = null;
+    }
+  });
+
+  it('keeps to the lessons’ days when the date turns under an open screen, until the schedule is read again', async () => {
+    jest.useFakeTimers({ now: new Date('2027-01-04T23:59:00Z'), advanceTimers: true });
+    try {
+      tree = await render();
+      expect(menu.mock.calls[menu.mock.calls.length - 1]).toEqual(['2027-01-04', '2027-01-11']);
+      jest.setSystemTime(new Date('2027-01-05T00:01:00Z'));
+      await act(async () => tree!.update(<ScheduleScreen />));
+      await settle();
+      expect(menu.mock.calls[menu.mock.calls.length - 1]).toEqual(['2027-01-04', '2027-01-11']);
+      await refresh(tree);
+      expect(menu.mock.calls[menu.mock.calls.length - 1]).toEqual(['2027-01-05', '2027-01-12']);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('follows the week a notice opens, and comes back to the days from today with the schedule', async () => {
+    const day = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+    const monday = shiftDate(day, -((new Date(`${day}T00:00:00.000Z`).getUTCDay() + 6) % 7));
+    menu.mockImplementation(async (from) => ({ days: from === monday ? [{ date: monday, text: 'Ärtsoppa' }] : [] }));
+    mockNoticeMeta = { date: day };
+    mockParams = { notice: 'n1' };
+    try {
+      tree = await render();
+      expect(menu.mock.calls[menu.mock.calls.length - 1]).toEqual([monday, shiftDate(monday, 6)]);
+      expect(hasText(tree, 'Ärtsoppa')).toBe(true);
+      // A week with a menu and no lessons says the week's own empty words.
+      expect(hasText(tree, t('schedule.emptyWeekBody'))).toBe(true);
+      const back = tree.root.findAll((n) => n.props.accessibilityRole === 'button' && n.findAll((c) => isHostOf(c, 'Text') && textOf(c) === t('schedule.fromToday')).length > 0)[0]!;
+      await act(async () => {
+        back.props.onPress();
+      });
+      await settle();
+      expect(menu.mock.calls[menu.mock.calls.length - 1]![0]).toBe(new Date().toISOString().slice(0, 10));
+      expect(hasText(tree, 'Ärtsoppa')).toBe(false);
+    } finally {
+      mockParams = {};
+      mockNoticeMeta = null;
+    }
   });
 });
 

@@ -8,6 +8,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { apiErrorText } from "@/lib/api-error-text";
 import { usePupilChanges, usePupilChangeWrites, type PupilChange } from "@/lib/pupil-change-queries";
 import { formatDay } from "@/lib/staffing-day";
+import { todayInSweden } from "./planned-change-notes";
 
 /** What the gateway answers where the class a change names can no longer be moved into (pupil-changes.ts). */
 const CLASS_OUT_OF_REACH: readonly string[] = ["PUPIL_CHANGE_CLASS_GONE", "PUPIL_CHANGE_CLASS_NOT_THIS_YEAR"];
@@ -42,7 +43,9 @@ export function PupilChanges({
     const date = formatDay(change.date, locale);
     if (change.kind === "END") return t("ends", { date });
     if (!change.studentGroup) return t("classGone", { date });
-    return t(change.kind === "START" ? "starts" : "moves", { group: change.studentGroup.name, date });
+    // A start whose day has passed unmade is said as on the people list: the pupil should have started.
+    if (change.kind === "START") return t(change.date < todayInSweden() ? "startOverdue" : "starts", { group: change.studentGroup.name, date });
+    return t("moves", { group: change.studentGroup.name, date });
   };
 
   const outOfReach = (change: PupilChange) =>

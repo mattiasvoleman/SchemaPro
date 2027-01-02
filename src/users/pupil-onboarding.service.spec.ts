@@ -113,16 +113,19 @@ describe('PupilOnboardingService.read', () => {
     expect(reads(tx)).toEqual([]);
   });
 
-  // Half an hour past midnight in Sweden, where it is the 15th; the day before in UTC.
-  it('does not call the first day itself passed, by Sweden’s day', async () => {
+  // Half an hour past midnight in Sweden, where it is the 15th; the day before in UTC. The 14th has passed in Sweden alone.
+  it.each([
+    ['2027-03-15', {}],
+    ['2027-03-14', { overdue: true }],
+  ])('calls a first day of %s passed by Sweden’s day, and not the day itself', async (date, overdue) => {
     jest.useFakeTimers({ now: new Date('2027-03-14T23:30:00Z'), doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] });
     const { tx, service } = setup({
       pupil: { id: PUPIL, firstName: 'Elsa', lastName: 'Ek', email: null, phone: null, isActive: true, invitedAt: null, adultDate: null, studentGroup: null },
     });
-    tx['pupilChange']!['findFirst']!.mockResolvedValue({ date: new Date('2027-03-15T00:00:00Z'), studentGroup: { id: 'c7b', name: '7B' } });
+    tx['pupilChange']!['findFirst']!.mockResolvedValue({ date: new Date(`${date}T00:00:00Z`), studentGroup: { id: 'c7b', name: '7B' } });
     const view = await service.read(PUPIL, admin);
     jest.useRealTimers();
-    expect(view.start).toEqual({ date: '2027-03-15', classId: 'c7b', className: '7B' });
+    expect(view.start).toEqual({ date, classId: 'c7b', className: '7B', ...overdue });
   });
 
   it.each([

@@ -117,7 +117,8 @@ function fieldsUnderTheKeyboard(source: string, os: OS): number[] {
 
 describe('screens lay out for the window', () => {
   it('finds every screen', () => {
-    expect(SCREENS.length).toBe(19);
+    // A floor and not a count: two branches that each add a screen must not fail each other.
+    expect(SCREENS.length).toBeGreaterThanOrEqual(20);
     expect(SCREENS).toEqual(expect.arrayContaining(Object.keys(DRAWN_BY)));
   });
 

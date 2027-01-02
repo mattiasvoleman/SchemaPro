@@ -56,6 +56,9 @@ vi.mock("@/components/coming/family-coming-card", () => ({
 vi.mock("@/components/teaching-time-card", () => ({
   TeachingTimeCard: ({ studentId }: { studentId: string }) => <p>teaching-time {studentId}</p>,
 }));
+vi.mock("@/components/school-menu/week-menu", () => ({
+  WeekMenu: ({ from }: { from: string }) => <p>week-menu {from}</p>,
+}));
 
 vi.mock("next-intl", () => ({
   useLocale: () => "sv",
@@ -231,6 +234,13 @@ describe("how far the arrows go", () => {
     fireEvent.click(previous());
     expect(state.asked.at(-1)).toEqual(["p-1", MONDAY]);
     expect(next()).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("has the menu of the week on screen under it, also after a step", async () => {
+    render(<StudentSchedulePage />);
+    expect(await screen.findByText(`week-menu ${MONDAY}`)).toBeInTheDocument();
+    fireEvent.click(previous());
+    expect(await screen.findByText("week-menu 2026-08-31")).toBeInTheDocument();
   });
 
   it("goes back a week where the gateway has one", () => {

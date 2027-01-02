@@ -57,6 +57,7 @@ import {
   useLeaveRequestActions,
   useLeaveRequests,
   useMyChildren,
+  useRereadLeaveRequests,
 } from "./guardian-queries";
 import { useLeaveInboxActions } from "./leave-queries";
 
@@ -1000,6 +1001,22 @@ describe("useLeaveRequests", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(mockApi.get).toHaveBeenCalledWith("/api/v1/leave-requests?status=APPROVED");
     expect(queryClient.getQueryData(["leaveRequests", "APPROVED"])).toEqual(rows);
+  });
+});
+
+describe("useRereadLeaveRequests", () => {
+  it("does not hand back a first read that set out before the request did", async () => {
+    let first!: (rows: unknown[]) => void;
+    mockApi.get.mockReturnValueOnce(new Promise((resolve) => (first = resolve))).mockResolvedValue([{ id: "lr-new" }]);
+    const { wrapper } = createHarness();
+    const { result } = renderHook(() => ({ query: useLeaveRequests(), reread: useRereadLeaveRequests() }), { wrapper });
+    await waitFor(() => expect(mockApi.get).toHaveBeenCalledTimes(1));
+
+    const read = result.current.reread(() => result.current.query.refetch());
+    first([]);
+
+    await expect(read).resolves.toMatchObject({ data: [{ id: "lr-new" }], isError: false });
+    expect(mockApi.get).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -1799,6 +1799,17 @@ BEGIN
   END IF;
 END $$;
 
+-- Matsedeln (20270510090000): the matrix school has one day, so the role matrix (section 116) has a row of SchoolMenuDays.
+DO $$
+DECLARE
+  m uuid;
+BEGIN
+  SELECT id INTO m FROM "Schools" WHERE slug = 'rls-roller-school';
+  IF m IS NOT NULL THEN
+    INSERT INTO "SchoolMenuDays" ("schoolId", "date", "text") VALUES (m, CURRENT_DATE, 'Fisk och potatis') ON CONFLICT DO NOTHING;
+  END IF;
+END $$;
+
 -- Klassbyten och avslut med datum (20270508090000): the matrix school has one waiting end, so the role matrix (section
 -- 116) has a row of PupilChanges to probe. An end, which a change of class leaves.
 DO $$

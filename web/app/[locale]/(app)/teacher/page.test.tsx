@@ -114,6 +114,11 @@ vi.mock("@/lib/supervision-week", async (importOriginal) => {
   return { ...actual, useSupervisionWeek: () => passes.state };
 });
 
+// The school's menu is its own file with its own test, and lazy.
+vi.mock("@/components/school-menu/week-menu", () => ({
+  WeekMenu: ({ from }: { from: string }) => <p>week-menu {from}</p>,
+}));
+
 vi.mock("@/components/profile-context", () => ({
   useProfile: () => ({
     profile: { id: "t-1", role: "TEACHER", firstName: "Anna", lastName: "Lind" },
@@ -155,6 +160,11 @@ beforeEach(() => {
 });
 
 describe("the teacher's week", () => {
+  it("has the menu of the week it shows under it", async () => {
+    render(<TeacherSchedulePage />);
+    expect(await screen.findByText(/^week-menu \d{4}-\d{2}-\d{2}$/)).toBeInTheDocument();
+  });
+
   it("says on a moved lesson where it stood, on the cards' own clock, and nothing on one as laid or cancelled", () => {
     render(<TeacherSchedulePage />);
     const moved = document.querySelector<HTMLElement>('[data-lesson-id="l-cover"]')!;

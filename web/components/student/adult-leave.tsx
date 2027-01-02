@@ -14,8 +14,8 @@ import { LoadError } from "@/components/ui/load-error";
 import { SectionCard } from "@/components/ui/section-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { useLeaveRequestActions, useLeaveRequests } from "@/lib/guardian-queries";
-import { lastLeaveDay, leaveRequestError } from "@/lib/leave-errors";
+import { useLeaveRequestActions, useLeaveRequests, useRereadLeaveRequests } from "@/lib/guardian-queries";
+import { lastLeaveDay, leaveRequestError, lostLeaveAnswer } from "@/lib/leave-errors";
 import { EMPTY_CONTACT, contactFields, contactProblem, hasLeaveExtras, policyAsks } from "@/lib/leave-policy";
 import { useLeavePolicy } from "@/lib/leave-policy-queries";
 import { schoolToday } from "@/lib/scope-assessment-form";
@@ -34,6 +34,7 @@ export function AdultPupilLeave({ pupilId, name, school }: { pupilId: string; na
   const tCommon = useTranslations("common");
   const locale = useLocale();
   const leavesQuery = useLeaveRequests();
+  const rereadLeaves = useRereadLeaveRequests();
   const policy = useLeavePolicy().data;
   const { request } = useLeaveRequestActions();
 
@@ -42,6 +43,8 @@ export function AdultPupilLeave({ pupilId, name, school }: { pupilId: string; na
   const [end, setEnd] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [contact, setContact] = useState<LeaveContact>(EMPTY_CONTACT);
+  // The list is being read to say what became of a request that got no answer: the button stays busy until it has.
+  const [checking, setChecking] = useState(false);
   const from = start ?? today;
   const to = end ?? today;
   // A pupil of age asks no guardian, so what the school asks of the form leaves that out.
@@ -60,18 +63,28 @@ export function AdultPupilLeave({ pupilId, name, school }: { pupilId: string; na
 
   const send = async () => {
     if (reason.trim().length < 3 || contactIssue !== null) return;
-    try {
-      await request.mutateAsync({
-        studentId: pupilId,
-        startDate: from,
-        endDate: to,
-        reason: reason.trim(),
-        ...contactFields(contactAsk, contact),
-      });
-      toast.success(t("leaveSubmitted"));
+    const sent = { studentId: pupilId, startDate: from, endDate: to, reason: reason.trim(), ...contactFields(contactAsk, contact) };
+    const empty = () => {
       setReason("");
       setContact(EMPTY_CONTACT);
+    };
+    try {
+      await request.mutateAsync(sent);
+      toast.success(t("leaveSubmitted"));
+      empty();
     } catch (error) {
+      setChecking(true);
+      const lost = await lostLeaveAnswer(error, sent, pupilId, () => rereadLeaves(() => leavesQuery.refetch()));
+      setChecking(false);
+      if (lost === "arrived") {
+        toast.success(t("leaveArrived"));
+        empty();
+        return;
+      }
+      if (lost !== null) {
+        toast.error(t(lost === "notListed" ? "leaveNotListed" : "leaveNoAnswer"));
+        return;
+      }
       toast.error(
         leaveRequestError(error, {
           tooLong: (days) => t("leaveTooLong", { days }),
@@ -104,8 +117,8 @@ export function AdultPupilLeave({ pupilId, name, school }: { pupilId: string; na
           <FormField id="own-leave-reason" label={t("reason")}>
             <Textarea rows={3} value={reason} onChange={(event) => setReason(event.target.value)} />
           </FormField>
-          <Button className="w-full" onClick={() => void send()} disabled={request.isPending || reason.trim().length < 3 || contactIssue !== null}>
-            {request.isPending ? (
+          <Button className="w-full" onClick={() => void send()} disabled={request.isPending || checking || reason.trim().length < 3 || contactIssue !== null}>
+            {request.isPending || checking ? (
               <>
                 <Loader2 className="animate-spin" aria-hidden="true" />
                 {t("sending")}
@@ -153,6 +166,7 @@ export function AdultPupilLeave({ pupilId, name, school }: { pupilId: string; na
                     name={name}
                     span={spanText(leave.startDate, leave.endDate)}
                     mayWithdraw
+                    own
                     school={school?.name ?? ""}
                   />
                 ) : null}
