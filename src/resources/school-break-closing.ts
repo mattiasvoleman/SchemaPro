@@ -283,7 +283,8 @@ export async function closeDays(
     const withdrawn = lessons.flatMap((lesson) =>
       (lesson.teachers ?? []).map((teacher) => ({ kind: 'WITHDRAWN' as const, userId: teacher.teacherId, lessonId: lesson.id })),
     );
-    if (withdrawn.length > 0) await sendNotices(notifications, tx, schoolId, await timezone(), withdrawn);
+    // A lov often takes a whole week of somebody's passes: one notice for the week, as for an Ångra.
+    if (withdrawn.length > 0) await sendNotices(notifications, tx, schoolId, await timezone(), withdrawn, undefined, ['WITHDRAWN']);
     const passNotices = passes.flatMap((cover): PassNotice[] =>
       cover.decision === 'SUBSTITUTE' && cover.substituteId
         ? [

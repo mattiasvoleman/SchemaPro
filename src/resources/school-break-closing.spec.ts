@@ -171,6 +171,14 @@ describe('closeDays', () => {
     expect(asked.select.teachers).toEqual({ where: { role: 'SUBSTITUTE' }, select: { teacherId: true } });
   });
 
+  it('tells a vikarie of a whole week in one notice', async () => {
+    givenLessons([lesson('a', '2027-02-23', { substitutes: ['vik'] }), lesson('b', '2027-02-25', { substitutes: ['vik'] })]);
+
+    await close([lov('2027-02-22', '2027-02-26')]);
+
+    expect(notices).toEqual([expect.objectContaining({ type: 'LESSON_COVER_WITHDRAWN', userIds: ['vik'], meta: expect.objectContaining({ lessonCount: 2 }) })]);
+  });
+
   it('removes lunch and rast only on the days newly closed for the class, and only those to come', async () => {
     tx.calendarLunch.findMany.mockResolvedValue([meal('new', '2027-02-24'), meal('old', '2027-02-22'), meal('other-grade', '2027-02-24', 3)]);
     tx.calendarRast.findMany.mockResolvedValue([meal('rast', '2027-02-24'), meal('rast-old', '2027-02-22')]);

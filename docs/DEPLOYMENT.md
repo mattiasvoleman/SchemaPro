@@ -10707,7 +10707,7 @@ Of what is newly closed, everything not yet begun goes:
 - the classes' lunch and rast (`CalendarLunches`, `CalendarRasts`);
 - the decided rastvaktspass of the areas the lov closes, as the rastvakt board judges an area closed.
 
-A booked vikarie is told (`LESSON_COVER_WITHDRAWN`, `SUPERVISION_COVER_WITHDRAWN`). A question to colleagues left with no lesson is closed, and those who had not answered are told (`COVER_REQUEST_CLOSED`, reason `NOT_NEEDED`). Pupils, guardians and teachers are not told about the lessons.
+A booked vikarie is told (`LESSON_COVER_WITHDRAWN`, one notice for the lessons of a week; `SUPERVISION_COVER_WITHDRAWN`). A question to colleagues left with no lesson is closed, and those who had not answered are told (`COVER_REQUEST_CLOSED`, reason `NOT_NEEDED`). Pupils, guardians and teachers are not told about the lessons.
 
 ### 94.2 Locks and refusals
 
@@ -10719,4 +10719,4 @@ Merge. The web reads the new field where the API gives it. Rollback: revert the 
 
 ### 94.4 Tests
 
-`src/resources/school-break-closing.spec.ts` and `school-breaks.service.spec.ts`, and the web's `components/schedule/removed-lessons.test.tsx` and the specs of Lov & studiedagar. On a real database: `scripts/test/probe-skolans-kalender.ts`.
+`src/resources/school-break-closing.spec.ts` and `school-breaks.service.spec.ts`, and the web's `components/schedule/removed-lessons.test.tsx` and the specs of Lov & studiedagar. On a real database: `scripts/test/probe-skolans-kalender.ts`, with each profile that may save a lov against the row rules (kh, ki) and a publication at the same time in both orders (kj).

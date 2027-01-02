@@ -20,15 +20,29 @@
  *   (kd) A WEEK FOR SOME ÅRSKURSER takes the lessons of those groups and not the others, counted the same way;
  *   (ke) A ROW WITH AN ID MOVES THAT LOV, and the lessons of its new days go; an id of another school's lov is a 404;
  *   (kf) A TEACHER IS REFUSED BY THE TABLE: nothing is written, and the dry run for them counts nothing either.
+ *   (kh) EVERY ADMINISTRATOR PROFILE THAT MAY SAVE A LOV (full, rektor, schemaläggare) takes everything a closed day
+ *        holds under its own row rules: the lessons with their cover decisions and request lines, lunch, rast and the
+ *        rastvakt decision; the question to colleagues is closed, and the vikarie and the colleague are told;
+ *   (ki) AN EXPEDITION AND A LÄSARE are refused, and nothing is taken;
+ *   (kj) A PUBLICATION AT THE SAME TIME LEAVES NO LESSON ON THE DAY, whichever of the two goes first: the lov waits
+ *        for a publication that has the lock, and a publication waits for the lov and then reads it.
  */
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
+import { Client } from 'pg';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
+import { CalendarService } from '../../src/calendar/calendar.service';
+import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { createPgAdapter } from '../../src/database/pool-config';
 import { PrismaService } from '../../src/database/prisma.service';
+import { NotificationDeliveryService } from '../../src/notifications/notification-delivery.service';
+import { NotificationsService } from '../../src/notifications/notifications.service';
+import { PublicationsService } from '../../src/publication/publications.service';
 import { SchoolBreaksService } from '../../src/resources/school-breaks.service';
+import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
+import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
 
 function requiredEnv(name: string): string {
   const value = process.env[name];
@@ -218,6 +232,166 @@ async function checks(owner: PrismaClient, api: PrismaService, slug: string): Pr
     assert.equal(written.status, 409);
     assert.deepEqual([dry.status, dry.message], [written.status, written.message]);
     assert.equal(await breakCount(), lovBefore);
+  });
+
+  // ---------------------------------------------------------------------------
+  // What a closed day holds, and who may close it.
+  // ---------------------------------------------------------------------------
+
+  const notices = new NotificationsService(api, new NotificationDeliveryService(api));
+  const telling = new SchoolBreaksService(api, notices);
+  /** The first Monday from `offset` days on: a pass is decided on its weekday. */
+  const monday = (offset: number): string => {
+    let iso = day(D, offset);
+    while (new Date(`${iso}T12:00:00Z`).getUTCDay() !== 1) iso = day(iso, 1);
+    return iso;
+  };
+  const profileAdmin = async (adminProfile: 'FULL' | 'REKTOR' | 'SCHEMALAGGARE' | 'EXPEDITION' | 'LASARE'): Promise<AuthenticatedUser> => {
+    const row = await owner.user.create({
+      data: { schoolId: s, authId: randomUUID(), role: 'SCHOOL_ADMIN', adminProfile, firstName: adminProfile, lastName: 'Probe', email: `${adminProfile.toLowerCase()}-p@${slug}.test` },
+    });
+    return { authId: row.authId, role: Role.SCHOOL_ADMIN, userId: row.id, schoolId: s, adminProfile };
+  };
+  const [absent, substitute, colleague] = [await person('TEACHER', 'franvarande'), await person('TEACHER', 'vikarie'), await person('TEACHER', 'kollega')];
+  const area = await owner.supervisionArea.create({ data: { schoolId: s, name: 'Gården' } });
+  const shift = await owner.supervisionShift.create({
+    data: { schoolId: s, academicYearId: year.id, areaId: area.id, userId: absent.id, dayOfWeek: 1, startTime: new Date('1970-01-01T10:00:00Z'), endTime: new Date('1970-01-01T10:20:00Z') },
+  });
+
+  /** A day with everything a lov takes: two lessons (one covered, one asked about), lunch, rast and a decided pass. */
+  const furnish = async (iso: string) => {
+    const absence = await owner.teacherAbsence.create({ data: { schoolId: s, userId: absent.id, startsAt: await local(iso, '00:00'), endsAt: await local(iso, '23:59') } });
+    const covered = await lesson(g7.id, iso);
+    const asked = await lesson(g7.id, iso);
+    await owner.calendarLessonTeacher.create({ data: { schoolId: s, calendarLessonId: covered.id, teacherId: substitute.id, role: 'SUBSTITUTE' } });
+    await owner.teacherAbsenceCover.create({
+      data: { schoolId: s, absenceId: absence.id, calendarLessonId: covered.id, absentTeacherId: absent.id, decision: 'SUBSTITUTE', substituteId: substitute.id, removedTeachers: [{ teacherId: absent.id, role: 'LEAD' }] },
+    });
+    const question = await owner.coverRequest.create({ data: { schoolId: s, expiresAt: new Date(Date.now() + 86_400_000) } });
+    await owner.coverRequestLesson.create({ data: { schoolId: s, requestId: question.id, absenceId: absence.id, calendarLessonId: asked.id } });
+    await owner.coverRequestRecipient.create({ data: { schoolId: s, requestId: question.id, userId: colleague.id } });
+    const meal = { schoolId: s, studentGroupId: g7.id, date: new Date(`${iso}T00:00:00Z`), startsAt: await local(iso, '11:00'), endsAt: await local(iso, '11:30') };
+    await owner.calendarLunch.create({ data: meal });
+    await owner.calendarRast.create({ data: { ...meal, name: 'Rast', startsAt: await local(iso, '10:00'), endsAt: await local(iso, '10:20') } });
+    await owner.supervisionCover.create({
+      data: {
+        schoolId: s, shiftId: shift.id, date: new Date(`${iso}T00:00:00Z`), areaId: area.id, startsAt: await local(iso, '10:00'), endsAt: await local(iso, '10:20'),
+        absenceId: absence.id, absentTeacherId: absent.id, decision: 'SUBSTITUTE', substituteId: substitute.id,
+      },
+    });
+    return { question, lessonIds: [covered.id, asked.id] };
+  };
+  const held = async (iso: string) => {
+    const date = new Date(`${iso}T00:00:00Z`);
+    const range = { schoolId: s, date };
+    return {
+      lessons: await owner.calendarLesson.count({ where: range }),
+      lunches: await owner.calendarLunch.count({ where: range }),
+      rasts: await owner.calendarRast.count({ where: range }),
+      passes: await owner.supervisionCover.count({ where: range }),
+    };
+  };
+  const told = async (userId: string) =>
+    (await owner.notification.findMany({ where: { userId }, select: { type: true }, orderBy: { type: 'asc' } })).map((row) => row.type);
+
+  await check('(kh) full, rektor and schemaläggare take everything a closed day holds, and tell the vikarie and the colleague', async () => {
+    for (const [index, adminProfile] of (['FULL', 'REKTOR', 'SCHEMALAGGARE'] as const).entries()) {
+      const iso = monday(60 + 7 * index);
+      const { question, lessonIds } = await furnish(iso);
+      await owner.notification.deleteMany({ where: { schoolId: s } });
+      assert.deepEqual(await held(iso), { lessons: 2, lunches: 1, rasts: 1, passes: 1 }, adminProfile);
+
+      const result = await telling.applyCalendar({ academicYearId: year.id, breaks: [{ name: `Dag ${adminProfile}`, startDate: iso, endDate: iso }] }, await profileAdmin(adminProfile));
+
+      assert.equal(result.removedCalendarLessons, 2, adminProfile);
+      assert.deepEqual(await held(iso), { lessons: 0, lunches: 0, rasts: 0, passes: 0 }, adminProfile);
+      assert.equal(await owner.teacherAbsenceCover.count({ where: { calendarLessonId: { in: lessonIds } } }), 0, adminProfile);
+      assert.equal(await owner.coverRequestLesson.count({ where: { requestId: question.id } }), 0, adminProfile);
+      assert.equal((await owner.coverRequest.findUniqueOrThrow({ where: { id: question.id } })).status, 'CLOSED', adminProfile);
+      assert.deepEqual(await told(substitute.id), ['LESSON_COVER_WITHDRAWN', 'SUPERVISION_COVER_WITHDRAWN'], adminProfile);
+      assert.deepEqual(await told(colleague.id), ['COVER_REQUEST_CLOSED'], adminProfile);
+    }
+  });
+
+  await check('(ki) an expedition and a läsare are refused, and nothing is taken', async () => {
+    const iso = monday(90);
+    await furnish(iso);
+    const lovBefore = await breakCount();
+    for (const adminProfile of ['EXPEDITION', 'LASARE'] as const) {
+      const caller = await profileAdmin(adminProfile);
+      const refusal = await rejection(() => telling.applyCalendar({ academicYearId: year.id, breaks: [{ name: adminProfile, startDate: iso, endDate: iso }] }, caller));
+      assert.ok(refusal.status === 403 || refusal.status === 409, `${adminProfile}: ${refusal.status} ${refusal.message}`);
+    }
+    assert.equal(await breakCount(), lovBefore);
+    assert.deepEqual(await held(iso), { lessons: 2, lunches: 1, rasts: 1, passes: 1 });
+  });
+
+  // ---------------------------------------------------------------------------
+  // A publication at the same time.
+  // ---------------------------------------------------------------------------
+
+  const quiet = { childrenToName: async () => new Map(), recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => 0 };
+  const realtime = { notifyMasterTimetableChanged: () => undefined, notifyCalendarChanged: () => undefined, notifyLessonsChanged: () => undefined };
+  const versions = new ScheduleVersionsService(api, quiet as never);
+  const publications = new PublicationsService(api, new CalendarService(api), new TimplanCoverageService(api), new StaffingLoadService(api), quiet as never, realtime as never, versions);
+  for (const dayOfWeek of [1, 2]) {
+    await owner.masterLesson.create({
+      data: { schoolId: s, academicYearId: year.id, subjectId: subject.id, studentGroupId: g9.id, dayOfWeek, startTime: new Date('1970-01-01T13:00:00Z'), endTime: new Date('1970-01-01T13:45:00Z') },
+    });
+  }
+  const onDay = (iso: string) => owner.calendarLesson.count({ where: { schoolId: s, studentGroupId: g9.id, date: new Date(`${iso}T00:00:00Z`) } });
+  /** Holds `table` against writes, runs `body` while it is held, and lets go. */
+  const holding = async (table: 'CalendarLessons' | 'SchoolBreaks', body: (locked: Client) => Promise<void>) => {
+    const client = new Client({ connectionString: requiredEnv('PROBE_OWNER_URL') });
+    await client.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`LOCK TABLE "${table}" IN SHARE MODE`);
+      await body(client);
+    } finally {
+      await client.query('ROLLBACK').catch(() => undefined);
+      await client.end();
+    }
+  };
+  /** Until somebody waits for a lock of this kind, as pg_locks says it at that moment. */
+  const waiting = async (client: Client, locktype: 'relation' | 'advisory') => {
+    for (let turn = 0; turn < 60; turn += 1) {
+      const { rows } = await client.query<{ n: number }>(`SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted AND locktype = $1`, [locktype]);
+      if (rows[0]!.n > 0) return;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error(`Nobody came to wait for a ${locktype} lock.`);
+  };
+
+  await check('(kj) a publication at the same time leaves no lesson on the day, whichever of the two goes first', async () => {
+    const first = monday(100);
+    const second = monday(110);
+    const publish = (from: string) => publications.legacyPublish({ academicYearId: year.id, fromDate: from, toDate: day(from, 4) }, asAdmin);
+    const close = (iso: string) => service.applyCalendar({ academicYearId: year.id, breaks: [{ name: `Stängt ${iso}`, startDate: iso, endDate: iso }] }, asAdmin);
+
+    // The publication first: it has the lock and has read no lov when it comes to write the lessons.
+    let publishing: Promise<unknown> | undefined;
+    let saving: ReturnType<typeof close> | undefined;
+    await holding('CalendarLessons', async (client) => {
+      publishing = publish(first);
+      await waiting(client, 'relation');
+      saving = close(day(first, 1));
+      await waiting(client, 'advisory');
+    });
+    await publishing;
+    assert.equal((await saving!).removedCalendarLessons, 1, 'the lov took what the publication had laid on the day');
+    assert.deepEqual([await onDay(first), await onDay(day(first, 1))], [1, 0]);
+
+    // The lov first: the publication waits for it, and then lays nothing on the day.
+    await holding('SchoolBreaks', async (client) => {
+      saving = close(day(second, 1));
+      await waiting(client, 'relation');
+      publishing = publish(second);
+      await waiting(client, 'advisory');
+    });
+    await publishing;
+    assert.equal((await saving!).removedCalendarLessons, 0);
+    assert.deepEqual([await onDay(second), await onDay(day(second, 1))], [1, 0]);
   });
 }
 
