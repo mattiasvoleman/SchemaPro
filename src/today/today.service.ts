@@ -7,6 +7,7 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import { schoolDayOf } from '../calendar/moved-from';
 import { errorTagOf } from '../class-teacher/class-teacher-publish';
 import { requireSchoolId } from '../common/utils/request-context';
+import { parseDateString } from '../common/utils/time';
 import { CoverService, type OpenOnDate } from '../cover/cover.service';
 import { PrismaService } from '../database/prisma.service';
 
@@ -18,6 +19,8 @@ export interface TodayView {
   cover: { today: OpenOnDate; next: (OpenOnDate & { date: string }) | null } | null;
   /** Lessons of today that have ended without a saved register (the list /admin/lessons filters on). */
   attendance: number | null;
+  /** Pupils with an absence reported for today. */
+  absences: number | null;
   /** Leave requests waiting, by who decides each now; consent: those nobody can decide yet, as a guardian has not answered. */
   leave: { admin: number; mentor: number; consent: number } | null;
   /** Bookings waiting for an administrator's answer. */
@@ -50,6 +53,7 @@ export class TodayService {
       date,
       cover: await this.part('cover', () => this.cover.openCounts(date, user)),
       attendance: await this.part('attendance', async () => (await this.prisma.queryWithRls(user, (db) => readLessonsWithoutAttendance(db, date))).length),
+      absences: await this.part('absences', () => this.absentPupils(schoolId, date, user)),
       leave: await this.part('leave', () => this.pendingLeave(schoolId, user)),
       bookings: await this.part('bookings', () => this.pendingBookings(schoolId, user)),
       // Who has not been invited is said to those who can invite them (Personal).
@@ -65,6 +69,14 @@ export class TodayService {
       this.logger.warn(`A part of today could not be read [part=${name}, error=${errorTagOf(error)}]`);
       return null;
     }
+  }
+
+  /** Pupils, not reports: two reports about one pupil are one pupil away. */
+  private async absentPupils(schoolId: string, date: string, user: AuthenticatedUser): Promise<number> {
+    const pupils = await this.prisma.queryWithRls(user, (db) =>
+      db.absenceReport.groupBy({ by: ['studentId'], where: { schoolId, date: parseDateString(date) } }),
+    );
+    return pupils.length;
   }
 
   private pendingLeave(schoolId: string, user: AuthenticatedUser): Promise<{ admin: number; mentor: number; consent: number }> {

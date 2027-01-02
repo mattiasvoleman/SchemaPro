@@ -192,7 +192,33 @@ export const readRoutes: GatewayRoute[] = [
     const rows = ABSENCE_REPORTS.filter(
       (row) => (!date || row.date === date) && (!studentId || row.studentId === studentId),
     ).sort((a, b) => (a.date < b.date ? 1 : -1));
-    return scoped(context, rows);
+    const answer = scoped(context, rows);
+    if (!Array.isArray(answer) || context.person?.persona !== "admin") return answer;
+    // The school is also told whom each report is about and who made it, and which it may take back.
+    return answer.map((row) => {
+      const pupil = byId(STUDENT_LIST, row.studentId);
+      const reporter = byId(ALL_PEOPLE, row.reportedById ?? "");
+      return {
+        ...row,
+        removable: row.date >= TODAY,
+        ...(pupil
+          ? {
+              pupil: {
+                firstName: pupil.firstName,
+                lastName: pupil.lastName,
+                className: Object.values(GROUPS).find((group) => group.id === pupil.studentGroupId)?.name ?? null,
+                protectedIdentity: false,
+              },
+            }
+          : {}),
+        reporter:
+          reporter?.role === "GUARDIAN" || reporter?.role === "STUDENT"
+            ? { kind: reporter.role === "GUARDIAN" ? ("GUARDIAN" as const) : ("PUPIL" as const), name: null }
+            : reporter
+              ? { kind: "SCHOOL" as const, name: `${reporter.firstName} ${reporter.lastName}` }
+              : { kind: "UNKNOWN" as const, name: null },
+      };
+    });
   }),
 
 

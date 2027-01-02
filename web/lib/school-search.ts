@@ -13,6 +13,8 @@ export interface SearchedPerson {
   teaches: boolean;
   classId: string | null;
   className: string | null;
+  /** Skyddad identitet. */
+  protectedIdentity?: true;
 }
 
 export interface SearchView {

@@ -132,6 +132,9 @@
         - link "Dagsplanering":
           - /url: /sv/admin/lessons
       - listitem:
+        - link "Frånvaroanmälda":
+          - /url: /sv/admin/absence-reports
+      - listitem:
         - link "Lärarfrånvaro":
           - /url: /sv/admin/teacher-absence
       - listitem:

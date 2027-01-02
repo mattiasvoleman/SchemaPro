@@ -6,12 +6,14 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import type { Prisma } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 import { Role } from '../auth/enums/role.enum';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../database/prisma.service';
 import { requireUserId } from '../common/utils/request-context';
 import { parseTimeString } from '../common/utils/time';
+import { recordRead } from '../access-log/access-log';
+import { coveredBy } from '../attendance/attendance.service';
 import { parseUtcDate, toDateString } from '../calendar/publish-days';
 import { readSchoolDayBasis, schoolDaysOf } from './school-days';
 import type { CreateAbsenceReportDto, CreateGuardianLinkDto } from './dto/family.dto';
@@ -156,7 +158,10 @@ export class FamilyService {
       if (user.role !== Role.SCHOOL_ADMIN && parseUtcDate(dto.date) < (await schoolToday(tx, schoolId))) {
         throw new BadRequestException({ message: 'That day has passed: contact the school to report it.', code: ABSENCE_REPORT_PAST });
       }
-      if (several) return this.createForSchoolDays(tx, schoolId, reportedById, dto, until);
+      if (several) {
+        const answer = await this.createForSchoolDays(tx, schoolId, reportedById, dto, until);
+        return this.forTheSchool(tx, user, schoolId, answer, [...answer.dates, ...answer.alreadyReported], dto);
+      }
 
       const report = await tx.absenceReport.create({
         data: {
@@ -172,8 +177,35 @@ export class FamilyService {
         select: { id: true, studentId: true, date: true },
       });
       this.logger.log(`Absence reported [report=${report.id}]`);
-      return report;
+      return this.forTheSchool(tx, user, schoolId, report, [dto.date], dto);
     });
+  }
+
+  /**
+   * What the school is told besides, and nobody else: how many lessons of the reported days the register already holds
+   * the pupil as ABSENT for, within the report's time. A report changes no saved mark, so the one taking the call is told.
+   */
+  private async forTheSchool<T extends { studentId: string }>(
+    tx: PrismaClient,
+    user: AuthenticatedUser,
+    schoolId: string,
+    answer: T,
+    days: readonly string[],
+    dto: CreateAbsenceReportDto,
+  ): Promise<T & { registeredAbsent?: number }> {
+    if (user.role !== Role.SCHOOL_ADMIN) return answer;
+    const marks = await tx.attendanceRecord.findMany({
+      where: { studentId: answer.studentId, status: 'ABSENT', calendarLesson: { schoolId, date: { in: days.map(parseUtcDate) }, status: { not: 'CANCELLED' } } },
+      select: { calendarLesson: { select: { date: true, startsAt: true, endsAt: true, school: { select: { timezone: true } } } } },
+    });
+    const span = {
+      studentId: answer.studentId,
+      startTime: dto.startTime ? parseTimeString(dto.startTime) : null,
+      endTime: dto.endTime ? parseTimeString(dto.endTime) : null,
+    };
+    const registeredAbsent = marks.filter((mark) => coveredBy([span], mark.calendarLesson).has(answer.studentId)).length;
+    await recordRead(tx, 'ATTENDANCE', marks.length > 0 ? [answer.studentId] : [], user.channel);
+    return { ...answer, registeredAbsent };
   }
 
   /**

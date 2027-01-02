@@ -124,6 +124,23 @@ describe("I dag", () => {
     expect(rows()).toHaveLength(3);
   });
 
+  it("counts the pupils reported absent, with the list of them, and has no row for none", async () => {
+    const { unmount } = renderBlock({ absences: 12 });
+    expect(await screen.findByText(sv.dashboard.todayAbsences)).toBeInTheDocument();
+    expect(links(sv.dashboard.todayAbsences)).toEqual([["12 elever", "/admin/absence-reports"]]);
+    unmount();
+
+    renderBlock({ absences: 0 });
+    expect(await screen.findByText(sv.dashboard.todayNothing)).toBeInTheDocument();
+    expect(screen.queryByText(sv.dashboard.todayAbsences)).not.toBeInTheDocument();
+  });
+
+  it("says — where the reported absences could not be read", async () => {
+    renderBlock({ absences: null });
+    expect(await screen.findByText(sv.dashboard.todayAbsences)).toBeInTheDocument();
+    expect(within(row(sv.dashboard.todayAbsences)).getByText("—")).toBeInTheDocument();
+  });
+
   it("says how many leave requests wait for a guardian, apart from rektor's and the mentors'", async () => {
     renderBlock({ leave: { admin: 1, mentor: 0, consent: 2 } });
     expect(await screen.findByText(sv.dashboard.todayLeave)).toBeInTheDocument();

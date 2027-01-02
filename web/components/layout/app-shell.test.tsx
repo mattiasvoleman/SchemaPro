@@ -324,6 +324,7 @@ describe("AppShell navigation", () => {
       "nav.crisis",
       "nav.schoolDay",
       "nav.dayPlanner",
+      "nav.absenceReports",
       "nav.teacherAbsence",
       "nav.coverBoard",
       "nav.cancellations",
