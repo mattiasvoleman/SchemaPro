@@ -7,7 +7,10 @@
  *   gu2  after a real activation the ones listed at the year that ended are its graduates, less the one placed in a class
  *        again; not the one whose class was not rolled over, and not the one taken out of a class in the middle of the year;
  *   gu3  ending them with the läsår's last day is refused for a pupil added after it, takes the others off the list, counts
- *        their time to the midnight after it, and leaves the guardian's account as it was.
+ *        their time to the midnight after it, and leaves the guardian's account as it was;
+ *   gu4  one läsår's list is asked for alone; `onlyStillLeft` refuses one already ended, one with a class and one with a
+ *        planned start; ending one leaves the period they came back from as it was, and a second ending with another day
+ *        writes nothing.
  *
  * Imported by prisma-adapter-probe.ts, which hands in its `check`.
  */
@@ -168,6 +171,46 @@ export async function leftSchoolChecks(owner: Client, api: PrismaService, marker
         [guardian.id],
       );
       assert.deepEqual(kept, { active: true, linked: 1 });
+    });
+
+    await check('(gu4) one läsår is asked for alone, anybody who has changed is refused, and a period already closed keeps its days', async () => {
+      assert.deepEqual((await users.leftSchool(admin, earlier.id)).years.map((year) => year.studentIds), [[before.id]]);
+      assert.deepEqual((await users.leftSchool(admin, ended.id)).years, []);
+
+      await owner.query(`UPDATE "Users" SET "createdAt" = $2::date WHERE id = $1`, [before.id, earlier.start]);
+      await owner.query(
+        `INSERT INTO "UserDeactivations" ("schoolId", "userId", "startsAt", "endsAt") VALUES ($1, $2, $3::date, $4::date)`,
+        [s, before.id, await day(-200), await day(-190)],
+      );
+      await owner.query(
+        `INSERT INTO "PupilChanges" ("schoolId", "studentId", kind, date, "studentGroupId", "updatedAt") VALUES ($1, $2, 'START', $3::date, $4, now())`,
+        [s, unplaced.id, await day(45), again],
+      );
+      const end = (ids: string[], leftOn: string, dryRun: boolean) =>
+        users.bulkUpdateStudents({ ids, changes: { isActive: false, leftOn }, onlyStillLeft: true, dryRun }, admin);
+      const asked = await end([leaver.id, repeater.id, unplaced.id, before.id], ended.end, true);
+      assert.deepEqual(asked.done, [before.id]);
+      assert.deepEqual(
+        asked.refused.map((row) => [row.id, row.code]).sort(),
+        [leaver.id, repeater.id, unplaced.id].sort().map((refused) => [refused, 'USER_NO_LONGER_LEFT']),
+      );
+
+      const periods = () =>
+        rows<{ d: string; closed: boolean }>(
+          `SELECT (("startsAt" AT TIME ZONE 'Europe/Stockholm')::date)::text AS d, "endsAt" IS NOT NULL AS closed
+             FROM "UserDeactivations" WHERE "userId" = $1 ORDER BY "startsAt"`,
+          [before.id],
+        );
+      assert.equal((await end([before.id], ended.end, false)).applied, true);
+      const written = [
+        { d: await day(-200), closed: true },
+        { d: await day(-19), closed: false },
+      ];
+      assert.deepEqual(await periods(), written);
+
+      const second = await end([before.id], await day(-5), false);
+      assert.deepEqual([second.applied, second.refused.map((row) => row.code)], [false, ['USER_NO_LONGER_LEFT']]);
+      assert.deepEqual(await periods(), written);
     });
   } finally {
     await owner.query('ROLLBACK').catch(() => undefined);

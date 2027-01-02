@@ -4,14 +4,14 @@
 //
 // An activation leaves its graduates active, in no class, with their accounts. Somebody with Personal ends them here,
 // with the last school day: right after the activation (the dialog on Läsår) or later from Personer. Which pupils those
-// are is the gateway's (GET /users/students/left-school, recorded in the läslogg as a read of them); the names come
-// from the register the page already holds. The day is dry-run over every batch first, so that a pupil it cannot be
-// set for is named before anything is ended.
-//
-// A läsår whose last day has not come (the next one activated early) has nobody to end yet: its pupils still go to
-// school. The step after the activation says the day and nothing else, and Personer shows no button for it.
+// are is, right after an activation, the activation's own graduates; later, the gateway's (GET
+// /users/students/left-school, one läsår at a time, recorded in the läslogg as a read of them). The names come from the
+// register the page already holds. The day is dry-run over every batch first, so that a pupil it cannot be set for is
+// named before anything is ended, and every call says `onlyStillLeft`: a list may be minutes old, and the gateway
+// refuses anybody who has been ended or given a class or a planned start since. The dialog cannot be closed while the
+// ending runs, so that what stopped it is read.
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
@@ -54,42 +54,66 @@ interface LeftSchoolCount {
 const batches = (ids: string[]): string[][] =>
   Array.from({ length: Math.ceil(ids.length / BATCH) }, (_, index) => ids.slice(index * BATCH, (index + 1) * BATCH));
 
+/** The läsår a step ends the graduates of: the one before the activated one. */
+export interface EndedYear {
+  id: string;
+  name: string;
+  endDate: string;
+}
+
 interface Check {
   refused: BulkRefusal[];
   plannedChanges: number;
+  fromRegister: number;
 }
 
-const endBody = (ids: string[], leftOn: string, dryRun: boolean) => ({ ids, changes: { isActive: false, leftOn }, dryRun });
+const endBody = (ids: string[], leftOn: string, dryRun: boolean) => ({
+  ids,
+  changes: { isActive: false, leftOn },
+  onlyStillLeft: true,
+  dryRun,
+});
 
 /** The dry run of the whole selection: every batch asked before any pupil is ended. */
 async function checkDay(ids: string[], leftOn: string): Promise<Check> {
-  const check: Check = { refused: [], plannedChanges: 0 };
+  const check: Check = { refused: [], plannedChanges: 0, fromRegister: 0 };
   for (const batch of batches(ids)) {
-    const result = await api.post<BulkResult<{ plannedChanges?: number }>>(UPDATE, endBody(batch, leftOn, true));
+    const result = await api.post<BulkResult<{ plannedChanges?: number; fromRegister?: number }>>(UPDATE, endBody(batch, leftOn, true));
     check.refused.push(...result.refused);
     check.plannedChanges += result.consequences?.plannedChanges ?? 0;
+    check.fromRegister += result.consequences?.fromRegister ?? 0;
   }
   return check;
 }
 
 const todayInSweden = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" });
 
+/** The names of the register. Nobody is ended whose name it does not give. */
+function useNames() {
+  const { data: people, error } = usePeople();
+  const byId = useMemo(() => new Map((people ?? []).map((person) => [person.id, `${person.firstName} ${person.lastName}`])), [people]);
+  const nameOf = useCallback((id: string) => byId.get(id) ?? "…", [byId]);
+  return { nameOf, named: (ids: string[]) => ids.every((id) => byId.has(id)), failure: error };
+}
+
 /** One läsår's pupils, the day and the button. */
 export function EndLeftPupils({
   year,
-  nameOf,
   onEnded,
+  onBusy,
 }: {
   year: LeftSchoolYear;
-  nameOf: (id: string) => string;
   /** Every chosen pupil was ended. */
   onEnded: () => void;
+  /** The ending runs, or has stopped. */
+  onBusy: (busy: boolean) => void;
 }) {
   const t = useTranslations("leftSchool");
   const tBulk = useTranslations("bulk");
   const tCommon = useTranslations("common");
   const locale = useLocale();
   const queryClient = useQueryClient();
+  const { nameOf, named, failure } = useNames();
   const today = todayInSweden();
   const [day, setDay] = useState(year.endDate);
   const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
@@ -115,6 +139,7 @@ export function EndLeftPupils({
     const date = (value: unknown) => formatDay(String(value ?? ""), locale);
     if (row.code === "USER_LEFT_ON_BEFORE_START") return t("addedAfter", { date: date(row.params?.added) });
     if (row.code === "USER_LEFT_ON_BEFORE_RETURN") return t("returnedAfter", { date: date(row.params?.returned) });
+    if (row.code === "USER_NO_LONGER_LEFT") return t("noLongerLeft");
     return row.message;
   };
 
@@ -127,6 +152,7 @@ export function EndLeftPupils({
 
   const end = async () => {
     setSaving(true);
+    onBusy(true);
     setStopped(null);
     const total = chosen.length;
     let ended = 0;
@@ -149,6 +175,7 @@ export function EndLeftPupils({
       void queryClient.invalidateQueries({ queryKey: [key] });
     }
     setSaving(false);
+    onBusy(false);
     if (why === null) {
       toast.success(t("ended", { count: ended }));
       onEnded();
@@ -176,6 +203,7 @@ export function EndLeftPupils({
               : null}
       </p>
       {check.isError ? <Notice tone="destructive">{apiErrorText(check.error, tCommon)}</Notice> : null}
+      {failure ? <Notice tone="destructive">{apiErrorText(failure, tCommon)}</Notice> : null}
 
       <fieldset disabled={saving}>
         <legend className="sr-only">{t("pupils", { name: year.name })}</legend>
@@ -208,7 +236,7 @@ export function EndLeftPupils({
       </fieldset>
 
       <p className="text-muted-foreground">{t("guardians")}</p>
-      {year.registerIds.length > 0 ? <p className="text-muted-foreground">{t("register")}</p> : null}
+      {year.registerIds.length > 0 || (check.data?.fromRegister ?? 0) > 0 ? <p className="text-muted-foreground">{t("register")}</p> : null}
       {check.data && check.data.plannedChanges > 0 ? (
         <Notice tone="warning" role={null}>
           {tBulk("plannedRemoved", { count: check.data.plannedChanges })}
@@ -218,7 +246,7 @@ export function EndLeftPupils({
 
       <Button
         onClick={() => void end()}
-        disabled={saving || day === "" || check.isFetching || !check.data || chosen.length === 0}
+        disabled={saving || day === "" || check.isFetching || !check.data || chosen.length === 0 || !named(chosen)}
         data-writes="PERSONAL"
       >
         {saving ? tCommon("saving") : t("end", { count: chosen.length })}
@@ -227,74 +255,56 @@ export function EndLeftPupils({
   );
 }
 
-const useNames = () => {
-  const { data: people } = usePeople();
-  return useMemo(() => {
-    const byId = new Map((people ?? []).map((person) => [person.id, `${person.firstName} ${person.lastName}`]));
-    return (id: string) => byId.get(id) ?? "…";
-  }, [people]);
-};
-
-const useLeftSchool = () =>
-  useQuery({ queryKey: ["leftSchool"], retry: false, queryFn: () => api.get<{ years: LeftSchoolYear[] }>(LIST) });
-
-function YearSections({
-  data,
-  onEnded,
-}: {
-  data: LeftSchoolYear[];
-  onEnded: (yearId: string) => void;
-}) {
-  const t = useTranslations("leftSchool");
-  const locale = useLocale();
-  const nameOf = useNames();
-  const today = todayInSweden();
-  return (
-    <>
-      {data.map((year) => (
-        <section key={year.academicYearId} aria-label={t("heading", { name: year.name })} className="space-y-2">
-          {data.length > 1 ? <h3 className="text-sm font-semibold">{t("heading", { name: year.name })}</h3> : null}
-          {year.endDate > today ? (
-            <p className="text-sm">{t("notYet", { name: year.name, date: formatDay(year.endDate, locale) })}</p>
-          ) : (
-            <EndLeftPupils year={year} nameOf={nameOf} onEnded={() => onEnded(year.academicYearId)} />
-          )}
-        </section>
-      ))}
-    </>
-  );
-}
-
 /**
  * The step after an activation: the graduates of this one, for somebody who may end them, and a sentence for anybody
  * else. `onDone` closes the dialog once every pupil chosen is ended.
  */
-export function LeftAfterActivation({ studentIds, onDone }: { studentIds: string[]; onDone: () => void }) {
+export function LeftAfterActivation({
+  studentIds,
+  ended,
+  onDone,
+  onBusy,
+}: {
+  studentIds: string[];
+  ended: EndedYear;
+  onDone: () => void;
+  onBusy: (busy: boolean) => void;
+}) {
   const t = useTranslations("leftSchool");
   const { profile } = useProfile();
   if (!profileWrites(profile.adminProfile ?? "FULL", "PERSONAL")) {
     return <p className="text-sm">{t("othersEnd", { count: studentIds.length })}</p>;
   }
-  return <EndGraduates studentIds={studentIds} onDone={onDone} />;
+  return <EndGraduates studentIds={studentIds} ended={ended} onDone={onDone} onBusy={onBusy} />;
 }
 
-function EndGraduates({ studentIds, onDone }: { studentIds: string[]; onDone: () => void }) {
+/**
+ * The activation's own graduates who are still active, whatever their class history says: a pupil put in a class after
+ * the läsår's last day has no day in it there, and is not in the gateway's list.
+ */
+function EndGraduates({
+  studentIds,
+  ended,
+  onDone,
+  onBusy,
+}: {
+  studentIds: string[];
+  ended: EndedYear;
+  onDone: () => void;
+  onBusy: (busy: boolean) => void;
+}) {
   const t = useTranslations("leftSchool");
   const tCommon = useTranslations("common");
-  const read = useLeftSchool();
-  if (read.isLoading) return <Skeleton className="h-32 w-full" />;
-  if (read.isError) return <Notice tone="destructive">{apiErrorText(read.error, tCommon)}</Notice>;
-  const theirs = new Set(studentIds);
-  const years = (read.data?.years ?? [])
-    .map((year) => ({
-      ...year,
-      studentIds: year.studentIds.filter((id) => theirs.has(id)),
-      registerIds: year.registerIds.filter((id) => theirs.has(id)),
-    }))
-    .filter((year) => year.studentIds.length > 0);
-  if (years.length === 0) return <p className="text-sm">{t("none")}</p>;
-  // The dialog closes with the last of them; another läsår's section stays.
-  return <YearSections data={years} onEnded={() => (years.length === 1 ? onDone() : undefined)} />;
+  const people = usePeople();
+  const left = useMemo(() => {
+    const theirs = new Set(studentIds);
+    return (people.data ?? []).filter((person) => theirs.has(person.id) && person.isActive).map((person) => person.id);
+  }, [people.data, studentIds]);
+  if (people.isLoading) return <Skeleton className="h-32 w-full" />;
+  if (people.isError) return <Notice tone="destructive">{apiErrorText(people.error, tCommon)}</Notice>;
+  if (left.length === 0) return <p className="text-sm">{t("none")}</p>;
+  const year = { academicYearId: ended.id, name: ended.name, endDate: ended.endDate, studentIds: left, registerIds: [] };
+  return <EndLeftPupils year={year} onEnded={onDone} onBusy={onBusy} />;
 }
 
 /** On Personer: a button for each ended läsår with pupils who left and are not ended. Reads counts only until one is pressed. */
@@ -302,13 +312,13 @@ export function LeftSchoolSelection() {
   const t = useTranslations("leftSchool");
   const tCommon = useTranslations("common");
   const [open, setOpen] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const counts = useQuery({
     queryKey: ["leftSchoolCounts"],
     retry: false,
     queryFn: () => api.get<{ years: LeftSchoolCount[] }>(`${LIST}/counts`),
   });
-  const today = todayInSweden();
-  const years = (counts.data?.years ?? []).filter((year) => year.endDate <= today);
+  const years = counts.data?.years ?? [];
   const shown = years.find((year) => year.academicYearId === open);
   if (years.length === 0 && open === null) return null;
   return (
@@ -319,15 +329,24 @@ export function LeftSchoolSelection() {
           {t("select", { name: year.name, count: year.count })}
         </Button>
       ))}
-      <Dialog open={open !== null} onOpenChange={(next) => (next ? undefined : setOpen(null))}>
-        <DialogContent className="max-w-lg">
+      <Dialog open={open !== null} onOpenChange={(next) => (next || busy ? undefined : setOpen(null))}>
+        <DialogContent
+          className="max-w-lg"
+          closeDisabled={busy}
+          onEscapeKeyDown={(event) => {
+            if (busy) event.preventDefault();
+          }}
+          onInteractOutside={(event) => {
+            if (busy) event.preventDefault();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>{t("heading", { name: shown?.name ?? "" })}</DialogTitle>
             <DialogDescription>{t("intro")}</DialogDescription>
           </DialogHeader>
-          {open !== null ? <SelectedYear yearId={open} onDone={() => setOpen(null)} /> : null}
+          {open !== null ? <SelectedYear yearId={open} onDone={() => setOpen(null)} onBusy={setBusy} /> : null}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setOpen(null)}>
+            <Button variant="outline" onClick={() => setOpen(null)} disabled={busy}>
               {tCommon("close")}
             </Button>
           </DialogFooter>
@@ -337,13 +356,18 @@ export function LeftSchoolSelection() {
   );
 }
 
-function SelectedYear({ yearId, onDone }: { yearId: string; onDone: () => void }) {
+/** One läsår's list, asked for alone: the läslogg names the pupils the dialog shows. */
+function SelectedYear({ yearId, onDone, onBusy }: { yearId: string; onDone: () => void; onBusy: (busy: boolean) => void }) {
   const t = useTranslations("leftSchool");
   const tCommon = useTranslations("common");
-  const read = useLeftSchool();
+  const read = useQuery({
+    queryKey: ["leftSchool", yearId],
+    retry: false,
+    queryFn: () => api.get<{ years: LeftSchoolYear[] }>(`${LIST}?academicYearId=${yearId}`),
+  });
   if (read.isLoading) return <Skeleton className="h-32 w-full" />;
   if (read.isError) return <Notice tone="destructive">{apiErrorText(read.error, tCommon)}</Notice>;
-  const years = (read.data?.years ?? []).filter((year) => year.academicYearId === yearId);
-  if (years.length === 0) return <p className="text-sm">{t("none")}</p>;
-  return <YearSections data={years} onEnded={onDone} />;
+  const year = read.data?.years.find((row) => row.academicYearId === yearId);
+  if (!year) return <p className="text-sm">{t("none")}</p>;
+  return <EndLeftPupils key={year.academicYearId} year={year} onEnded={onDone} onBusy={onBusy} />;
 }

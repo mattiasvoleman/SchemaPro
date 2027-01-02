@@ -1501,7 +1501,6 @@
     "heading": "Left in {name}",
     "intro": "Pupils who left school and are still active. End them with their last day at school.",
     "notEnded": "Left school, not ended:",
-    "notYet": "The school year {name} ends on {date}. From that day the pupils are ended under People.",
     "select": "Left in {name} ({count})",
     "lastDay": "Last day at school",
     "lastDayHint": "Filled in with the last day of {name}. The pupils' time counts up to and including it.",
@@ -1512,12 +1511,13 @@
     "pupils": "Pupils who left in {name}",
     "addedAfter": "Added to Rastra on {date}, after the chosen day.",
     "returnedAfter": "Made active again on {date}, after the chosen day.",
+    "noLongerLeft": "Is already ended, has been given a class or has a planned start.",
     "guardians": "The guardians' accounts are not changed.",
     "register": "Pupils from the school register are ended here like the others. The sync does not make them active again, and while the register keeps them they stay in the sync's list as ended in Rastra.",
     "end": "{count, plural, one {End # pupil} other {End # pupils}}",
     "ended": "{count, plural, one {# pupil is ended.} other {# pupils are ended.}}",
     "stopped": "{done} of {count} were ended. Press again for the rest. {reason}",
-    "none": "All of them are ended.",
+    "none": "Nobody is left to end.",
     "othersEnd": "{count, plural, one {# pupil left school. Whoever manages People ends them.} other {# pupils left school. Whoever manages People ends them.}}"
   },
   "pupilChanges": {

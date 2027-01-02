@@ -49,10 +49,10 @@ vi.mock("@/lib/queries", () => ({
   }),
   usePeople: () => ({
     data: [
-      { id: "p-1", firstName: "Ada", lastName: "Berg" },
-      { id: "p-2", firstName: "Bea", lastName: "Ek" },
-      { id: "p-3", firstName: "Cid", lastName: "Falk" },
-      { id: "p-4", firstName: "Dan", lastName: "Gran" },
+      { id: "p-1", firstName: "Ada", lastName: "Berg", isActive: true },
+      { id: "p-2", firstName: "Bea", lastName: "Ek", isActive: true },
+      { id: "p-3", firstName: "Cid", lastName: "Falk", isActive: true },
+      { id: "p-4", firstName: "Dan", lastName: "Gran", isActive: true },
     ],
   }),
 }));
@@ -242,29 +242,56 @@ describe("YearsPage", () => {
       if (path === "/api/v1/users/students/bulk-update") return { applied: !body!.dryRun, dryRun: body!.dryRun, done: body!.ids, refused: [] };
       return graduatedResult;
     });
-    get.mockResolvedValue({
-      years: [
-        { academicYearId: "y26", name: "2026/27", endDate: "2026-06-12", studentIds: ["p-3", "p-4"], registerIds: [] },
-      ],
-    });
     const user = userEvent.setup();
     const step = await activate(user);
 
-    // The graduates of this activation alone: p-4 was left unplaced, and is read with another year's.
+    // The graduates of this activation alone, by the activation's own ids: p-4 was left unplaced.
     expect(await within(step).findByRole("checkbox", { name: "Cid Falk" })).toBeChecked();
     expect(within(step).queryByRole("checkbox", { name: "Dan Gran" })).toBeNull();
-    expect(get).toHaveBeenCalledWith("/api/v1/users/students/left-school");
+    // The step reads no list of its own, so it adds nothing to the läslogg.
+    expect(get).not.toHaveBeenCalled();
+    // The läsår the activated one was rolled from: its last day is filled in.
+    expect(within(step).getByRole("textbox", { name: "Sista skoldag" })).toHaveValue("2027-06-11");
     await user.click(await within(step).findByRole("button", { name: "Avsluta 1 elev" }));
 
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith("/api/v1/users/students/bulk-update", {
         ids: ["p-3"],
-        changes: { isActive: false, leftOn: "2026-06-12" },
+        changes: { isActive: false, leftOn: "2027-06-11" },
+        onlyStillLeft: true,
         dryRun: false,
       }),
     );
     expect(toast.success).toHaveBeenCalledWith("1 elev är avslutad.");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("closes after an activation that graduated nobody, with no step (D5)", async () => {
+    signedIn.adminProfile = "FULL";
+    post.mockImplementation(async (path: string) => (path.endsWith("/preview") ? plan() : { ...graduatedResult, graduated: 0 }));
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(within(rowOf("2027/28")).getByRole("button", { name: "Aktivera" }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText("2 elever");
+    await user.click(within(dialog).getByRole("button", { name: "Aktivera 2027/28" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("cannot be closed while the graduates are being ended (D5)", async () => {
+    signedIn.adminProfile = "FULL";
+    post.mockImplementation((path: string, body?: { dryRun?: boolean; ids?: string[] }) => {
+      if (path.endsWith("/preview")) return Promise.resolve(plan());
+      if (path !== "/api/v1/users/students/bulk-update") return Promise.resolve(graduatedResult);
+      if (body!.dryRun) return Promise.resolve({ applied: false, dryRun: true, done: body!.ids, refused: [] });
+      return new Promise(() => undefined);
+    });
+    const user = userEvent.setup();
+    const step = await activate(user);
+    await user.click(await within(step).findByRole("button", { name: "Avsluta 1 elev" }));
+    await waitFor(() => expect(within(step).getByRole("button", { name: "Inte nu" })).toBeDisabled());
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { name: "Avsluta de som gick ut" })).toBeInTheDocument();
   });
 
   it("only says how many graduated to somebody who may not end them (D5)", async () => {

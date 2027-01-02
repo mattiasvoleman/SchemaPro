@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import sv from "@/messages/sv.json";
 import { api } from "@/lib/api";
 import { LeftAfterActivation, LeftSchoolSelection } from "./left-school";
@@ -20,7 +20,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
 const get = api.get as unknown as Mock;
 const post = api.post as unknown as Mock;
 
-const state = vi.hoisted(() => ({ people: [] as { id: string; firstName: string; lastName: string }[] }));
+const state = vi.hoisted(() => ({ people: [] as { id: string; firstName: string; lastName: string; isActive: boolean }[] }));
 vi.mock("@/lib/queries", () => ({ usePeople: () => ({ data: state.people }) }));
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
@@ -34,12 +34,15 @@ const END = "2026-06-12";
 interface Body {
   ids: string[];
   changes: { isActive: boolean; leftOn: string };
+  onlyStillLeft: boolean;
   dryRun: boolean;
 }
 
+const ENDED = { id: "y25", name: "2025/26", endDate: END };
+
 /** The read the gateway answers, as `ids` of one läsår. */
 const serve = (ids: string[], registerIds: string[] = []) => {
-  state.people = ids.map((id, index) => ({ id, firstName: `Elev${String(index).padStart(3, "0")}`, lastName: "Berg" }));
+  state.people = ids.map((id, index) => ({ id, firstName: `Elev${String(index).padStart(3, "0")}`, lastName: "Berg", isActive: true }));
   get.mockImplementation(async (path: string) => {
     const year = { academicYearId: "y25", name: "2025/26", endDate: END };
     if (path === `${LIST}/counts`) return { years: ids.length ? [{ ...year, count: ids.length }] : [] };
@@ -95,7 +98,8 @@ describe("LeftSchoolSelection", () => {
     await user.click(screen.getByRole("button", { name: "Gick ut 2025/26 (2)" }));
     const dialog = await screen.findByRole("dialog");
     expect(await within(dialog).findByRole("checkbox", { name: "Elev000 Berg" })).toBeChecked();
-    expect(get).toHaveBeenCalledWith(LIST);
+    // One läsår's list, so that the läslogg names the pupils the dialog shows.
+    expect(get).toHaveBeenCalledWith(`${LIST}?academicYearId=y25`);
   });
 
   it("fills in the läsår's last day, asks a dry run, and unticks whom the day cannot be set for", async () => {
@@ -120,11 +124,11 @@ describe("LeftSchoolSelection", () => {
     expect(within(dialog).getByRole("status")).toHaveTextContent("1 elev kan inte avslutas med den dagen.");
     expect(within(dialog).getByText(/Vårdnadshavarnas konton ändras inte/)).toBeInTheDocument();
     expect(within(dialog).getByText(/Elever från elevregistret/)).toBeInTheDocument();
-    expect(post).toHaveBeenCalledWith(UPDATE, { ids: ["a", "b"], changes: { isActive: false, leftOn: END }, dryRun: true });
+    expect(post).toHaveBeenCalledWith(UPDATE, { ids: ["a", "b"], changes: { isActive: false, leftOn: END }, onlyStillLeft: true, dryRun: true });
 
     await user.click(within(dialog).getByRole("button", { name: "Avsluta 1 elev" }));
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith(UPDATE, { ids: ["b"], changes: { isActive: false, leftOn: END }, dryRun: false }),
+      expect(post).toHaveBeenCalledWith(UPDATE, { ids: ["b"], changes: { isActive: false, leftOn: END }, onlyStillLeft: true, dryRun: false }),
     );
     expect(toast.success).toHaveBeenCalledWith("1 elev är avslutad.");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -144,11 +148,11 @@ describe("LeftSchoolSelection", () => {
 
     await user.type(day, "2026-06-05");
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith(UPDATE, { ids: ["a", "b"], changes: { isActive: false, leftOn: "2026-06-05" }, dryRun: true }),
+      expect(post).toHaveBeenCalledWith(UPDATE, { ids: ["a", "b"], changes: { isActive: false, leftOn: "2026-06-05" }, onlyStillLeft: true, dryRun: true }),
     );
     await user.click(await within(dialog).findByRole("button", { name: "Avsluta 1 elev" }));
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith(UPDATE, { ids: ["a"], changes: { isActive: false, leftOn: "2026-06-05" }, dryRun: false }),
+      expect(post).toHaveBeenCalledWith(UPDATE, { ids: ["a"], changes: { isActive: false, leftOn: "2026-06-05" }, onlyStillLeft: true, dryRun: false }),
     );
   });
 
@@ -180,50 +184,137 @@ describe("LeftSchoolSelection", () => {
   });
 });
 
-/** The next läsår can be activated before this one has had its last day: nobody is ended while they still go to school. */
-describe("a läsår that has not had its last day", () => {
-  const at = (day: string) => vi.setSystemTime(new Date(`${day}T10:00:00Z`));
+const dialogWith = async (ids: string[] = ["a", "b"]) => {
+  serve(ids);
+  const user = userEvent.setup();
+  const dialog = await open(user);
+  await within(dialog).findByRole("checkbox", { name: "Elev000 Berg" });
+  return { user, dialog };
+};
 
+describe("ending from a list that may be old", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.useFakeTimers({ toFake: ["Date"] });
     post.mockImplementation(writesAll);
   });
-  afterEach(() => vi.useRealTimers());
 
-  it("has no button on Personer until the day, and one on it", async () => {
+  const changed = { id: "a", code: "USER_NO_LONGER_LEFT", message: "x" };
+  const reason = /Är redan avslutad, har fått en klass eller har en planerad start\./;
+
+  it("unticks whom the gateway says has changed, with why", async () => {
+    post.mockImplementation(async (path: string, body: Body) =>
+      body.dryRun ? { applied: false, dryRun: true, done: ["b"], refused: [changed] } : writesAll(path, body),
+    );
+    const { dialog } = await dialogWith();
+    const refused = within(dialog).getByRole("checkbox", { name: "Elev000 Berg" });
+    await waitFor(() => expect(refused).toBeDisabled());
+    expect(refused).toHaveAccessibleDescription(reason);
+  });
+
+  it("says so and reads the list again when a pupil changed between the check and the press", async () => {
+    post.mockImplementation(async (path: string, body: Body) =>
+      body.dryRun ? writesAll(path, body) : { applied: false, dryRun: false, done: [], refused: [changed] },
+    );
+    const { user, dialog } = await dialogWith();
+    const lists = () => get.mock.calls.filter(([path]) => path === `${LIST}?academicYearId=y25`).length;
+    const before = lists();
+    await user.click(await within(dialog).findByRole("button", { name: "Avsluta 2 elever" }));
+    await waitFor(() => expect(within(dialog).getByText(/0 av 2 avslutades/)).toBeInTheDocument());
+    expect(within(dialog).getByText(reason)).toBeInTheDocument();
+    await waitFor(() => expect(lists()).toBeGreaterThan(before));
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("reads the counts again once pupils are ended, so that the button goes", async () => {
+    const { user, dialog } = await dialogWith();
+    const counts = () => get.mock.calls.filter(([path]) => path === `${LIST}/counts`).length;
+    const before = counts();
+    await user.click(await within(dialog).findByRole("button", { name: "Avsluta 2 elever" }));
+    await waitFor(() => expect(counts()).toBeGreaterThan(before));
+  });
+
+  it("warns how many planned changes the ending takes", async () => {
+    post.mockImplementation(async (_path: string, body: Body) => ({
+      applied: false,
+      dryRun: body.dryRun,
+      done: body.ids,
+      refused: [],
+      consequences: { plannedChanges: 2 },
+    }));
+    const { dialog } = await dialogWith();
+    expect(await within(dialog).findByText("2 av de valda har planerade ändringar som tas bort.")).toBeInTheDocument();
+  });
+
+  it("says what the elevregister does when the dry run counts any of its pupils", async () => {
+    post.mockImplementation(async (_path: string, body: Body) => ({
+      applied: false,
+      dryRun: body.dryRun,
+      done: body.ids,
+      refused: [],
+      consequences: { plannedChanges: 0, fromRegister: 1 },
+    }));
+    const { dialog } = await dialogWith();
+    expect(await within(dialog).findByText(/Elever från elevregistret/)).toBeInTheDocument();
+  });
+
+  it("cannot be pressed twice or closed while the ending runs, and then says what stopped it", async () => {
+    let stop: (error: Error) => void = () => undefined;
+    post.mockImplementation((path: string, body: Body) =>
+      body.dryRun ? writesAll(path, body) : new Promise((_resolve, reject) => (stop = reject)),
+    );
+    const { user, dialog } = await dialogWith();
+    const button = await within(dialog).findByRole("button", { name: "Avsluta 2 elever" });
+    await user.click(button);
+    await waitFor(() => expect(button).toBeDisabled());
+    // The cross and the footer's button both.
+    for (const close of within(dialog).getAllByRole("button", { name: "Stäng" })) expect(close).toBeDisabled();
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await user.click(button);
+    expect(post.mock.calls.filter(([, body]) => !(body as Body).dryRun)).toHaveLength(1);
+
+    stop(new Error("borta"));
+    await waitFor(() => expect(within(dialog).getByText(/0 av 2 avslutades/)).toBeInTheDocument());
+    for (const close of within(dialog).getAllByRole("button", { name: "Stäng" })) expect(close).toBeEnabled();
+  });
+
+  it("ends nobody whose name the register does not give", async () => {
+    serve(["a"]);
     state.people = [];
-    get.mockResolvedValue({
-      years: [
-        { academicYearId: "y25", name: "2025/26", endDate: "2026-06-13", count: 2 },
-        { academicYearId: "y24", name: "2024/25", endDate: END, count: 1 },
-      ],
-    });
-    at(END);
-    renderSelection();
-    expect(await screen.findByRole("button", { name: "Gick ut 2024/25 (1)" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /2025\/26/ })).toBeNull();
+    const user = userEvent.setup();
+    const dialog = await open(user);
+    await waitFor(() => expect(within(dialog).getByRole("status")).toHaveTextContent("1 av 1 valda."));
+    expect(within(dialog).getByRole("button", { name: "Avsluta 1 elev" })).toBeDisabled();
+  });
+});
+
+describe("the step after an activation", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    post.mockImplementation(writesAll);
   });
 
-  it("ends the pupils of one that ends today", async () => {
-    serve(["a"]);
-    at(END);
-    renderSelection(<LeftAfterActivation studentIds={["a"]} onDone={vi.fn()} />);
+  const step = (studentIds: string[]) =>
+    renderSelection(<LeftAfterActivation studentIds={studentIds} ended={ENDED} onDone={vi.fn()} onBusy={vi.fn()} />);
+
+  it("lists the activation's own graduates who are still active, reading no list of its own", async () => {
+    serve(["a", "b"]);
+    state.people[1]!.isActive = false;
+    step(["a", "b"]);
     expect(await screen.findByRole("checkbox", { name: "Elev000 Berg" })).toBeChecked();
+    expect(screen.queryByRole("checkbox", { name: "Elev001 Berg" })).toBeNull();
     expect(screen.getByRole("textbox", { name: "Sista skoldag" })).toHaveValue(END);
-    expect(await screen.findByRole("button", { name: "Avsluta 1 elev" })).toBeEnabled();
+    expect(get).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(UPDATE, { ids: ["a"], changes: { isActive: false, leftOn: END }, onlyStillLeft: true, dryRun: true }),
+    );
   });
 
-  it("says the day and nothing else of one that ends tomorrow", async () => {
+  it("says that nobody is left where every graduate is ended", async () => {
     serve(["a"]);
-    at("2026-06-11");
-    renderSelection(<LeftAfterActivation studentIds={["a"]} onDone={vi.fn()} />);
-    expect(
-      await screen.findByText("Läsåret 2025/26 slutar 2026-06-12. Från och med den dagen avslutas eleverna under Personer."),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("textbox")).toBeNull();
-    expect(screen.queryByRole("checkbox")).toBeNull();
+    state.people[0]!.isActive = false;
+    step(["a"]);
+    expect(await screen.findByText("Ingen är kvar att avsluta.")).toBeInTheDocument();
     expect(screen.queryByRole("button")).toBeNull();
-    expect(post).not.toHaveBeenCalled();
   });
 });

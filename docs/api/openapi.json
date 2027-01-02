@@ -36876,6 +36876,15 @@
         "operationId": "UsersController_leftSchool",
         "parameters": [
           {
+            "name": "academicYearId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "$ref": "#/components/parameters/SchoolId"
           }
         ],
@@ -38971,6 +38980,9 @@
         "properties": {
           "changes": {
             "$ref": "#/components/schemas/BulkStudentChangesDto"
+          },
+          "onlyStillLeft": {
+            "type": "boolean"
           },
           "ids": {
             "type": "array",

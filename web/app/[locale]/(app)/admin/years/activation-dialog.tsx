@@ -79,7 +79,9 @@ export function ActivationDialog({ year, onOpenChange }: ActivationDialogProps) 
     plan.otherOrNone > 0;
   const [understood, setUnderstood] = useState(false);
   /** The graduates of the activation just made: the dialog's second step. */
-  const [graduates, setGraduates] = useState<string[] | null>(null);
+  const [graduates, setGraduates] = useState<{ studentIds: string[]; ended: { id: string; name: string; endDate: string } } | null>(null);
+  /** The step is ending them: the dialog stays until it has. */
+  const [ending, setEnding] = useState(false);
 
   const confirm = async () => {
     if (!year || !plan) return;
@@ -93,8 +95,9 @@ export function ActivationDialog({ year, onOpenChange }: ActivationDialogProps) 
           unplaced: result.unplaced,
         }),
       );
-      // The activation's own count, and the ids the admin was shown.
-      if (result.graduated > 0) setGraduates(plan.graduates.studentIds);
+      // The activation's own count, and the ids the admin was shown, under the läsår the activated one was rolled from.
+      const ended = plan.chain[0];
+      if (result.graduated > 0 && ended) setGraduates({ studentIds: plan.graduates.studentIds, ended });
       else onOpenChange(false);
     } catch (error) {
       toast.error(yearErrorText(tErrors, error, tCommon));
@@ -103,17 +106,26 @@ export function ActivationDialog({ year, onOpenChange }: ActivationDialogProps) 
 
   if (graduates !== null) {
     return (
-      <Dialog open={year !== null} onOpenChange={onOpenChange}>
-        <DialogContent className="max-w-lg">
+      <Dialog open={year !== null} onOpenChange={(open) => (ending ? undefined : onOpenChange(open))}>
+        <DialogContent
+          className="max-w-lg"
+          closeDisabled={ending}
+          onEscapeKeyDown={(event) => {
+            if (ending) event.preventDefault();
+          }}
+          onInteractOutside={(event) => {
+            if (ending) event.preventDefault();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>{t("graduatedTitle")}</DialogTitle>
-            <DialogDescription>{t("graduatedIntro", { count: graduates.length })}</DialogDescription>
+            <DialogDescription>{t("graduatedIntro", { count: graduates.studentIds.length })}</DialogDescription>
           </DialogHeader>
           <Suspense fallback={<Skeleton className="h-32 w-full" />}>
-            <LeftAfterActivation studentIds={graduates} onDone={() => onOpenChange(false)} />
+            <LeftAfterActivation studentIds={graduates.studentIds} ended={graduates.ended} onDone={() => onOpenChange(false)} onBusy={setEnding} />
           </Suspense>
           <DialogFooter>
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
+            <Button variant="outline" onClick={() => onOpenChange(false)} disabled={ending}>
               {t("graduatedLater")}
             </Button>
           </DialogFooter>

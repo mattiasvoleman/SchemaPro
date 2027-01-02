@@ -95,6 +95,14 @@ describe('whoLeft', () => {
     expect(ids([pupil('s', segment('25/26', '8A-25', 8, '2026-06-13'))])).toEqual([['25/26', ['s']]]);
   });
 
+  it('takes the graduating grade of the läsår after the one the pupil broke off in, not of the active one', () => {
+    // 26/27 ended at årskurs 6, 27/28 ends at 9: a sixth-year who left at the end of 25/26 was a graduate.
+    const lower = YEARS.map((each) => (each.id === '26/27' ? { ...each, graduatingGradeLevel: 6 } : each));
+    expect(
+      whoLeft(lower, GROUPS, [pupil('six', segment('25/26', null, 6, '2026-06-13'))]).map((listed) => listed.studentIds),
+    ).toEqual([['six']]);
+  });
+
   it('judges a class that has been deleted by the grade the segment kept', () => {
     expect(
       ids([

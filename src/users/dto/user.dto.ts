@@ -224,4 +224,13 @@ export class BulkUpdateStudentsDto extends BulkIdsDto {
   @ValidateNested()
   @Type(() => BulkStudentChangesDto)
   changes!: BulkStudentChangesDto;
+
+  /**
+   * Only pupils who left school and are still as they were listed: active, in no class, with no start planned. Judged
+   * pupil by pupil after the rows are locked, in a dry run too; anybody else is refused (USER_NO_LONGER_LEFT). The
+   * dry run also says how many of the others the elevregister knows (`consequences.fromRegister`).
+   */
+  @IsOptional()
+  @IsBoolean()
+  onlyStillLeft?: boolean;
 }

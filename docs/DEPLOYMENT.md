@@ -10700,14 +10700,15 @@ No migration. The activation is unchanged: its graduates stay active, in no clas
 ### 93.1 The rule
 
 - **Who is listed.** Nothing records that a pupil graduated, so it is read off the class history (`src/users/left-school.ts`): an active pupil in no class, with no start planned, whose latest segment is in a läsår the active one was rolled from and held to that läsår's last day, in a class from which the successor links do not reach the active läsår and whose grade is at or above the next year's graduating grade. That is the label the activation gives, asked again afterwards. A pupil who goes a year again has a class; one taken out of a class during the year is not listed.
-- **Who may read it.** `GET /api/v1/users/students/left-school` answers ids by läsår (and which of them the elevregister knows), `…/counts` the numbers alone. Both are the Personal area's, refused in the service: a GET asks no area in the guard. The first records the pupils as read (ROSTER).
-- **Not before the last day.** The next läsår can be activated before this one has ended. The web then gives the step after the activation one sentence, the day the läsår ends, and Personer no button until that day.
-- **Ending them.** `POST /api/v1/users/students/bulk-update` takes `leftOn` with `isActive: false`, refused pupil by pupil where `PATCH /users/:id` refuses it (a dry run too), and written for the whole set in one statement. Nothing is sent to the guardians, whose accounts are not touched.
+- **Who may read it.** `GET /api/v1/users/students/left-school` answers ids by läsår (and which of them the elevregister knows), or those of one läsår with `?academicYearId=`, which the web asks for; `…/counts` the numbers alone. Both are the Personal area's, refused in the service: a GET asks no area in the guard. The first records the pupils it answers with as read (ROSTER).
+- **Right after an activation** the web lists the activation's own graduates who are still active, not the history's: a pupil put in a class after the läsår's last day has no day of that class in the history, and the activation removes the segment.
+- **What the history cannot say.** Personer lists from the history alone, so such a pupil is not on its list and is ended like anybody else. A last day changed after the activation no longer matches the segments, and that läsår's pupils leave the list.
+- **Ending them.** `POST /api/v1/users/students/bulk-update` takes `leftOn` with `isActive: false`, refused pupil by pupil where `PATCH /users/:id` refuses it (a dry run too), and written for the whole set in one statement. With `onlyStillLeft: true`, which the web sends, anybody who is no longer active, in no class and without a planned start is refused under the row lock (`USER_NO_LONGER_LEFT`), so a list that is minutes old ends nobody who has since been given a class, and two people ending it with a day each write one of them. Nothing is sent to the guardians, whose accounts are not touched.
 - **The elevregister.** The sync makes a pupil active again only where it ended the pupil itself. One ended here is a conflict row (*avslutad i Rastra*) in the sync's list while the register keeps them, which is not a change and does not hold the automatic apply.
 
 ### 93.2 Order
 
-The API first, then the web and nothing else: the web of the release before does not send `leftOn` and does not read the lists.
+The API first, then the web and nothing else: the web of the release before does not send `leftOn` or `onlyStillLeft` and does not read the lists.
 
 ### 93.3 Rollback
 

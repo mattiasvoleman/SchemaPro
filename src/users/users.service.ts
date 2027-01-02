@@ -48,7 +48,7 @@ import {
 import { STUDENT_KEYS, countByKind, grownSince, type StudentKeyKind } from '../common/removal-inventory';
 import { holdTheSchoolsPeople, lockGroups } from '../common/lock-order';
 import type { BulkUpdateStudentsDto, CreateUserDto, UpdateUserDto } from './dto/user.dto';
-import { moveRefusal, PLANNED_START, readPlacementYears, startedBy, yearRefusal } from './placement';
+import { moveRefusal, PLANNED_START, plannedStartFrom, readPlacementYears, startedBy, yearRefusal } from './placement';
 import { insertInPieces } from '../common/insert-pieces';
 import { followReleasedPasses, forgetPersonInPasses, passesHeldByVikaries } from '../publication/held-passes';
 import { INVITATIONS_NOT_CONFIGURED, INVITATION_EMAIL_FAILED, PERSON_HAS_STAFF_ROWS, PERSON_RECORDED_TIMPLAN_DECISION, REQUEST_NOT_VALID, STUDENT_GROUP_NOT_FOUND } from '../common/problems';
@@ -72,6 +72,8 @@ export const USER_LEFT_ON_BEFORE_START = 'USER_LEFT_ON_BEFORE_START';
 export const LAST_DECIDER = 'LAST_DECIDER';
 /** A row of a bulk call of the register that is no pupil (Massåtgärder). */
 export const NOT_A_STUDENT = 'NOT_A_STUDENT';
+/** A pupil of an `onlyStillLeft` call who is no longer one who left and is not ended (D5). */
+export const USER_NO_LONGER_LEFT = 'USER_NO_LONGER_LEFT';
 
 /** The profiles HR-läs is given to: rektor and a full administrator read tjänst % anyway. */
 const HR_READ_PROFILES: readonly AdminProfile[] = ['SCHEMALAGGARE', 'EXPEDITION', 'LASARE'];
@@ -388,12 +390,14 @@ export class UsersService {
   }
 
   /**
-   * The pupils who left school and are still active (left-school.ts), by läsår. Ids, so no name sits in a response;
+   * The pupils who left school and are still active (left-school.ts), by läsår, or of `academicYearId` alone: a page
+   * that shows one läsår asks for one, and the log names the pupils it was given. Ids, so no name sits in a response;
    * the pupils are recorded as read (ROSTER). The write is the PERSONAL area's, so the read is too: a GET asks no
    * area in the guard.
    */
-  async leftSchool(user: AuthenticatedUser): Promise<{ years: LeftSchoolYear[] }> {
-    return this.whoHasLeft(user, async (tx, years) => {
+  async leftSchool(user: AuthenticatedUser, academicYearId?: string): Promise<{ years: LeftSchoolYear[] }> {
+    return this.whoHasLeft(user, async (tx, all) => {
+      const years = academicYearId === undefined ? all : all.filter((year) => year.academicYearId === academicYearId);
       await recordRead(tx, 'ROSTER', years.flatMap((year) => year.studentIds), user.channel);
       return { years };
     });
@@ -1219,12 +1223,20 @@ export class UsersService {
    * it writes and rolls back, so the count follows that rule and no copy
    * of it.
    *
+   * `onlyStillLeft` is for ending those who left (D5): the list they were
+   * chosen from may be minutes old, so each is asked again, under the row
+   * lock, whether they are still active, in no class and with no start
+   * planned. Two administrators with a day each therefore write one day.
+   *
    * `leftOn` is the last day at school of every pupil the call ends, as
    * update() takes it for one: refused pupil by pupil where that route refuses
    * it (a dry run too), and written for the whole set in one statement. A
    * pupil already inactive has their date set as the single route sets it.
    */
-  async bulkUpdateStudents(dto: BulkUpdateStudentsDto, user: AuthenticatedUser): Promise<BulkResult<{ plannedChanges: number }>> {
+  async bulkUpdateStudents(
+    dto: BulkUpdateStudentsDto,
+    user: AuthenticatedUser,
+  ): Promise<BulkResult<{ plannedChanges: number; fromRegister?: number }>> {
     assertSomeChange(dto.changes);
     const schoolId = requireSchoolId(user);
     const ids = uniqueIds(dto.ids);
@@ -1244,9 +1256,9 @@ export class UsersService {
           await holdTheSchoolsPeople(tx, schoolId);
           if (studentGroupId) await lockGroups(tx, [studentGroupId], 'SHARE');
           const rows = await tx.$queryRaw<
-            Pick<User, 'id' | 'role' | 'studentGroupId' | 'isActive' | 'pseudonymisedAt'>[]
+            Pick<User, 'id' | 'role' | 'studentGroupId' | 'isActive' | 'pseudonymisedAt' | 'ss12000Id'>[]
           >`
-            SELECT "id", "role", "studentGroupId", "isActive", "pseudonymisedAt"
+            SELECT "id", "role", "studentGroupId", "isActive", "pseudonymisedAt", "ss12000Id"
             FROM "Users"
             WHERE "id" = ANY(${ids}::uuid[])
             ORDER BY "id"
@@ -1317,9 +1329,15 @@ export class UsersService {
             refused.push(...closed);
             held = new Set([...held, ...closed.map((refusal) => refusal.id)]);
           }
+          if (dto.onlyStillLeft === true) {
+            const changed = await noLongerLeft(tx, schoolId, judged);
+            refused.push(...changed.map((id) => refusalOf(id, hasLeftNoLonger())!));
+            held = new Set([...held, ...changed]);
+          }
           let stopsAt: Date | null = null;
           if (leftOn !== null) {
-            const judgedDay = await judgeLeftOn(tx, schoolId, leftOn, judged.map((row) => row.id));
+            // A pupil already refused is told why once.
+            const judgedDay = await judgeLeftOn(tx, schoolId, leftOn, judged.map((row) => row.id).filter((id) => !held.has(id)));
             stopsAt = judgedDay.stopsAt;
             refused.push(...judgedDay.refused);
             held = new Set([...held, ...judgedDay.refused.map((refusal) => refusal.id)]);
@@ -1356,10 +1374,15 @@ export class UsersService {
             lose = new Set(planned.filter((plan) => !kept.has(plan.id)).map((plan) => plan.studentId)).size;
           }
           const refusedIds = new Set(refused.map((refusal) => refusal.id));
+          const done = judged.filter((row) => !refusedIds.has(row.id));
+          // For the sentence about the elevregister, where the step that ends graduates has no list of its own.
+          const fromRegister = dryRun && dto.onlyStillLeft === true ? done.filter((row) => row.ss12000Id != null).length : 0;
           return {
-            done: judged.map((row) => row.id).filter((id) => !refusedIds.has(id)),
+            done: done.map((row) => row.id),
             refused,
-            ...(lose > 0 ? { consequences: { plannedChanges: lose } } : {}),
+            ...(lose > 0 || fromRegister > 0
+              ? { consequences: { plannedChanges: lose, ...(fromRegister > 0 ? { fromRegister } : {}) } }
+              : {}),
           };
         },
       );
@@ -1814,6 +1837,27 @@ async function leftOnInstant(
     throw leftOnBeforeReturn(todayInZone(timezone, returned.endsAt).toISOString().slice(0, 10));
   }
   return stopsAt;
+}
+
+const hasLeftNoLonger = (): ConflictException =>
+  new ConflictException({
+    message: 'Är redan avslutad, har fått en klass eller har en planerad start.',
+    code: USER_NO_LONGER_LEFT,
+  });
+
+/** Of the pupils judged, those who are no longer active, in no class and with no start still to come (D5). */
+async function noLongerLeft(
+  tx: PrismaClient,
+  schoolId: string,
+  judged: readonly { id: string; isActive: boolean; studentGroupId: string | null }[],
+): Promise<string[]> {
+  const today = todayInZone(await schoolTimezone(tx, schoolId));
+  const planned = await tx.pupilChange.findMany({
+    where: { studentId: { in: judged.map((row) => row.id) }, ...plannedStartFrom(today) },
+    select: { studentId: true },
+  });
+  const starting = new Set(planned.map((plan) => plan.studentId));
+  return judged.filter((row) => !row.isActive || row.studentGroupId !== null || starting.has(row.id)).map((row) => row.id);
 }
 
 const leftOnNeedsInactive = (): BadRequestException =>
