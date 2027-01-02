@@ -548,26 +548,36 @@ async function checks(owner: PrismaClient, api: PrismaService, slug: string): Pr
     });
     const sitting = (studentGroupId: string) => ({ schoolId: s, academicYearId: year.id, studentGroupId, dayOfWeek: 1, startTime: new Date('1970-01-01T11:00:00Z'), endTime: new Date('1970-01-01T11:30:00Z') });
     await owner.lunchSitting.createMany({ data: [sitting(g7.id), sitting(g9.id)] });
+    const rast = await owner.rast.create({ data: { schoolId: s, name: 'Förmiddagsrast', minGradeLevel: 7, maxGradeLevel: 9, dayOfWeek: 1, startTime: new Date('1970-01-01T10:00:00Z'), endTime: new Date('1970-01-01T10:20:00Z') } });
     await publishWeek(both);
+    const mondayOf = (studentGroupId: string) => ({ schoolId: s, studentGroupId, date: new Date(`${both}T00:00:00Z`) });
     const of = async (studentGroupId: string) => {
-      const where = { schoolId: s, studentGroupId, date: new Date(`${both}T00:00:00Z`) };
-      return [await owner.calendarLesson.count({ where }), await owner.calendarLunch.count({ where })];
+      const where = mondayOf(studentGroupId);
+      return [await owner.calendarLesson.count({ where }), await owner.calendarLunch.count({ where }), await owner.calendarRast.count({ where })];
     };
-    assert.deepEqual([await of(g7.id), await of(g9.id)], [[1, 1], [1, 1]]);
+    assert.deepEqual([await of(g7.id), await of(g9.id)], [[1, 1, 1], [1, 1, 1]]);
     const whole = await lovOn('Hela skolan', both, both);
-    assert.deepEqual([await of(g7.id), await of(g9.id)], [[0, 0], [0, 0]]);
+    assert.deepEqual([await of(g7.id), await of(g9.id)], [[0, 0, 0], [0, 0, 0]]);
     const toNine = await filling.update(whole, { minGradeLevel: 9, maxGradeLevel: 9 }, asAdmin);
     assert.deepEqual([toNine.restoredLessons, toNine.notRestored], [1, []]);
-    assert.deepEqual([await of(g7.id), await of(g9.id)], [[1, 1], [0, 0]]);
+    assert.deepEqual([await of(g7.id), await of(g9.id)], [[1, 1, 1], [0, 0, 0]]);
     await filling.remove(whole, asAdmin, { fill: false, notify: false });
-    // A class whose day was never closed is left alone: a lesson of 9A that is not on the calendar stays off it when a lov of åk 7 goes.
+    // A class whose day was never closed is left alone, its lesson, meal and rast: what it has stays when a lov of åk 7 goes,
     await publishWeek(both);
-    const sevenOnly = (await filling.applyCalendar({ academicYearId: year.id, breaks: [{ name: 'Åk 7', startDate: both, endDate: both, minGradeLevel: 7, maxGradeLevel: 7 }] }, asAdmin)).items[0]!.id!;
-    await owner.calendarLesson.deleteMany({ where: { schoolId: s, studentGroupId: g9.id, date: new Date(`${both}T00:00:00Z`) } });
-    const sevenBack = await filling.remove(sevenOnly, asAdmin);
-    assert.deepEqual([sevenBack.restoredLessons, await of(g7.id), (await of(g9.id))[0]], [1, [1, 1], 0]);
+    const sevenOnly = async () =>
+      (await filling.applyCalendar({ academicYearId: year.id, breaks: [{ name: 'Åk 7', startDate: both, endDate: both, minGradeLevel: 7, maxGradeLevel: 7 }] }, asAdmin)).items[0]!.id!;
+    assert.equal((await filling.remove(await sevenOnly(), asAdmin)).restoredLessons, 1);
+    assert.deepEqual([await of(g7.id), await of(g9.id)], [[1, 1, 1], [1, 1, 1]]);
+    // and what it has not got stays away.
+    const again7 = await sevenOnly();
+    await owner.calendarLesson.deleteMany({ where: mondayOf(g9.id) });
+    await owner.calendarLunch.deleteMany({ where: mondayOf(g9.id) });
+    await owner.calendarRast.deleteMany({ where: mondayOf(g9.id) });
+    const sevenBack = await filling.remove(again7, asAdmin);
+    assert.deepEqual([sevenBack.restoredLessons, await of(g7.id), await of(g9.id)], [1, [1, 1, 1], [0, 0, 0]]);
     await owner.masterLesson.delete({ where: { id: seven.id } });
     await owner.lunchSitting.deleteMany({ where: { schoolId: s } });
+    await owner.rast.delete({ where: { id: rast.id } });
 
     const mon = monday(176);
     const tue = day(mon, 1);
@@ -595,6 +605,10 @@ async function checks(owner: PrismaClient, api: PrismaService, slug: string): Pr
     assert.deepEqual(first.notRestored, [{ reason: 'BEGUN', from: D, to: D }]);
 
     const unpublished = monday(160);
+    // A publication that was refused published nothing, whatever days it asked for.
+    await owner.timetablePublication.create({
+      data: { schoolId: s, academicYearId: year.id, kind: 'PUBLISH', outcome: 'REFUSED', publishMode: 'DIRECT', validFrom: new Date(`${unpublished}T00:00:00Z`), validTo: new Date(`${day(unpublished, 4)}T00:00:00Z`) },
+    });
     const never = await lovOn('Opublicerad', unpublished, unpublished);
     const second = await filling.remove(never, asAdmin);
     assert.deepEqual([second.restoredLessons, second.notRestored], [0, [{ reason: 'NOT_PUBLISHED', from: unpublished, to: unpublished }]]);
@@ -608,7 +622,7 @@ async function checks(owner: PrismaClient, api: PrismaService, slug: string): Pr
     });
     try {
       const third = await filling.remove(lovId, asAdmin);
-      assert.deepEqual([third.restoredLessons, third.notRestored], [0, [{ reason: 'HANDOVER', from: mon, to: mon }]]);
+      assert.deepEqual([third.restoredLessons, third.notRestored], [0, [{ reason: 'HANDOVER_DIRECT', from: mon, to: mon }]]);
       assert.equal(await onDay(mon), 0);
     } finally {
       await owner.teacherHandover.delete({ where: { id: handover.id } });
@@ -633,6 +647,56 @@ async function checks(owner: PrismaClient, api: PrismaService, slug: string): Pr
       await holder.end();
     }
     assert.equal(await owner.schoolBreak.count({ where: { schoolId: s, name: 'Låst' } }), 1, 'the save stands');
+  });
+
+  await check('(ku) in Direkt the fill’s own log row publishes nothing: a week no publication reaches stays empty', async () => {
+    const first = monday(56);
+    const second = day(first, 7);
+    const fourth = day(first, 21);
+    await publishWeek(first);
+    await publishWeek(fourth);
+    const whole = await lovOn('Fyra veckor', first, day(fourth, 4));
+    const studyDay = await lovOn('Studiedag', second, second);
+    const removed = await filling.remove(whole, asAdmin, { notify: false });
+    assert.deepEqual([await onDay(first), await onDay(second), await onDay(fourth)], [1, 0, 1]);
+    assert.deepEqual([...new Set(removed.notRestored.map((left) => left.reason))], ['NOT_PUBLISHED']);
+    // The row of that fill runs from the first day laid to the last, over the weeks between.
+    const again = await filling.remove(studyDay, asAdmin, { notify: false });
+    assert.deepEqual([again.restoredLessons, again.notRestored], [0, [{ reason: 'NOT_PUBLISHED', from: second, to: second }]]);
+    assert.equal(await onDay(second), 0);
+  });
+
+  await check('(kv) an avbokning on a day between the opened ones is not applied again', async () => {
+    const mon = monday(104);
+    const tue = day(mon, 1);
+    const thu = day(mon, 3);
+    await publishWeek(mon);
+    const opens = [await lovOn('Måndag', mon, mon), await lovOn('Torsdag', thu, thu)];
+    // On Tuesday, and holding nothing: the lesson there stands for one moved in after the avbokning was made.
+    const batch = await owner.cancellationBatch.create({
+      data: { schoolId: s, academicYearId: year.id, name: 'Prao', cause: 'EVENT', fromDate: new Date(`${tue}T00:00:00Z`), toDate: new Date(`${tue}T00:00:00Z`), scope: 'SCHOOL' },
+    });
+    // One save moves both to the weekend, and so opens Monday and Thursday with Tuesday between them.
+    const weekend = [day(mon, 5), day(mon, 6)];
+    const moved = await filling.applyCalendar(
+      { academicYearId: year.id, breaks: opens.map((id, at) => ({ id, name: at === 0 ? 'Måndag' : 'Torsdag', startDate: weekend[at]!, endDate: weekend[at]! })) },
+      asAdmin,
+    );
+    assert.equal(moved.restoredLessons, 1);
+    const standing = await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s, studentGroupId: g9.id, date: new Date(`${tue}T00:00:00Z`) } });
+    assert.equal(standing.status, 'SCHEDULED');
+    await owner.cancellationBatch.delete({ where: { id: batch.id } });
+    await owner.schoolBreak.deleteMany({ where: { id: { in: opens } } });
+  });
+
+  await check('(kw) a saved calendar with fill=false moves a lov and fills nothing', async () => {
+    const mon = monday(63);
+    await publishWeek(mon);
+    const id = await lovOn('Flyttas', mon, mon);
+    const saturday = day(mon, 5);
+    const moved = await filling.applyCalendar({ academicYearId: year.id, breaks: [{ id, name: 'Flyttas', startDate: saturday, endDate: saturday }], fill: false }, asAdmin);
+    assert.deepEqual([moved.updated, moved.restoredLessons, moved.notRestored, await onDay(mon)], [1, 0, [], 0]);
+    await owner.schoolBreak.delete({ where: { id } });
   });
 
   await check('(kq) in Utkast the days are filled from what is published, never from the draft', async () => {

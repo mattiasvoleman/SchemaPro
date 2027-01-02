@@ -29,7 +29,8 @@ import { closes, type ClosedDays } from './school-break-closing';
  * EXCLUSIVELY from its first statement, as for the closing.
  */
 
-export type OpenedReason = 'BEGUN' | 'NOT_PUBLISHED' | 'HANDOVER';
+/** A running handover is two reasons: what gets the days back after it is "Fyll på" in Utkast and a publication in Direkt. */
+export type OpenedReason = 'BEGUN' | 'NOT_PUBLISHED' | 'HANDOVER' | 'HANDOVER_DIRECT';
 
 /** Days that were opened and not filled in, and why. */
 export interface NotRestored {
@@ -141,7 +142,7 @@ async function publishedOn(tx: PrismaClient, mode: PublishMode, academicYearId: 
   }
   const rows =
     (await tx.timetablePublication.findMany({
-      where: { academicYearId, outcome: 'PUBLISHED' },
+      where: { academicYearId, outcome: 'PUBLISHED', kind: { not: 'REFILL' } },
       select: { validFrom: true, validTo: true },
     })) ?? [];
   const ranges = rows.map((row) => ({ from: asDay(row.validFrom), to: asDay(row.validTo) }));
@@ -190,7 +191,7 @@ export async function fillOpenedDays(
     let fill: Array<{ day: string; groups: string[]; publicationId: string | null }> = [];
     if (ahead.length > 0) {
       if (await yearHasRunningHandover(tx, academicYearId)) {
-        ahead.forEach((day) => skip('HANDOVER', day));
+        ahead.forEach((day) => skip(mode === 'DRAFT' ? 'HANDOVER' : 'HANDOVER_DIRECT', day));
       } else {
         const published = await publishedOn(tx, mode, academicYearId);
         fill = ahead.flatMap((day) => {
@@ -241,10 +242,12 @@ export async function fillOpenedDays(
       counts.cancelled += laid.cancelled;
       counts.skipped += laid.skipped;
     }
-    const first = fill[0]!.day;
-    const last = fill[fill.length - 1]!.day;
-    // A bulk avbokning or an activity still in force takes what was laid into its days, as for "Fyll på".
-    const batched = await reapplyActiveBatches(tx, schoolId, academicYearId, first, last, timezone);
+    // A bulk avbokning or an activity still in force takes what was laid into its days, as for "Fyll på". Asked of
+    // each run of opened days: one that lies between two of them has nothing to do with this save.
+    const batched: string[] = [];
+    for (const range of asRanges(fill.map((entry) => entry.day))) {
+      batched.push(...(await reapplyActiveBatches(tx, schoolId, academicYearId, range.from, range.to, timezone)));
+    }
 
     const laid = ((await tx.calendarLesson.findMany({ where, select: LAID })) ?? []).filter((lesson) => !there.has(lesson.id));
     result.lessons.push(
@@ -258,8 +261,8 @@ export async function fillOpenedDays(
         kind: 'REFILL',
         outcome: 'PUBLISHED',
         publishMode: mode,
-        validFrom: dayDate(first),
-        validTo: dayDate(last),
+        validFrom: dayDate(fill[0]!.day),
+        validTo: dayDate(fill[fill.length - 1]!.day),
         publishedByUserId: userId,
         created: counts.created,
         cancelled: counts.cancelled + batched.length,

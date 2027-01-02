@@ -95,9 +95,17 @@ export function SchoolCalendarDialog({ open, onOpenChange, year, breaks, onSaved
   const [fileProblem, setFileProblem] = useState<string | null>(null);
   /** A row the admin ticked or unticked; a row not here is ticked, unless it reads as a term date. */
   const [choices, setChoices] = useState<Record<string, boolean>>({});
-  // Both on until turned off, and only an off is sent.
+  // Both on until turned off, and only an off is sent. Each opening starts over: the dialog stays mounted when closed.
   const [fill, setFill] = useState(true);
   const [notify, setNotify] = useState(true);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setFill(true);
+      setNotify(true);
+    }
+  }
 
   const entries = useMemo<CalendarEntry[]>(
     () => [...(file?.read.entries ?? []), ...(withProposals ? proposals : []), ...(withHolidays ? holidays : [])],

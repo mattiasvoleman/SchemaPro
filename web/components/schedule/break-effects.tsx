@@ -48,7 +48,8 @@ export function BreakEffects({ effects, preview = false }: { effects: SchoolBrea
       {(effects.notRestored ?? []).map((left) => (
         <p key={`${left.reason}-${left.from}`}>{t(`notRestored.${left.reason}`, { period: period(left.from, left.to) })}</p>
       ))}
-      {!preview && (effects.notified ?? 0) > 0 ? <p>{t("notified", { count: effects.notified! })}</p> : null}
+      {/* Notices that could not be written told nobody, whatever the count of those who should have had one. */}
+      {!preview && !effects.notificationsFailed && (effects.notified ?? 0) > 0 ? <p>{t("notified", { count: effects.notified! })}</p> : null}
       {effects.notificationsFailed ? <p>{t("notificationsFailed")}</p> : null}
     </div>
   );

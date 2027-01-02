@@ -271,6 +271,28 @@ describe("Fyll i och säg till", () => {
   });
 });
 
+describe("Rutorna när dialogen öppnas igen", () => {
+  it("starts over with both on, though the dialog stays mounted while it is closed", async () => {
+    const user = userEvent.setup();
+    const moved = [lov({ name: "Höstlov", startDate: "2026-11-09", endDate: "2026-11-13" })];
+    const dialog = (shown: boolean) => <SchoolCalendarDialog open={shown} onOpenChange={vi.fn()} year={YEAR} breaks={moved} onSaved={vi.fn()} />;
+    const view = render(dialog(true));
+    await user.click(screen.getByRole("checkbox", { name: /proposals/ }));
+    await user.click(screen.getByLabelText("fill"));
+    await user.click(screen.getByLabelText("notify"));
+
+    view.rerender(dialog(false));
+    view.rerender(dialog(true));
+
+    expect((screen.getByLabelText("fill") as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("notify") as HTMLInputElement).checked).toBe(true);
+    await user.click(screen.getByRole("button", { name: /^save/ }));
+    await waitFor(() => expect(queries.apply).toHaveBeenCalledTimes(1));
+    expect(queries.apply.mock.calls[0]![0]).not.toHaveProperty("fill");
+    expect(queries.apply.mock.calls[0]![0]).not.toHaveProperty("notify");
+  });
+});
+
 describe("Vad som läses upp före sparningen", () => {
   it("says that extra and moved lessons are listed below, and only then", () => {
     queries.count = { data: { ...COUNTED, removedExtraOrMovedLessons: [{ date: "2027-02-23", startTime: "08:00", subjectName: "Matematik", groupName: "8A", kind: "EXTRA" }] }, isPending: false, isError: false };

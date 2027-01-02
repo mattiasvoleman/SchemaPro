@@ -2611,7 +2611,8 @@
       "notRestored": {
         "BEGUN": "{period} is not filled: the day has begun or passed.",
         "NOT_PUBLISHED": "{period} is not filled: no schedule is published for those days.",
-        "HANDOVER": "{period} is not filled: a handover between two teachers is running. Refill once it is done."
+        "HANDOVER": "{period} is not filled: a handover between two teachers is running. Refill once it is done.",
+        "HANDOVER_DIRECT": "{period} is not filled: a handover between two teachers is running. Publish those days to the calendar again once it is done."
       },
       "notified": "{count, plural, =1 {1 person was told.} other {# people were told.}}",
       "notificationsFailed": "The notices could not be sent. The change is saved.",

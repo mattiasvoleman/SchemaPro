@@ -1101,6 +1101,36 @@ describe('SchoolBreaksService', () => {
       expect(survivors).toHaveLength(1);
     });
 
+    it('writes the notices again once the save has committed, when they could not be written in it', async () => {
+      const told = jest.fn(async () => 1).mockRejectedValueOnce(new Error('canceling statement due to lock timeout'));
+      service = new SchoolBreaksService(prisma as unknown as PrismaService, {
+        deliver: jest.fn(),
+        notifyMany: told,
+        outboxMark: () => 0,
+        outboxTruncate: jest.fn(),
+        recipientsPerLesson: jest.fn(async (_tx: unknown, scopes: readonly unknown[]) => scopes.map(() => ['pupil'])),
+        childrenToName: jest.fn(async () => new Map()),
+      } as unknown as NotificationsService);
+      givenCalendar([lesson({ id: 'mine' })]);
+
+      const result = await service.create(dto(), testUser());
+
+      expect(result.notificationsFailed).toBe(false);
+      expect(told).toHaveBeenCalledTimes(2);
+      expect(prisma.withRls).toHaveBeenCalledTimes(2);
+    });
+
+    it('previews under the school’s publication lock, as the save it stands for', async () => {
+      await service.preview({ academicYearId: YEAR_ID, breaks: [] }, testUser());
+      expect(queryRaw.mock.calls.some((call) => LOCK.test(rawSql(call)))).toBe(true);
+    });
+
+    it('refuses to preview the removal of another läsår’s lov as of an unknown one', async () => {
+      tx.schoolBreak.findMany.mockResolvedValue([storedBreak({ academicYearId: 'another-year' })]);
+      await expect(service.preview({ academicYearId: YEAR_ID, breaks: [], removeIds: [BREAK_ID] }, testUser())).rejects.toBeInstanceOf(NotFoundException);
+      expect(tx.schoolBreak.delete).not.toHaveBeenCalled();
+    });
+
     it('bounds the waits for a lock, and answers 409 WRITE_CONFLICT when one runs out', async () => {
       const statements: string[] = [];
       tx.$executeRaw.mockImplementation((async (strings: TemplateStringsArray) => {

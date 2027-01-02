@@ -64,6 +64,13 @@ describe('openedDays', () => {
     });
   });
 
+  it('opens the days a shortened end lets go of', async () => {
+    await expect(days([row('a', '2027-02-22', '2027-02-24')], [row('a', '2027-02-22', '2027-02-22')])).resolves.toEqual({
+      '2027-02-23': ['g-7', 'g-8'],
+      '2027-02-24': ['g-7', 'g-8'],
+    });
+  });
+
   it('opens nothing another lov still closes', async () => {
     const other = row('b', '2027-02-22', '2027-02-22');
     await expect(days([row('a', '2027-02-22', '2027-02-23'), other], [other])).resolves.toEqual({ '2027-02-23': ['g-7', 'g-8'] });
@@ -147,6 +154,24 @@ describe('fillOpenedDays', () => {
     );
   });
 
+  it('asks the avbokningar in force of each run of opened days, not of what lies between', async () => {
+    laid = [calendarRow('c-1', '2027-02-22'), calendarRow('c-2', '2027-02-23'), calendarRow('c-3', '2027-02-26')];
+    (reapplyActiveBatches as jest.Mock).mockResolvedValueOnce(['c-1']).mockResolvedValueOnce(['c-3']);
+    await run('DIRECT', [
+      ['2027-02-22', ['g-7']],
+      ['2027-02-23', ['g-7', 'g-8']],
+      ['2027-02-26', ['g-7']],
+    ]);
+
+    expect((reapplyActiveBatches as jest.Mock).mock.calls.map((call) => [call[3], call[4]])).toEqual([
+      ['2027-02-22', '2027-02-23'],
+      ['2027-02-26', '2027-02-26'],
+    ]);
+    expect(tx.timetablePublication.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ validFrom: date('2027-02-22'), validTo: date('2027-02-26'), cancelled: 2 }) }),
+    );
+  });
+
   it('leaves a day that has begun, today among them', async () => {
     const result = await run('DIRECT', [
       ['2027-02-09', ['g-7']],
@@ -166,10 +191,13 @@ describe('fillOpenedDays', () => {
     expect(materialise.mock.calls.map((call) => call[2].toDate)).toEqual(['2027-03-31']);
   });
 
-  it('leaves a läsår where a handover runs', async () => {
+  it.each([
+    ['DRAFT' as const, 'HANDOVER'],
+    ['DIRECT' as const, 'HANDOVER_DIRECT'],
+  ])('leaves a läsår where a handover runs, in %s with its own reason', async (mode, reason) => {
     (yearHasRunningHandover as jest.Mock).mockResolvedValue(true);
-    const result = await run('DIRECT', [['2027-02-22', ['g-7']]]);
-    expect(result.notRestored).toEqual([{ reason: 'HANDOVER', from: '2027-02-22', to: '2027-02-22' }]);
+    const result = await run(mode, [['2027-02-22', ['g-7']]]);
+    expect(result.notRestored).toEqual([{ reason, from: '2027-02-22', to: '2027-02-22' }]);
     expect(materialise).not.toHaveBeenCalled();
   });
 

@@ -105,6 +105,16 @@ describe('familyNotice', () => {
     });
   });
 
+  it('asks the roster of a lesson with its borrowed pupils and its samlästa classes, taken and laid alike', async () => {
+    const gone = { ...taken('2027-02-22'), extraGroups: [{ studentGroupId: 'g-8' }], participants: [{ studentId: 'borrowed' }] } as unknown as TakenLesson;
+    const back = { ...laid('2027-03-01'), extraGroups: [{ studentGroupId: 'g-9' }], participants: [{ studentId: 'guest' }] };
+    await make({ taken: [gone], written: [lov('Studiedag', '2027-02-22', '2027-02-22')], laid: [back], removed: [lov('Gammal', '2027-03-01', '2027-03-01')] });
+    expect(recipientsPerLesson.mock.calls[0]![1]).toEqual([
+      { subjectId: 'sub-1', groupIds: ['g-7', 'g-8'], participantIds: ['borrowed'] },
+      { subjectId: 'sub-1', groupIds: ['g-7', 'g-9'], participantIds: ['guest'] },
+    ]);
+  });
+
   it('does not say a lesson laid as inställd is back', async () => {
     await expect(make({ laid: [laid('2027-02-22', 'CANCELLED')], removed: [lov('Sportlov', '2027-02-22', '2027-02-26')] })).resolves.toBeUndefined();
   });

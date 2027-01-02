@@ -948,19 +948,25 @@ export default function BreaksPage() {
           <DialogHeader>
             <DialogTitle>{asking ? t("effects.confirmTitle", { name: form.name.trim() }) : editing ? t("editBreak") : t("addBreak")}</DialogTitle>
           </DialogHeader>
-          {asking ? (
-            <div className="space-y-4">
-              {/* The sentences describe the dialog; the lists are beside them, or they would all be read with it. */}
-              <div className="rounded-md bg-muted px-3 py-2 text-sm leading-relaxed text-foreground">
+          {/*
+            What "Spara" would do. The sentences describe the dialog and are read out: the region is here from the moment
+            the form opens, since one that comes with its text is not announced, and focus stays on the button. The lists
+            are beside it, or a hundred rows would be read with it.
+          */}
+          <div className={asking ? "rounded-md bg-muted px-3 py-2 text-sm leading-relaxed text-foreground" : "sr-only"}>
+            <div role="status" aria-live="polite" aria-atomic="true">
+              {asking ? (
                 <DialogDescription asChild className="text-foreground">
                   <div>
                     <BreakEffects effects={asking} preview />
                   </div>
                 </DialogDescription>
-                <BreakLists effects={asking} preview />
-              </div>
-              <BreakChoices effects={asking} fill={fill} notify={notify} onFill={setFill} onNotify={setNotify} />
+              ) : null}
             </div>
+            {asking ? <BreakLists effects={asking} preview /> : null}
+          </div>
+          {asking ? (
+            <BreakChoices effects={asking} fill={fill} notify={notify} onFill={setFill} onNotify={setNotify} />
           ) : (
           <div className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">

@@ -562,6 +562,25 @@ describe("Vad som sägs innan något sparas", () => {
     expect((within(dialog).getByLabelText("notify(88)") as HTMLInputElement).checked).toBe(true);
   });
 
+  it("puts the sentences in a region that was there with the form, so that they are read out, and leaves focus on the button", async () => {
+    previewMock.mockResolvedValue({ ...PREVIEW, removedExtraOrMovedLessons: [{ date: "2027-02-23", startTime: "08:00", subjectName: "Matematik", groupName: "8A", kind: "EXTRA" }] });
+    render(<BreaksPage />);
+    const user = await openCreate();
+    const region = within(screen.getByRole("dialog")).getByRole("status");
+    expect(region.textContent).toBe("");
+    fireEvent.change(screen.getByLabelText("name"), { target: { value: "Sportlov" } });
+    fillDates("2027-02-22", "2027-02-26");
+    await user.click(screen.getByRole("button", { name: "save" }));
+
+    expect(region.isConnected).toBe(true);
+    expect(region.textContent).toContain("removedPreview(12)");
+    // The rows stand beside the region, which says only that they are there.
+    expect(region.textContent).toContain("listed(1)");
+    expect(region.textContent).not.toContain("Matematik");
+    expect(screen.getByRole("dialog").textContent).toContain("Matematik");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "save" }));
+  });
+
   it("sends nothing about the choices left on, and only an off", async () => {
     previewMock.mockResolvedValue(PREVIEW);
     render(<BreaksPage />);
@@ -622,6 +641,21 @@ describe("Vad som sägs innan något sparas", () => {
     expect(said).toContain("restored(30)");
     expect(said).toContain("notified(88)");
     expect(said).not.toContain("substitutes");
+  });
+
+  it("does not say anyone was told when the notices could not be written", async () => {
+    previewMock.mockResolvedValue(PREVIEW);
+    removeMock.mockResolvedValue({ removedCalendarLessons: 0, restoredLessons: 30, notified: 88, notificationsFailed: true });
+    render(<BreaksPage />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "deleteNamed(Höstlov)" }));
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(dialog.textContent).toContain("restoredPreview(30)"));
+    await user.click(screen.getByRole("button", { name: "delete" }));
+
+    const said = screen.getByRole("status").textContent ?? "";
+    expect(said).toContain("notificationsFailed");
+    expect(said).not.toContain("notified(88)");
   });
 
   const extra = { date: "2027-02-23", startTime: "08:00", subjectName: "Matematik", groupName: "8A", kind: "EXTRA" };

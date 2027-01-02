@@ -2611,7 +2611,8 @@
       "notRestored": {
         "BEGUN": "{period} fylls inte i: dagen har börjat eller passerat.",
         "NOT_PUBLISHED": "{period} fylls inte i: inget schema är publicerat för de dagarna.",
-        "HANDOVER": "{period} fylls inte i: en överlämning mellan två lärare pågår. Fyll på när den är klar."
+        "HANDOVER": "{period} fylls inte i: en överlämning mellan två lärare pågår. Fyll på när den är klar.",
+        "HANDOVER_DIRECT": "{period} fylls inte i: en överlämning mellan två lärare pågår. Publicera dagarna till kalendern igen när den är klar."
       },
       "notified": "{count, plural, =1 {1 person fick ett besked.} other {# personer fick ett besked.}}",
       "notificationsFailed": "Beskeden kunde inte skickas. Ändringen är sparad.",

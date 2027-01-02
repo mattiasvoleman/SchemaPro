@@ -536,7 +536,7 @@ export interface SchoolBreakEffects {
   /** Lessons put back on days opened, and those laid there as inställda. */
   restoredLessons?: number;
   restoredCancelled?: number;
-  notRestored?: Array<{ reason: "BEGUN" | "NOT_PUBLISHED" | "HANDOVER"; from: string; to: string }>;
+  notRestored?: Array<{ reason: "BEGUN" | "NOT_PUBLISHED" | "HANDOVER" | "HANDOVER_DIRECT"; from: string; to: string }>;
   /** How many people the save's notice reaches. */
   notified?: number;
   notificationsFailed?: boolean;
