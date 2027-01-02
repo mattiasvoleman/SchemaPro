@@ -20,7 +20,7 @@ const report = (over: Partial<AbsenceReport> = {}): AbsenceReport => ({
 const draft = { ...newDraft("2026-10-14", "11:30") };
 
 describe("who to suggest next", () => {
-  const sibling = (id: string) => ({ id, firstName: id, lastName: "Ek", className: null });
+  const sibling = (id: string) => ({ id, firstName: id, lastName: "Ek", className: null, guardians: [] });
 
   it("keeps those still offered, adds those found, each once, and drops whoever is reported", () => {
     const suggested = stillToReport([sibling("b"), sibling("c")], [sibling("a"), sibling("c"), sibling("d")], new Set(["a", "b"]));

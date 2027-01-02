@@ -256,19 +256,22 @@ export const readRoutes: GatewayRoute[] = [
     });
   }),
 
-  // The box for an absence report asks it of the chosen pupil: nobody in the stub's school is of age or protected.
+  // The box for an absence report asks it once a report is saved: nobody in the stub's school is of age or protected.
   route("GET", "/api/v1/guardian-links/siblings", (context) => {
     if (context.person?.persona !== "admin") return context.person ? new Reply(403, { message: "Forbidden." }) : unauthorised;
     const studentId = context.query.get("studentId");
     const guardians = new Set(GUARDIAN_LINKS.filter((link) => link.studentId === studentId).map((link) => link.guardianId));
     const shared = new Set(GUARDIAN_LINKS.filter((link) => guardians.has(link.guardianId) && link.studentId !== studentId).map((link) => link.studentId));
     return {
-      ofAge: false,
       siblings: STUDENT_LIST.filter((pupil) => shared.has(pupil.id)).map((pupil) => ({
         id: pupil.id,
         firstName: pupil.firstName,
         lastName: pupil.lastName,
         className: Object.values(GROUPS).find((group) => group.id === pupil.studentGroupId)?.name ?? null,
+        guardians: GUARDIAN_LINKS.filter((link) => link.studentId === pupil.id && guardians.has(link.guardianId)).map((link) => {
+          const guardian = byId(ALL_PEOPLE, link.guardianId)!;
+          return `${guardian.firstName} ${guardian.lastName}`;
+        }),
       })),
     };
   }),

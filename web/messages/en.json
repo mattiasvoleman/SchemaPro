@@ -15553,6 +15553,7 @@
     "byUNKNOWN": "Reported by someone unknown",
     "ofAge": "Of age",
     "sameGuardian": "Shares a guardian: {names}.",
+    "sibling": "{name}, {className} (guardians: {guardians})",
     "reportAlso": "Report {name} too"
   }
 }

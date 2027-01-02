@@ -15,6 +15,8 @@ export interface SearchedPerson {
   className: string | null;
   /** Skyddad identitet. */
   protectedIdentity?: true;
+  /** Of age. Said of pupils, where pupils alone are asked for. */
+  ofAge?: true;
 }
 
 export interface SearchView {

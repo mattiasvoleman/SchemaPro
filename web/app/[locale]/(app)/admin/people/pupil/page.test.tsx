@@ -951,7 +951,7 @@ describe("a call about the pupil", () => {
 
   beforeEach(() => {
     const read = get.getMockImplementation()!;
-    get.mockImplementation(async (path: string) => (path.startsWith("/api/v1/guardian-links/siblings") ? { ofAge: false, siblings: [] } : read(path)));
+    get.mockImplementation(async (path: string) => (path.startsWith("/api/v1/guardian-links/siblings") ? { siblings: [] } : read(path)));
   });
 
   it("opens the box on that pupil, who Enter then reports", async () => {
@@ -963,9 +963,29 @@ describe("a call about the pupil", () => {
     expect(within(box).getByText("Elsa Ek")).toBeInTheDocument();
     expect(within(box).getByText("7A")).toBeInTheDocument();
     await waitFor(() => expect(within(box).getByRole("button", { name: "Spara" })).toHaveFocus());
+    expect(within(box).queryByText("Myndig")).toBeNull();
+    // Siblings are asked about once the report is written, not for a box that is only opened.
+    expect(get).not.toHaveBeenCalledWith(`/api/v1/guardian-links/siblings?studentId=${ID}`);
     await userEvent.keyboard("{Enter}");
     await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/absence-reports", expect.objectContaining({ studentId: ID, type: "SICK" })));
-    expect(get).toHaveBeenCalledWith(`/api/v1/guardian-links/siblings?studentId=${ID}`);
+    await waitFor(() => expect(get).toHaveBeenCalledWith(`/api/v1/guardian-links/siblings?studentId=${ID}`));
+  });
+
+  it("says in the box that a pupil of age is one, as the page's own read says", async () => {
+    state.onboarding = pupilOf({ pupil: { ...pupilOf().pupil, ofAge: true } });
+    open(`/sv/admin/people/pupil?id=${ID}&anmal=1`);
+    expect(within(await dialog()).getByText("Myndig")).toBeInTheDocument();
+  });
+
+  it("hands the focus back to its button when the box is closed", async () => {
+    open();
+    await loaded();
+    const button = screen.getByRole("button", { name: "Anmäl frånvaro" });
+    await userEvent.click(button);
+    await dialog();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(button).toHaveFocus());
   });
 
   it("opens it at once for a hit in Sök, and takes the ask off the address", async () => {
@@ -988,6 +1008,30 @@ describe("a call about the pupil", () => {
     await waitFor(() => expect(window.location.search).toBe(`?id=${ID}`));
     expect(screen.queryByRole("button", { name: "Anmäl frånvaro" })).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("does not open it again when the pupil is read anew", async () => {
+    open(`/sv/admin/people/pupil?id=${ID}&anmal=1`);
+    await dialog();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    state.onboarding = pupilOf({ pupil: { ...pupilOf().pupil, firstName: "Ella" } });
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await screen.findByRole("heading", { level: 1, name: "Ella Ek" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("says in the box and after the save that the pupil has a protected identity", async () => {
+    post.mockResolvedValue({});
+    state.onboarding = pupilOf({ pupil: { ...pupilOf().pupil, protectedIdentity: true } });
+    open(`/sv/admin/people/pupil?id=${ID}&anmal=1`);
+    const box = await dialog();
+    expect(within(box).getByText("Skyddad identitet")).toBeInTheDocument();
+    await userEvent.click(within(box).getByRole("button", { name: "Spara" }));
+    await waitFor(() => expect(within(box).getByRole("status").textContent).toContain("skyddad identitet"));
   });
 
   it("says by the name that a pupil has a protected identity, and nothing where they have none", async () => {

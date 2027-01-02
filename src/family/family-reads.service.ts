@@ -153,9 +153,8 @@ function clock(value: Date | null): string | null {
 }
 
 export interface DeskPupilView {
-  /** The pupil asked about is of age: the box says so, and no sibling is suggested. */
-  ofAge: boolean;
-  siblings: Array<{ id: string; firstName: string; lastName: string; className: string | null }>;
+  /** With the active guardians each shares with the pupil asked about, by name: whoever answers sees whether that is who is calling. */
+  siblings: Array<{ id: string; firstName: string; lastName: string; className: string | null; guardians: string[] }>;
 }
 
 const SWEDISH = new Intl.Collator('sv');
@@ -278,8 +277,9 @@ export class FamilyReadsService {
 
   /**
    * GET /api/v1/guardian-links/siblings?studentId: what the school's box for an absence report asks about the pupil it is
-   * about. Whether they are of age, and who else is a pupil here with one of their guardians, so that the call can be
-   * taken for them too. A pupil of age has no suggestions and is none, and one with a protected identity is never named.
+   * about once a report is saved: who else is a pupil here with one of their guardians, so that the call can be taken
+   * for them too, and which guardians those are. A pupil of age has no suggestions and is none, and one with a protected
+   * identity is never named.
    */
   async siblings(query: GuardianLinksQueryDto, user: AuthenticatedUser): Promise<DeskPupilView> {
     const schoolId = requireSchoolId(user);
@@ -292,14 +292,15 @@ export class FamilyReadsService {
       // The day is Sweden's, as app.pupil_is_of_age counts it.
       const today = todayInZone('Europe/Stockholm').getTime();
       const ofAge = (dates: { adultFrom: Date } | null) => dates !== null && dates.adultFrom.getTime() <= today;
-      if (ofAge(pupil.adultDate)) return { ofAge: true, siblings: [] };
+      if (ofAge(pupil.adultDate)) return { siblings: [] };
 
       const own = await tx.guardianStudent.findMany({
         where: { schoolId, studentId: query.studentId, guardian: { isActive: true } },
-        select: { guardianId: true },
+        select: { guardianId: true, guardian: { select: { firstName: true, lastName: true } } },
       });
       const guardianIds = own.map((link) => link.guardianId);
-      if (guardianIds.length === 0) return { ofAge: false, siblings: [] };
+      if (guardianIds.length === 0) return { siblings: [] };
+      const guardianNames = new Map(own.map((link) => [link.guardianId, `${link.guardian.firstName} ${link.guardian.lastName}`]));
       const shared = await tx.guardianStudent.findMany({
         where: { schoolId, guardianId: { in: guardianIds }, studentId: { not: query.studentId }, student: { isActive: true, role: 'STUDENT' } },
         select: {
@@ -316,19 +317,24 @@ export class FamilyReadsService {
         },
       });
       const marked = shared.length > 0 ? await markedIds(tx, schoolId) : new Set<string>();
-      const named = shared.filter((link) => !ofAge(link.student.adultDate) && !marked.has(link.student.id));
+      // A link through a guardian with a protected identity is held out, as the guardians' file holds it out.
+      const named = shared.filter((link) => !ofAge(link.student.adultDate) && !marked.has(link.student.id) && !marked.has(link.guardianId));
       const siblings = [...new Map(named.map((link) => [link.student.id, link.student])).values()]
         .map(({ id, firstName, lastName, studentGroup }) => ({
           id,
           firstName,
           lastName,
           className: studentGroup?.kind === 'CLASS' ? classLabel(studentGroup, new Date()) : null,
+          guardians: named
+            .filter((link) => link.student.id === id)
+            .map((link) => guardianNames.get(link.guardianId)!)
+            .sort(SWEDISH.compare),
         }))
         .sort((a, b) => SWEDISH.compare(a.firstName, b.firstName) || SWEDISH.compare(a.lastName, b.lastName) || SWEDISH.compare(a.id, b.id));
       if (siblings.length > 0) {
         await recordRead(tx, 'GUARDIANS', [query.studentId, ...siblings.map((sibling) => sibling.id), ...named.map((link) => link.guardianId)], user.channel);
       }
-      return { ofAge: false, siblings };
+      return { siblings };
     });
   }
 

@@ -44,6 +44,7 @@ export default function PupilPage() {
   const writesDrift = profileWrites(profile.adminProfile === undefined ? "FULL" : profile.adminProfile, "DRIFT");
   const [desk, setDesk] = useState<{ open: boolean; pupil: DeskPupil } | null>(null);
   const [asked, setAsked] = useState(false);
+  const reportButton = useRef<HTMLButtonElement>(null);
   // undefined until the address is read: a server render has none, and the new pupil's form must not flash on a pupil's page.
   const [id, setId] = useState<string | null | undefined>(undefined);
   const [year, setYear] = useState<string | null>(null);
@@ -89,7 +90,13 @@ export default function PupilPage() {
     if (!data) return;
     setDesk({
       open: true,
-      pupil: { id: data.pupil.id, name: title, className: data.placement?.className ?? null, protectedIdentity: data.pupil.protectedIdentity === true },
+      pupil: {
+        id: data.pupil.id,
+        name: title,
+        className: data.placement?.className ?? null,
+        protectedIdentity: data.pupil.protectedIdentity === true,
+        ofAge: data.pupil.ofAge === true,
+      },
     });
   };
   // Asked for in the address: once, when the pupil has been read.
@@ -110,7 +117,7 @@ export default function PupilPage() {
         meta={data?.pupil.protectedIdentity ? <Badge variant="warning">{t("protected")}</Badge> : undefined}
         actions={
           mayReport ? (
-            <Button onClick={report}>
+            <Button ref={reportButton} onClick={report}>
               <Plus aria-hidden="true" />
               {t("reportAbsence")}
             </Button>
@@ -147,6 +154,11 @@ export default function PupilPage() {
           today={schoolToday(school?.timezone ?? "Europe/Stockholm")}
           changing={null}
           preset={desk.pupil}
+          // The box cannot hand the focus back itself: its search field takes it before the dialog has seen who had it.
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            reportButton.current?.focus();
+          }}
           onFailed={() => {
             setDesk(null);
             toast.error(tCommon("error"));
