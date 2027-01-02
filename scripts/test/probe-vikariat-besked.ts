@@ -19,6 +19,7 @@
  *   (vb-e) ett databasfel som ett steg i en bit sväljer (sändningen till lärarnas appar sväljer sina egna) lämnar bitens transaktion avbruten och dess COMMIT blir en tyst ROLLBACK: biten tas inte för skriven, den försöks igen och alla besked finns;
  *   (vb-d) en liten `bulk` (10 lektioner) skriver beskeden i beslutets egen transaktion: kommer beslutet, kommer beskeden, och en `bulk` som nekas skriver inga.
  *   (vb-f) beskeden är verkligen i beslutets transaktion: när varje bit efter commit nekas har en `bulk` på 100 lektioner ändå alla sina besked och säger inget som förlorat.
+ *   (vb-k) håller någon annan en mottagares personrad väntar beskeden i beslutets transaktion högst NOTICE_LOCK_WAIT på den: beslutet är sparat medan raden ännu hålls, och alla besked skrivs efteråt;
  *   (vb-j) fem lektioner i ett tryck kommer i elevens lista (nyast först, på `createdAt`) i den ordning de skrevs, som när varje besked skrevs för sig;
  *   (vb-h) lärarnas appar får sändningen för varje lektion i en `bulk` exakt en gång, också för lektionerna i en bit vars besked inte gick att skriva (appen hör om en lektion bara genom sändningen); den riktiga
  *          RealtimeService läser lektionerna som API-rollen med beslutsfattarens claims och en inspelande gateway tar emot det den skickar: bara lektionens egen lärare, lektionens nya status;
@@ -275,6 +276,45 @@ async function main(): Promise<void> {
       }
       assert.equal(await cancelled(school), 100);
       assert.equal((await noticesOf(school)).length, expectedNotices(school), 'every notice is written, with the decision');
+    });
+
+    await check('(vb-k) a recipient whose row another transaction holds does not keep the decision: it is saved while the row is still held, and every notice is written after it', async () => {
+      const school = await plant(owner, 'k', 40);
+      const [guardian] = await owner.$queryRawUnsafe<Array<{ id: string }>>(
+        `SELECT "id"::text AS id FROM "Users" WHERE "schoolId"='${school.schoolId}' AND "role"='GUARDIAN' AND "id" = ANY(ARRAY[${school.lessons[0]!.recipients.map((id) => `'${id}'`).join(',')}]::uuid[]) ORDER BY "email" LIMIT 1`,
+      );
+      assert.ok(guardian, 'the first lesson has a guardian');
+      let release!: () => void;
+      let taken!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const locked = new Promise<void>((resolve) => (taken = resolve));
+      // An account being removed, or an import that has written this address and not committed: FOR UPDATE on the person's row.
+      const holding = owner.$transaction(
+        async (tx) => {
+          await tx.$queryRawUnsafe(`SELECT "id" FROM "Users" WHERE "id"='${guardian.id}' FOR UPDATE`);
+          taken();
+          await held;
+        },
+        { timeout: 60_000 },
+      );
+      await locked;
+      const running = cover.bulk({ action: 'CANCELLED', items: items(school) } as never, school.admin);
+      let savedWhileHeld = false;
+      try {
+        for (const until = Date.now() + 20_000; Date.now() < until && !savedWhileHeld; ) {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          savedWhileHeld = (await cancelled(school)) === 40;
+        }
+      } finally {
+        release();
+        await holding;
+      }
+      const answer = await running;
+      assert.ok(savedWhileHeld, 'the decision waited for the held row instead of leaving its notices for later');
+      assert.equal(answer.done, 40);
+      assert.equal((answer as { unnotified?: string[] }).unnotified, undefined, 'nothing is said as lost');
+      const notices = await noticesOf(school);
+      assert.equal(notices.length, expectedNotices(school), `the notices written: ${notices.length} of ${expectedNotices(school)}`);
     });
 
     await check('(vb-j) five lessons of one class in one bulk are listed to each pupil, newest first as the bell and the app read them, in the reverse of the order they were told, as when each notice was written on its own', async () => {
