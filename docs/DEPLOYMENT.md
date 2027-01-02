@@ -10685,7 +10685,7 @@ The migration stays. Revert the code of the merge; the column is then neither wr
 
 `src/calendar/room-writers.inventory.spec.ts` and the marks' specs in web and app. On a real database: section 800 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-ny-sal.ts`.
 
-## 91. An Ångra tells a vikarie of a week's passes in one notice
+## 93. An Ångra tells a vikarie of a week's passes in one notice
 
 No migration. An *Ångra* (one lesson, several at once, or an absence withdrawn or shortened with its decisions undone) that takes away two or more of one person's vikariepass in one week writes that person one notice and one e-mail for them: `LESSON_COVER_WITHDRAWN` as before, its four fields those of the first pass, with `meta.lessonCount`, `week` and `lessons`. Passes the same *Ångra* gives back to somebody are gathered the same way, as a booking by week is (`LESSON_SUBSTITUTE` with `cover: true`). One pass in a week is told as before, and the class, its guardians and the lesson's teachers get the same rows as before, one for each lesson. The push already says a number; it counts the lessons.
 
