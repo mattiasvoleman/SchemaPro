@@ -1251,14 +1251,19 @@ export class ImportService {
     // may have changed, and what is held cannot change until this commits.
     const involved = [...new Set(judged.flatMap((entry) => [entry.studentId, ...(entry.guardianId ? [entry.guardianId] : [])]))];
     await holdPupils(tx, involved);
-    const active = new Set(
+    const held = new Map<string, string>(
       involved.length === 0
         ? []
-        : (await tx.user.findMany({ where: { id: { in: involved }, isActive: true }, select: { id: true } })).map((person) => person.id),
+        : (await tx.user.findMany({ where: { id: { in: involved }, isActive: true }, select: { id: true, role: true } })).map((person) => [person.id, person.role]),
     );
     const standing: Judged[] = [];
     for (const entry of judged) {
-      if (!active.has(entry.studentId) || (entry.guardianId !== null && !active.has(entry.guardianId))) {
+      // A change of role waits for the rows held above and they for it: a guardian who has become something else is not linked.
+      if (held.has(entry.studentId) && entry.guardianId !== null && held.has(entry.guardianId) && held.get(entry.guardianId) !== 'GUARDIAN') {
+        report.errors.push({ row: entry.position, message: 'Vårdnadshavaren fick en annan roll medan filen lästes in. Läs in filen igen.' });
+        continue;
+      }
+      if (!held.has(entry.studentId) || (entry.guardianId !== null && !held.has(entry.guardianId))) {
         report.errors.push({
           row: entry.position,
           message: 'Eleven eller vårdnadshavaren ändrades medan filen lästes in och är inte längre aktiv. Läs in filen igen.',

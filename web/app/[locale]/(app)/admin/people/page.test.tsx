@@ -2022,6 +2022,93 @@ describe("People page", () => {
     });
   });
 
+  describe("a guardian whose role changes", () => {
+    const held = () => new ApiError(409, "Personen är vårdnadshavare för 2 barn.", "PERSON_HAS_GUARDIAN_LINKS", { links: 2 });
+    const saveGunAsTeacher = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(editButton("Gun Berg"));
+      await user.click(screen.getAllByRole("combobox")[0]!);
+      await user.click(screen.getByRole("option", { name: "TEACHER" }));
+      await user.click(screen.getByRole("button", { name: "save" }));
+    };
+
+    beforeEach(() => {
+      state.withGuardian = true;
+    });
+
+    it("is asked about the links when the gateway holds the change, and saved with the word on a yes", async () => {
+      updatePerson.mockRejectedValueOnce(held());
+      const user = userEvent.setup();
+      render(<PeoplePage />);
+
+      await saveGunAsTeacher(user);
+      const asked = await screen.findByRole("dialog", { name: "roleLinksTitle(Gun Berg)" });
+      expect(within(asked).getByText("roleLinksBody(Gun Berg|2)")).toBeInTheDocument();
+      // The first save does not say that the links may go, and the held answer is a question and not an error.
+      expect(updatePerson).toHaveBeenCalledWith({ id: "gu-1", role: "TEACHER" });
+      expect(toast.error).not.toHaveBeenCalled();
+      expect(toast.success).not.toHaveBeenCalled();
+
+      await user.click(within(asked).getByRole("button", { name: "roleLinksConfirm(2)" }));
+
+      expect(updatePerson).toHaveBeenCalledTimes(2);
+      expect(updatePerson).toHaveBeenLastCalledWith({ id: "gu-1", role: "TEACHER", removeGuardianLinks: true });
+      expect(toast.success).toHaveBeenCalledWith("updated");
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    });
+
+    it("sends a yes once, also while the invitation of the same save is on its way", async () => {
+      updatePerson.mockRejectedValueOnce(held());
+      inviteOne.mockReturnValue(new Promise(() => {}));
+      const user = userEvent.setup();
+      render(<PeoplePage />);
+
+      await user.click(editButton("Gun Berg"));
+      await user.click(screen.getAllByRole("combobox")[0]!);
+      await user.click(screen.getByRole("option", { name: "TEACHER" }));
+      await user.click(screen.getByRole("switch", { name: "sendInvitation" }));
+      await user.click(screen.getByRole("button", { name: "save" }));
+      const asked = await screen.findByRole("dialog", { name: "roleLinksTitle(Gun Berg)" });
+      const yes = within(asked).getByRole("button", { name: "roleLinksConfirm(2)" });
+      await user.click(yes);
+      await user.click(yes);
+
+      expect(updatePerson).toHaveBeenCalledTimes(2);
+      expect(inviteOne).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not ask about somebody the dialog has turned away from: the sentence is said instead", async () => {
+      let refuse!: (error: unknown) => void;
+      updatePerson.mockImplementationOnce(() => new Promise((_resolve, reject) => { refuse = reject; }));
+      const user = userEvent.setup();
+      render(<PeoplePage />);
+
+      await user.click(editButton("Gun Berg"));
+      await user.click(screen.getAllByRole("combobox")[0]!);
+      await user.click(screen.getByRole("option", { name: "TEACHER" }));
+      await user.click(screen.getByRole("button", { name: "save" }));
+      await user.keyboard("{Escape}");
+      await user.click(editButton("Alma Berg"));
+      refuse(held());
+
+      await waitFor(() => expect(toast.error).toHaveBeenCalled());
+      expect(screen.queryByRole("dialog", { name: /^roleLinksTitle/ })).not.toBeInTheDocument();
+    });
+
+    it("saves nothing more on a no, and stays on the person", async () => {
+      updatePerson.mockRejectedValueOnce(held());
+      const user = userEvent.setup();
+      render(<PeoplePage />);
+
+      await saveGunAsTeacher(user);
+      const asked = await screen.findByRole("dialog", { name: "roleLinksTitle(Gun Berg)" });
+      await user.click(within(asked).getByRole("button", { name: "cancel" }));
+
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "roleLinksTitle(Gun Berg)" })).not.toBeInTheDocument());
+      expect(updatePerson).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("button", { name: "save" })).toBeInTheDocument();
+    });
+  });
+
   describe("roles and profiles (Roller i skolan)", () => {
     it("shows a decider the administrator's profile and HR-läs, and sends them only when the chooser changed them", async () => {
       state.administrators = new Map([["a-1", { id: "a-1", adminProfile: "SCHEMALAGGARE", hrRead: true }]]);

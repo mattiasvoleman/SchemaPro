@@ -282,6 +282,7 @@ export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
   OVERRIDE_WITHOUT_POST: ["count"],
   OWN_DISTRIBUTION_REQUIRED: [],
   PERIOD_ENDS_BEFORE_START: ["to", "from"],
+  PERSON_HAS_GUARDIAN_LINKS: ["links"],
   PERSON_HAS_NO_ADDRESS: [],
   PERSON_HAS_STAFF_ROWS: ["role", "employments", "qualifications", "duties", "shifts", "where"],
   PERSON_NOT_FOUND: [],

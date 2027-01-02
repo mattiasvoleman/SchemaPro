@@ -4948,7 +4948,10 @@ describe('ImportService, guardians', () => {
       Promise.resolve(
         args.where.id === undefined
           ? found
-          : (stillActive ?? (found as { id: string }[]).map((person) => person.id)).map((id) => ({ id })),
+          : (stillActive ?? (found as { id: string }[]).map((person) => person.id)).map((id) => ({
+              id,
+              role: (found as { id: string; role: string }[]).find((person) => person.id === id)?.role,
+            })),
       ),
     );
     tx.user.createManyAndReturn.mockImplementation((args: { data: { email: string }[] }) =>
@@ -4965,6 +4968,17 @@ describe('ImportService, guardians', () => {
     prisma = createPrismaMock(tx);
     users = { create: jest.fn() };
     service = new ImportService(prisma as unknown as PrismaService, users as unknown as UsersService);
+  });
+
+  it('does not link a guardian whose role moved between the judgement and the hold', async () => {
+    tx.user.findMany.mockImplementation((args: { where: { id?: unknown } }) =>
+      Promise.resolve(args.where.id === undefined ? [alma, gun] : [{ id: ALMA, role: 'STUDENT' }, { id: GUN, role: 'TEACHER' }]),
+    );
+
+    const report = await service.importGuardians(rowsOf(row('gun@example.com', 'alma@example.com')), testUser());
+
+    expect(report.errors).toEqual([{ row: 1, message: 'Vårdnadshavaren fick en annan roll medan filen lästes in. Läs in filen igen.' }]);
+    expect(tx.guardianStudent.createMany).not.toHaveBeenCalled();
   });
 
   it('makes a guardian the school does not have, uninvited, and links them to the pupil', async () => {

@@ -48865,6 +48865,9 @@
           "adultFrom": {
             "type": "string",
             "nullable": true
+          },
+          "removeGuardianLinks": {
+            "type": "boolean"
           }
         }
       },

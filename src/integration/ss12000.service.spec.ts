@@ -1102,6 +1102,8 @@ describe('Ss12000Service', () => {
         ({ where }: { where: { role?: string } }) =>
           Promise.resolve(where.role === 'GUARDIAN' ? guardian : person),
       );
+      // The guardian's row, held and asked its role again before the link.
+      tx.$queryRaw.mockResolvedValue(guardian ? [guardian] : []);
     };
 
     beforeEach(() => {
@@ -1655,6 +1657,20 @@ describe('Ss12000Service', () => {
         update: {},
       });
       expect(result.guardianLinks).toBe(1);
+    });
+
+    it('does not link a guardian whose role moved before their row was held', async () => {
+      arrangeUsers({ id: STUDENT_ID, role: 'STUDENT' }, { id: GUARDIAN_ID });
+      tx.$queryRaw.mockResolvedValue([]);
+
+      const result = await service.importPersons(SCHOOL_ID, [
+        { email: 'karin@example.test', responsibleEmails: ['mor.andersson@example.test'] },
+      ]);
+
+      const holds = tx.$queryRaw.mock.calls.filter((call) => (call[0] as string[]).join('?').includes('FOR SHARE'));
+      expect(holds).toEqual([[expect.anything(), GUARDIAN_ID]]);
+      expect(tx.guardianStudent.upsert).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ guardianLinks: 0, needsProvisioning: ['mor.andersson@example.test'] });
     });
 
     it('reports unknown guardians for provisioning without linking', async () => {

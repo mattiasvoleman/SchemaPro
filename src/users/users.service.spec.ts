@@ -2152,6 +2152,84 @@ describe('UsersService', () => {
       });
     });
 
+    describe('a change of role away from guardian', () => {
+      const guardianOf = (links: number) => {
+        storeUser({ role: UserRole.GUARDIAN, studentGroupId: null });
+        tx.guardianStudent.count.mockResolvedValue(links);
+        tx.user.update.mockResolvedValue({ id: USER_ID });
+      };
+
+      it.each([1, 3])('answers how many links there are (%i) and writes nothing until the request says they go', async (links) => {
+        guardianOf(links);
+
+        for (const patch of [{ role: UserRole.TEACHER }, { role: UserRole.TEACHER, removeGuardianLinks: false }]) {
+          const refused = (await service.update(USER_ID, patch, testUser()).catch((error: unknown) => error)) as ConflictException;
+          expect(refused).toBeInstanceOf(ConflictException);
+          expect(refused.getResponse()).toEqual(expect.objectContaining({ code: 'PERSON_HAS_GUARDIAN_LINKS', params: { links } }));
+        }
+
+        expect(tx.guardianStudent.count).toHaveBeenCalledWith({ where: { guardianId: USER_ID } });
+        expect(tx.guardianStudent.deleteMany).not.toHaveBeenCalled();
+        expect(tx.user.update).not.toHaveBeenCalled();
+      });
+
+      it('removes that guardian’s links, then changes the role, when the request says so', async () => {
+        guardianOf(2);
+
+        await service.update(USER_ID, { role: UserRole.STUDENT, removeGuardianLinks: true }, testUser());
+
+        expect(tx.guardianStudent.deleteMany.mock.calls).toEqual([[{ where: { guardianId: USER_ID } }]]);
+        // The request's own word is not a column of the person.
+        expect(tx.user.update).toHaveBeenCalledWith({ where: { id: USER_ID }, data: { role: UserRole.STUDENT } });
+        expect(tx.guardianStudent.deleteMany.mock.invocationCallOrder[0]).toBeLessThan(tx.user.update.mock.invocationCallOrder[0]!);
+      });
+
+      it('asks nothing of a guardian with no links', async () => {
+        guardianOf(0);
+
+        await service.update(USER_ID, { role: UserRole.TEACHER }, testUser());
+
+        expect(tx.guardianStudent.deleteMany).not.toHaveBeenCalled();
+        expect(tx.user.update).toHaveBeenCalled();
+      });
+
+      it.each([
+        ['a guardian who stays one', UserRole.GUARDIAN, { role: UserRole.GUARDIAN, firstName: 'Gun', removeGuardianLinks: true }],
+        ['a guardian whose name is all that changes', UserRole.GUARDIAN, { firstName: 'Gun', removeGuardianLinks: true }],
+        ['a person who was no guardian', UserRole.STUDENT, { role: UserRole.GUARDIAN, removeGuardianLinks: true }],
+        ['a teacher whose name is all that changes', UserRole.TEACHER, { firstName: 'Gun' }],
+      ])('leaves the links alone for %s', async (_case, from, patch) => {
+        storeUser({ role: from, studentGroupId: null });
+        tx.guardianStudent.count.mockResolvedValue(2);
+        tx.user.update.mockResolvedValue({ id: USER_ID });
+
+        await service.update(USER_ID, patch, testUser());
+
+        expect(tx.guardianStudent.count).not.toHaveBeenCalled();
+        expect(tx.guardianStudent.deleteMany).not.toHaveBeenCalled();
+      });
+
+      it('lets the word through the request pipe, as a boolean and nothing else', async () => {
+        const pipe = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true, transformOptions: { enableImplicitConversion: false } });
+        const asBody = { type: 'body' as const, metatype: UpdateUserDto };
+
+        await expect(pipe.transform({ role: 'TEACHER', removeGuardianLinks: true }, asBody)).resolves.toMatchObject({ removeGuardianLinks: true });
+        await expect(pipe.transform({ role: 'TEACHER', removeGuardianLinks: 'false' }, asBody)).rejects.toBeInstanceOf(BadRequestException);
+      });
+
+      it('is refused to who may not change a role before any link is counted', async () => {
+        guardianOf(2);
+
+        await expect(
+          service.update(USER_ID, { role: UserRole.TEACHER, removeGuardianLinks: true }, testUser({ adminProfile: 'EXPEDITION' })),
+        ).rejects.toThrow(ForbiddenException);
+
+        expect(tx.guardianStudent.count).not.toHaveBeenCalled();
+        expect(tx.guardianStudent.deleteMany).not.toHaveBeenCalled();
+        expect(tx.user.update).not.toHaveBeenCalled();
+      });
+    });
+
     it('404s an id the caller cannot see before validating anything', async () => {
       storeUser(null);
 

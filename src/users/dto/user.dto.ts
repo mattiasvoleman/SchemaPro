@@ -190,6 +190,15 @@ export class UpdateUserDto {
   @IsOptional()
   @IsCalendarDate()
   adultFrom?: string | null;
+
+  /**
+   * Said with a role change away from guardian: the person's links to children are removed with the change. Without it such a
+   * change of a person who has links is a 409 PERSON_HAS_GUARDIAN_LINKS with their number (`links`), and nothing is written.
+   * On any other request it changes nothing.
+   */
+  @IsOptional()
+  @IsBoolean()
+  removeGuardianLinks?: boolean;
 }
 
 /**

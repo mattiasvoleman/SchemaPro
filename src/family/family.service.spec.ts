@@ -139,6 +139,18 @@ describe('FamilyService', () => {
       });
     });
 
+    it('holds the guardian’s row before reading the role, so that a change of role waits for the link or is seen by it', async () => {
+      arrangeUsers(guardianRow, studentRow);
+      tx.guardianStudent.upsert.mockResolvedValue({ id: LINK_ID });
+
+      await service.createLink(linkDto, testUser());
+
+      const [strings, ...values] = tx.$queryRaw.mock.calls[0] as unknown as [TemplateStringsArray, ...unknown[]];
+      expect(strings.join('?')).toBe('SELECT 1 FROM "Users" WHERE "id" = ?::uuid FOR SHARE');
+      expect(values).toEqual([GUARDIAN_ID]);
+      expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.user.findUnique.mock.invocationCallOrder[0]!);
+    });
+
     it('rejects an unknown guardian', async () => {
       arrangeUsers(null, studentRow);
 
