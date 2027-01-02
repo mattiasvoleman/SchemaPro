@@ -17,6 +17,7 @@ import { recordRead } from '../access-log/access-log';
 import { assertAdministratorMay } from '../auth/roles.guard';
 import { PrismaService } from '../database/prisma.service';
 import { tellNewMentors } from '../family/leave-notices';
+import { readWhoLeft, type LeftSchoolYear } from './left-school';
 import { NotificationsService } from '../notifications/notifications.service';
 import { requireSchoolId } from '../common/utils/request-context';
 import { todayInZone, zonedTimeToUtc } from '../common/utils/time';
@@ -384,6 +385,44 @@ export class UsersService {
       if (group.role === 'SCHOOL_ADMIN' && group.teaches) teachingAdministrators += group._count._all;
     }
     return { byRole, teachingAdministrators };
+  }
+
+  /**
+   * The pupils who left school and are still active (left-school.ts), by läsår. Ids, so no name sits in a response;
+   * the pupils are recorded as read (ROSTER). The write is the PERSONAL area's, so the read is too: a GET asks no
+   * area in the guard.
+   */
+  async leftSchool(user: AuthenticatedUser): Promise<{ years: LeftSchoolYear[] }> {
+    return this.whoHasLeft(user, async (tx, years) => {
+      await recordRead(tx, 'ROSTER', years.flatMap((year) => year.studentIds), user.channel);
+      return { years };
+    });
+  }
+
+  /** {@link leftSchool} as counts, which name nobody: what tells the page that there is anything to open. */
+  async leftSchoolCounts(
+    user: AuthenticatedUser,
+  ): Promise<{ years: { academicYearId: string; name: string; endDate: string; count: number }[] }> {
+    return this.whoHasLeft(user, async (_tx, years) => ({
+      years: years.map(({ academicYearId, name, endDate, studentIds }) => ({ academicYearId, name, endDate, count: studentIds.length })),
+    }));
+  }
+
+  private async whoHasLeft<T>(
+    user: AuthenticatedUser,
+    answer: (tx: PrismaClient, years: LeftSchoolYear[]) => Promise<T>,
+  ): Promise<T> {
+    assertAdministratorMay(user, { kind: 'area', areas: ['PERSONAL'] });
+    const schoolId = requireSchoolId(user);
+    try {
+      return await this.prisma.withRls(user, async (tx) => {
+        const today = todayInZone(await schoolTimezone(tx, schoolId));
+        return answer(tx, await readWhoLeft(tx, schoolId, today));
+      });
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      rethrowPrismaError(error);
+    }
   }
 
   /**
@@ -1179,12 +1218,19 @@ export class UsersService {
    * database's own trigger, 20270508090000). A dry run says for how many:
    * it writes and rolls back, so the count follows that rule and no copy
    * of it.
+   *
+   * `leftOn` is the last day at school of every pupil the call ends, as
+   * update() takes it for one: refused pupil by pupil where that route refuses
+   * it (a dry run too), and written for the whole set in one statement. A
+   * pupil already inactive has their date set as the single route sets it.
    */
   async bulkUpdateStudents(dto: BulkUpdateStudentsDto, user: AuthenticatedUser): Promise<BulkResult<{ plannedChanges: number }>> {
     assertSomeChange(dto.changes);
     const schoolId = requireSchoolId(user);
     const ids = uniqueIds(dto.ids);
     const { studentGroupId, isActive } = dto.changes;
+    const leftOn = dto.changes.leftOn ?? null;
+    if (leftOn !== null && isActive !== false) throw leftOnNeedsInactive();
     const dryRun = dto.dryRun === true;
     const data = {
       ...(studentGroupId !== undefined ? { studentGroupId } : {}),
@@ -1271,6 +1317,13 @@ export class UsersService {
             refused.push(...closed);
             held = new Set([...held, ...closed.map((refusal) => refusal.id)]);
           }
+          let stopsAt: Date | null = null;
+          if (leftOn !== null) {
+            const judgedDay = await judgeLeftOn(tx, schoolId, leftOn, judged.map((row) => row.id));
+            stopsAt = judgedDay.stopsAt;
+            refused.push(...judgedDay.refused);
+            held = new Set([...held, ...judgedDay.refused.map((refusal) => refusal.id)]);
+          }
           const writing = moving.map((row) => row.id).filter((id) => !held.has(id));
           const planned =
             dryRun && writing.length > 0
@@ -1284,6 +1337,15 @@ export class UsersService {
               (id) => tx.user.update({ where: { id }, data }),
             )),
           );
+          // The periods the update opened (and the ones already open) start at the day named; only when nothing
+          // refused, since a day before a return would break the periods' exclusion constraint.
+          if (stopsAt !== null && refused.length === 0) {
+            await tx.$executeRaw`
+              UPDATE "UserDeactivations"
+                 SET "startsAt" = LEAST(${stopsAt}::timestamptz, "recordedAt")
+               WHERE "userId" = ANY(${judged.map((row) => row.id)}::uuid[]) AND "endsAt" IS NULL
+            `;
+          }
           if (this.notifications && moving.length > 0 && !dryRun && refused.length === 0) {
             await tellNewMentors(this.notifications, tx, schoolId);
           }
@@ -1734,31 +1796,13 @@ async function leftOnInstant(
 ): Promise<Date> {
   const leftOn = dto.leftOn;
   const staysInactive = dto.isActive === false || (dto.isActive === undefined && !current.isActive);
-  if (!staysInactive) {
-    throw new BadRequestException({
-      message: 'leftOn: en sista arbetsdag hör till en person som avaktiveras eller redan är avaktiverad.',
-      code: USER_LEFT_ON_NEEDS_INACTIVE,
-    });
-  }
-  const school = await tx.school.findUnique({ where: { id: current.schoolId }, select: { timezone: true } });
-  const timezone = school?.timezone ?? 'Europe/Stockholm';
-  const today = todayInZone(timezone).toISOString().slice(0, 10);
-  if (leftOn > today) {
-    throw new BadRequestException({
-      message: `leftOn: den sista arbetsdagen har inte varit (i dag är ${today}). Avaktivera personen när dagen har gått.`,
-      code: USER_LEFT_ON_IN_THE_FUTURE,
-    });
-  }
+  if (!staysInactive) throw leftOnNeedsInactive();
+  const timezone = await schoolTimezone(tx, current.schoolId);
+  assertLeftOnHasBeen(leftOn, timezone);
   const added = await tx.user.findUnique({ where: { id }, select: { createdAt: true } });
   if (added) {
     const first = todayInZone(timezone, added.createdAt).toISOString().slice(0, 10);
-    if (leftOn < first) {
-      throw new BadRequestException({
-        message: `leftOn: personen lades till i Rastra ${first}, så den sista arbetsdagen kan inte ligga före det.`,
-        code: USER_LEFT_ON_BEFORE_START,
-        params: { added: first },
-      });
-    }
+    if (leftOn < first) throw leftOnBeforeStart(first);
   }
   const stopsAt = zonedTimeToUtc(addDays(leftOn, 1), '00:00', timezone);
   const returned = await tx.userDeactivation.findFirst({
@@ -1767,14 +1811,85 @@ async function leftOnInstant(
     select: { endsAt: true },
   });
   if (returned?.endsAt && stopsAt.getTime() < returned.endsAt.getTime()) {
-    const back = todayInZone(timezone, returned.endsAt).toISOString().slice(0, 10);
-    throw new BadRequestException({
-      message: `leftOn: personen aktiverades igen ${back}, så den sista arbetsdagen kan inte ligga före det.`,
-      code: USER_LEFT_ON_BEFORE_RETURN,
-      params: { returned: back },
-    });
+    throw leftOnBeforeReturn(todayInZone(timezone, returned.endsAt).toISOString().slice(0, 10));
   }
   return stopsAt;
+}
+
+const leftOnNeedsInactive = (): BadRequestException =>
+  new BadRequestException({
+    message: 'leftOn: en sista arbetsdag hör till en person som avaktiveras eller redan är avaktiverad.',
+    code: USER_LEFT_ON_NEEDS_INACTIVE,
+  });
+
+const leftOnBeforeStart = (added: string): BadRequestException =>
+  new BadRequestException({
+    message: `leftOn: personen lades till i Rastra ${added}, så den sista arbetsdagen kan inte ligga före det.`,
+    code: USER_LEFT_ON_BEFORE_START,
+    params: { added },
+  });
+
+const leftOnBeforeReturn = (returned: string): BadRequestException =>
+  new BadRequestException({
+    message: `leftOn: personen aktiverades igen ${returned}, så den sista arbetsdagen kan inte ligga före det.`,
+    code: USER_LEFT_ON_BEFORE_RETURN,
+    params: { returned },
+  });
+
+/** The school's own zone, Stockholm when it has none. */
+async function schoolTimezone(tx: PrismaClient, schoolId: string): Promise<string> {
+  const school = await tx.school.findUnique({ where: { id: schoolId }, select: { timezone: true } });
+  return school?.timezone ?? 'Europe/Stockholm';
+}
+
+/** A last day after the school's today is no day yet. */
+function assertLeftOnHasBeen(leftOn: string, timezone: string): void {
+  const today = todayInZone(timezone).toISOString().slice(0, 10);
+  if (leftOn > today) {
+    throw new BadRequestException({
+      message: `leftOn: den sista arbetsdagen har inte varit (i dag är ${today}). Avaktivera personen när dagen har gått.`,
+      code: USER_LEFT_ON_IN_THE_FUTURE,
+    });
+  }
+}
+
+/**
+ * leftOnInstant for a set of pupils in two reads: the instant their time stops, and a line for each pupil the single
+ * route would refuse the day for (added after it, or made active again after it). A day not yet passed refuses the
+ * whole call, since it is the call's and no pupil's.
+ */
+async function judgeLeftOn(
+  tx: PrismaClient,
+  schoolId: string,
+  leftOn: string,
+  ids: string[],
+): Promise<{ stopsAt: Date; refused: BulkRefusal[] }> {
+  const timezone = await schoolTimezone(tx, schoolId);
+  assertLeftOnHasBeen(leftOn, timezone);
+  const stopsAt = zonedTimeToUtc(addDays(leftOn, 1), '00:00', timezone);
+  const added = await tx.user.findMany({ where: { id: { in: ids } }, select: { id: true, createdAt: true } });
+  const returns = await tx.userDeactivation.findMany({
+    where: { userId: { in: ids }, endsAt: { not: null } },
+    select: { userId: true, endsAt: true },
+  });
+  const firstDayOf = new Map(added.map((row) => [row.id, todayInZone(timezone, row.createdAt).toISOString().slice(0, 10)]));
+  const returnedAt = new Map<string, Date>();
+  for (const row of returns) {
+    const latest = returnedAt.get(row.userId);
+    if (row.endsAt && (!latest || row.endsAt > latest)) returnedAt.set(row.userId, row.endsAt);
+  }
+  const refused = ids.flatMap((id) => {
+    const first = firstDayOf.get(id);
+    const returned = returnedAt.get(id);
+    const refusal =
+      first !== undefined && leftOn < first
+        ? leftOnBeforeStart(first)
+        : returned && stopsAt.getTime() < returned.getTime()
+          ? leftOnBeforeReturn(todayInZone(timezone, returned).toISOString().slice(0, 10))
+          : null;
+    return refusal ? [refusalOf(id, refusal)!] : [];
+  });
+  return { stopsAt, refused };
 }
 
 /** The open period of the person starts at `stopsAt`, or when it was recorded if that is earlier. */

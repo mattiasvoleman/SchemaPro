@@ -95,6 +95,18 @@ export class UsersController {
    * what would go, what would not and why, and what goes with them. Pupils
    * only. Answers 200 with the report either way (src/common/bulk.ts).
    */
+  /** The pupils who left school and are still active, by läsår (ids); recorded in the läslogg. */
+  @Get('students/left-school')
+  leftSchool(@CurrentUser() user: AuthenticatedUser) {
+    return this.users.leftSchool(user);
+  }
+
+  /** The same as counts, which name nobody. */
+  @Get('students/left-school/counts')
+  leftSchoolCounts(@CurrentUser() user: AuthenticatedUser) {
+    return this.users.leftSchoolCounts(user);
+  }
+
   @Post('students/bulk-delete')
   @HttpCode(HttpStatus.OK)
   bulkRemoveStudents(@Body() dto: BulkDeleteDto, @CurrentUser() user: AuthenticatedUser) {

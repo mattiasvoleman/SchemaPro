@@ -194,8 +194,9 @@ export class UpdateUserDto {
 
 /**
  * Massåtgärder: what may be set on many pupils at once, each field only when
- * sent: the home class (null: no class) and the status. Validated as
- * UpdateUserDto validates them.
+ * sent: the home class (null: no class), the status, and with an end
+ * (isActive false) the last day at school. Validated as UpdateUserDto
+ * validates them.
  */
 export class BulkStudentChangesDto {
   @lowerCaseId
@@ -206,6 +207,15 @@ export class BulkStudentChangesDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  /**
+   * The last day at school of every pupil the call ends, as `leftOn` on one person (UpdateUserDto): their time
+   * counts to the midnight after it. Only with `isActive: false`; refused pupil by pupil where the single route
+   * refuses it. `null` is no day.
+   */
+  @IsOptional()
+  @IsCalendarDate({ message: 'leftOn: ett riktigt datum som ÅÅÅÅ-MM-DD.' })
+  leftOn?: string | null;
 }
 
 /** Many pupils, and the fields to set on every one of them (src/common/bulk.ts). */
