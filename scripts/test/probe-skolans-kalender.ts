@@ -263,11 +263,16 @@ async function checks(owner: PrismaClient, api: PrismaService, slug: string): Pr
     while (new Date(`${iso}T12:00:00Z`).getUTCDay() !== 1) iso = day(iso, 1);
     return iso;
   };
+  const profiles = new Map<string, AuthenticatedUser>();
   const profileAdmin = async (adminProfile: 'FULL' | 'REKTOR' | 'SCHEMALAGGARE' | 'EXPEDITION' | 'LASARE'): Promise<AuthenticatedUser> => {
+    const known = profiles.get(adminProfile);
+    if (known) return known;
     const row = await owner.user.create({
       data: { schoolId: s, authId: randomUUID(), role: 'SCHOOL_ADMIN', adminProfile, firstName: adminProfile, lastName: 'Probe', email: `${adminProfile.toLowerCase()}-p@${slug}.test` },
     });
-    return { authId: row.authId, role: Role.SCHOOL_ADMIN, userId: row.id, schoolId: s, adminProfile };
+    const made: AuthenticatedUser = { authId: row.authId, role: Role.SCHOOL_ADMIN, userId: row.id, schoolId: s, adminProfile };
+    profiles.set(adminProfile, made);
+    return made;
   };
   const [absent, substitute, colleague] = [await person('TEACHER', 'franvarande'), await person('TEACHER', 'vikarie'), await person('TEACHER', 'kollega')];
   const area = await owner.supervisionArea.create({ data: { schoolId: s, name: 'Gården' } });
@@ -456,27 +461,31 @@ async function checks(owner: PrismaClient, api: PrismaService, slug: string): Pr
     assert.equal(await owner.notification.count({ where: { userId: substitute.id } }), 0);
   });
 
-  await check('(kl) a register saved while the lov takes the lesson refuses the write and keeps the register', async () => {
-    const iso = monday(190);
-    const marked = await lesson(g7.id, iso);
-    const pupil = await owner.user.create({
-      data: { schoolId: s, authId: randomUUID(), role: 'STUDENT', firstName: 'Elev', lastName: 'Probe', email: `elev-${slug}@probe.test`, studentGroupId: g7.id },
-    });
-    let saving: Promise<ReturnType<typeof conflict> | 'saved'> | undefined;
-    await ownerTransaction(async (client) => {
-      await client.query(
-        `INSERT INTO "AttendanceRecords" ("id", "schoolId", "calendarLessonId", "studentId", "status", "recordedById", "recordedAt", "updatedAt") VALUES (gen_random_uuid(), $1, $2, $3, 'PRESENT', $4, now(), now())`,
-        [s, marked.id, pupil.id, teacher.id],
-      );
-      saving = service.applyCalendar({ academicYearId: year.id, breaks: [{ name: 'Närvaro', startDate: iso, endDate: iso }] }, asAdmin).then(() => 'saved' as const, conflict);
-      await waiting(client, 'transactionid');
-      await client.query('COMMIT');
-    });
-    const answer = await saving!;
-    assert.notEqual(answer, 'saved');
-    assert.deepEqual([(answer as ReturnType<typeof conflict>).status, (answer as ReturnType<typeof conflict>).code], [409, 'WRITE_CONFLICT'], (answer as ReturnType<typeof conflict>).message);
-    assert.equal(await owner.attendanceRecord.count({ where: { calendarLessonId: marked.id } }), 1);
-    assert.equal(await owner.calendarLesson.count({ where: { id: marked.id } }), 1);
+  await check('(kl) a register saved while the lov takes the lesson refuses the write and keeps the register, under each profile’s row rules', async () => {
+    for (const [at, adminProfile] of (['FULL', 'REKTOR', 'SCHEMALAGGARE'] as const).entries()) {
+      const caller = await profileAdmin(adminProfile);
+      // A Monday of its own for each: FOR UPDATE leaves out, without a word, a row the policies keep from the caller.
+      const iso = day(monday(190), at);
+      const marked = await lesson(g7.id, iso);
+      const pupil = await owner.user.create({
+        data: { schoolId: s, authId: randomUUID(), role: 'STUDENT', firstName: 'Elev', lastName: 'Probe', email: `elev-${at}-${slug}@probe.test`, studentGroupId: g7.id },
+      });
+      let saving: Promise<ReturnType<typeof conflict> | 'saved'> | undefined;
+      await ownerTransaction(async (client) => {
+        await client.query(
+          `INSERT INTO "AttendanceRecords" ("id", "schoolId", "calendarLessonId", "studentId", "status", "recordedById", "recordedAt", "updatedAt") VALUES (gen_random_uuid(), $1, $2, $3, 'PRESENT', $4, now(), now())`,
+          [s, marked.id, pupil.id, teacher.id],
+        );
+        saving = service.applyCalendar({ academicYearId: year.id, breaks: [{ name: `Närvaro ${adminProfile}`, startDate: iso, endDate: iso }] }, caller).then(() => 'saved' as const, conflict);
+        await waiting(client, 'transactionid');
+        await client.query('COMMIT');
+      });
+      const answer = await saving!;
+      assert.notEqual(answer, 'saved');
+      assert.deepEqual([(answer as ReturnType<typeof conflict>).status, (answer as ReturnType<typeof conflict>).code], [409, 'WRITE_CONFLICT'], (answer as ReturnType<typeof conflict>).message);
+      assert.equal(await owner.attendanceRecord.count({ where: { calendarLessonId: marked.id } }), 1);
+      assert.equal(await owner.calendarLesson.count({ where: { id: marked.id } }), 1);
+    }
   });
 
   // ---------------------------------------------------------------------------
