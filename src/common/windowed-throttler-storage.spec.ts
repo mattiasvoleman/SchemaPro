@@ -138,4 +138,23 @@ describe('WindowedThrottlerStorage', () => {
       totalHits: 1,
     });
   });
+
+  it('sweeps away only the keys with no hit inside their window and no block in force', async () => {
+    const store = new WindowedThrottlerStorage(() => Date.now(), { sweepAbove: 3 });
+    // A block longer than the window, as the viewer's misses have.
+    const hit = (key: string) => store.increment(key, TTL, LIMIT, 3 * TTL, NAME);
+    await hit('idle');
+    for (let i = 0; i < LIMIT + 1; i++) await hit('blocked');
+    await hit('mid');
+    await jest.advanceTimersByTimeAsync(TTL / 2);
+    await hit('mid');
+    await jest.advanceTimersByTimeAsync(TTL / 2 + 1);
+
+    // A new key past the threshold sweeps first: 'idle' goes, the other two stay.
+    await hit('new');
+
+    expect(store.size).toBe(3);
+    await expect(hit('mid')).resolves.toMatchObject({ totalHits: 2 });
+    await expect(hit('blocked')).resolves.toMatchObject({ isBlocked: true });
+  });
 });

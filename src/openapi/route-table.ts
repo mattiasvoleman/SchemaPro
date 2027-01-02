@@ -16,6 +16,7 @@ import { ROLES_KEY } from '../auth/decorators/roles.decorator';
 /** Throttler's metadata keys (@nestjs/throttler/dist/throttler.constants); the default throttler is the only one the API names. */
 const THROTTLER_LIMIT_DEFAULT = 'THROTTLER:LIMITdefault';
 const THROTTLER_TTL_DEFAULT = 'THROTTLER:TTLdefault';
+const THROTTLER_TRACKER_DEFAULT = 'THROTTLER:TRACKERdefault';
 
 export type HttpVerb = 'get' | 'post' | 'put' | 'delete' | 'patch' | 'options' | 'head';
 
@@ -31,8 +32,8 @@ export interface RouteInfo {
   roles: readonly string[] | undefined;
   area: AreaRequirement | undefined;
   isPublic: boolean;
-  /** The route's own rate limit (@Throttle), when it names one. */
-  throttle: { limit: number; ttlSeconds: number } | undefined;
+  /** The route's own rate limit (@Throttle), when it names one. `per: 'address'`: a ceiling for everybody at one address (AddressCeiling), and the login has a lower limit of its own. */
+  throttle: { limit: number; ttlSeconds: number; per?: 'address' } | undefined;
   /** Sets Content-Disposition or writes the response itself (@Res): a route that answers a file, not JSON. */
   file: { contentType: string | undefined } | undefined;
   /** What the pipes on the route's named path and query parameters say, by parameter name. */
@@ -107,6 +108,7 @@ export function routesOf(modules: ModulesContainer): RouteInfo[] {
         }
         const limit = reflector.getAllAndOverride<number | undefined>(THROTTLER_LIMIT_DEFAULT, [handler, controller]);
         const ttl = reflector.getAllAndOverride<number | undefined>(THROTTLER_TTL_DEFAULT, [handler, controller]);
+        const perAddress = reflector.getAllAndOverride<unknown>(THROTTLER_TRACKER_DEFAULT, [handler, controller]) !== undefined;
         routes.push({
           controller,
           method,
@@ -115,7 +117,7 @@ export function routesOf(modules: ModulesContainer): RouteInfo[] {
           roles: reflector.getAllAndOverride<string[] | undefined>(ROLES_KEY, [handler, controller]),
           area: reflector.getAllAndOverride<AreaRequirement | undefined>(AREA_KEY, [handler, controller]),
           isPublic: reflector.getAllAndOverride<boolean | undefined>(IS_PUBLIC_KEY, [handler, controller]) === true,
-          throttle: typeof limit === 'number' && typeof ttl === 'number' ? { limit, ttlSeconds: Math.round(ttl / 1000) } : undefined,
+          throttle: typeof limit === 'number' && typeof ttl === 'number' ? { limit, ttlSeconds: Math.round(ttl / 1000), ...(perAddress ? { per: 'address' as const } : {}) } : undefined,
           file: writesItself || disposition ? { contentType } : undefined,
           paramKinds,
           hasBody: Object.keys(args).some((key) => key.startsWith(`${RouteParamtypes.BODY}:`)),

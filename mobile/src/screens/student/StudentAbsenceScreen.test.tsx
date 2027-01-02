@@ -310,6 +310,17 @@ describe('a pupil of age', () => {
     expect(jest.mocked(Alert.alert).mock.lastCall![0]).toBe('Ta bort anmälan, 2 januari 2099, 13:00–14:00?');
   });
 
+  it('writes comes later and goes home as that, in the list and in the question', async () => {
+    jest.mocked(fetchAbsenceReports).mockResolvedValue([
+      { ...report('r1', '2099-01-02', true), startTime: '00:00:00', endTime: '10:00:00' },
+      { ...report('r2', '2099-01-02', true), startTime: '13:10:00', endTime: '23:59:00' },
+    ]);
+    await render();
+    expect(texts(tree).filter((text) => text.startsWith('2099-01-02 · '))).toEqual(['2099-01-02 · Sjuk · till 10:00', '2099-01-02 · Sjuk · från 13:10']);
+    await act(async () => pressables(t('common.delete'))[1]!.props.onPress());
+    expect(jest.mocked(Alert.alert).mock.lastCall![0]).toBe('Ta bort anmälan, 2 januari 2099, från 13:10?');
+  });
+
   it('is offered the rest as a button of 44', async () => {
     jest.mocked(fetchAbsenceReports).mockResolvedValue(Array.from({ length: 31 }, (_, i) => report(`r${i}`, '2099-01-02', false)));
     await render();

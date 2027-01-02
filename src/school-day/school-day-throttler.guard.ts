@@ -11,8 +11,8 @@ import { WindowedThrottlerStorage } from '../common/windowed-throttler-storage';
  */
 export const PER_LOGIN = { limit: 30, ttl: 60_000 };
 /**
- * Per address, the global ThrottlerGuard's bucket for each of the two routes: a
- * ceiling against one address with many logins. A school's staff arrive from
+ * Per address, for each of the two routes (AddressCeiling): a ceiling against
+ * one address with many logins. A school's staff arrive from
  * one address (a NAT) and open the page together, which a bucket of 30 would
  * have refused for most of them; the cost of one request is bounded by the
  * login's own bucket, so this one only has to stop a flood.
@@ -25,15 +25,15 @@ export const RATE_LIMITED = 'SCHOOL_DAY_RATE_LIMITED';
 
 /**
  * The rate limit of GET /api/v1/school-day and /school-day/free, per verified
- * login and route in place of the global guard's per address.
+ * login and route, with a code of its own.
  *
  * The web asks the API directly from each person's browser, so the address a
- * request arrives from is the school's NAT: the global guard's 30 a minute
+ * request arrives from is the school's NAT: 30 a minute per address
  * would be one bucket for every teacher of a school, 60 teachers opening the
  * page together got 30 errors, and the block (a minute for the whole address)
  * took the view of everyone whose poll then fell due. So this guard keys on the
  * login, which JwtAuthGuard has set by the time a controller's guards run, and
- * the global guard keeps a high ceiling per address (PER_ADDRESS). A request
+ * the route keeps a high ceiling per address (PER_ADDRESS). A request
  * without a login (it would be refused anyway) keys on its address. The key is
  * a hash, so the store holds no login id. The route is part of the key: the
  * grid and the search each have their own quota.

@@ -1270,8 +1270,8 @@ API is the one the web and the app use; it is authenticated with the person's
 own login (a Supabase JWT as a Bearer token, plus `X-School-Id` when the login
 has roles at several schools), not with a shared key, and everything a person
 may do is bounded by their role and, for an administrator, their profile. It is
-rate limited (120 requests a minute per address by default, tighter on some
-routes), every read of personal data is written to the läslogg, errors are
+rate limited (120 requests a minute per login and route by default, tighter on
+some routes), every read of personal data is written to the läslogg, errors are
 RFC 7807, ids are UUIDs and dates ISO 8601. A system that needs data from the
 school without a person's login uses the SS12000 provider and an integration
 key, which is scoped to one school and to the scopes the administrator ticked;

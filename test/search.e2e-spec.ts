@@ -58,6 +58,18 @@ describe('search (e2e)', () => {
     await request(http()).post(path).set('x-test-user', admin).send({ text: 'a'.repeat(100) }).expect(200);
   });
 
+  it('takes only: PUPILS, and then asks for active pupils and for no class or room', async () => {
+    const admin = asUser({ adminProfile: 'FULL' } as never);
+    await request(http()).post(path).set('x-test-user', admin).send({ text: 'alma', only: 'GUARDIANS' }).expect(400);
+    harness.tx['room']!['findMany']!.mockClear();
+    harness.tx['user']!['findMany']!.mockClear();
+
+    await request(http()).post(path).set('x-test-user', admin).send({ text: 'alma', only: 'PUPILS' }).expect(200);
+
+    expect(harness.tx['room']!['findMany']).not.toHaveBeenCalled();
+    expect(harness.tx['user']!['findMany']!.mock.calls[0]![0].where).toMatchObject({ role: 'STUDENT', isActive: true });
+  });
+
   it('asks for a composed "å" whichever way it was written', async () => {
     harness.tx['room']!['findMany']!.mockClear();
 

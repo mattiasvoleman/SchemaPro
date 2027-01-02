@@ -9,7 +9,7 @@ import { RateLimitedException } from '../common/rate-limited.exception';
 /** Per login: a person loading pages, many tabs open, stays far below it. */
 export const PER_LOGIN = { limit: 120, ttl: 60_000 };
 /**
- * Per address, the global ThrottlerGuard's bucket for this route alone: the
+ * Per address, the route's AddressCeiling (common/caller-throttler.guard.ts): the
  * web server asks from one address for every person whose login is marked
  * as several schools'. Past it the switcher is missing for a minute and the
  * pages render as for one school.
@@ -24,12 +24,12 @@ export const SWEEP_ABOVE = 10_000;
  *
  * The web asks for the login's schools from its server, on every page it
  * renders for a login with several schools (web/lib/auth.ts), so every
- * request arrives from the web server's address. The global ThrottlerGuard
- * keys on req.ip: at its 120 a minute, one bucket for every such person of
- * every school, and the switcher would vanish for all of them as soon as a
- * school was busy. So the controller gives the global guard a bucket of its
- * own for this route (PER_ADDRESS), and this guard keys on the verified
- * login, which JwtAuthGuard has set by the time a controller's guards run;
+ * request arrives from the web server's address. A limit per address would be
+ * one bucket for every such person of every school, and the switcher would
+ * vanish for all of them as soon as a school was busy. So the controller gives
+ * the route a high ceiling per address (PER_ADDRESS), and this guard keys on
+ * the verified login, which JwtAuthGuard has set by the time a controller's
+ * guards run;
  * a request without one (it would be refused anyway) keys on its address.
  * The key is a hash, so the store holds no login id. Like every route's,
  * both run after JwtAuthGuard (the global guards' order, app.module.ts).

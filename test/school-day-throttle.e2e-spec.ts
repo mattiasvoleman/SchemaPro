@@ -5,7 +5,7 @@ import { asUser, createTestApp, type TestHarness } from './utils/test-app';
 /**
  * Skolans dag's two grid reads with the production rate limiter on. The web asks the API from each person's
  * browser, so a school's whole staff arrive from the one address of its NAT: the limit is per login (and per
- * route), with a high ceiling per address in the global guard's bucket. A limit per address would have given
+ * route), with a high ceiling per address. A limit per address would have given
  * sixty teachers opening the page together thirty errors.
  */
 describe('Skolans dag under the rate limiter (e2e)', () => {
@@ -32,7 +32,7 @@ describe('Skolans dag under the rate limiter (e2e)', () => {
   it('answers sixty teachers from one address, more than a per-address limit of thirty would', async () => {
     let last: request.Response | undefined;
     for (let n = 1; n <= 60; n++) last = await grid(login(n)).expect(200);
-    // The global guard counts each route per address, against a ceiling of its own.
+    // Each route is counted per address, against a ceiling of its own.
     expect(last!.headers['x-ratelimit-limit']).toBe(String(PER_ADDRESS.limit));
   });
 

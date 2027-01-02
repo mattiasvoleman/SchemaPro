@@ -18,6 +18,8 @@ export interface TodayView {
   cover: { today: OpenOnDate; next: (OpenOnDate & { date: string }) | null } | null;
   /** Lessons of today that have ended without a saved register. */
   attendance: number | null;
+  /** Pupils with an absence reported for today. */
+  absences?: number | null;
   /** consent: waiting for a guardian, so nobody can decide them yet. */
   leave: { admin: number; mentor: number; consent?: number } | null;
   bookings: { rooms: number; resources: number } | null;
@@ -79,6 +81,8 @@ export function TodayBlock() {
       }
     };
     onPage("attendance", t("todayAttendance"), `/admin/lessons?date=${view.date}&filter=unreported`, view.attendance == null ? null : [["todayOnToday", view.attendance]]);
+    // Left out by a gateway older than the figure.
+    if (view.absences !== undefined) onPage("absences", t("todayAbsences"), "/admin/absence-reports", view.absences === null ? null : [["todayPupils", view.absences]]);
     onPage("leave", t("todayLeave"), "/admin/leave", view.leave && [["todayLeaveAdmin", view.leave.admin], ["todayLeaveMentor", view.leave.mentor], ["todayLeaveConsent", view.leave.consent ?? 0]]);
     onPage("bookings", t("todayBookings"), "/admin/room-bookings", view.bookings && [["todayRooms", view.bookings.rooms], ["todayResources", view.bookings.resources]]);
     if (view.invitations !== undefined) {

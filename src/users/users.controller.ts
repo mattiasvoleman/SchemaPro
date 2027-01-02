@@ -12,6 +12,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
+import { AddressCeiling } from '../common/caller-throttler.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Area } from '../auth/decorators/area.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -74,7 +75,7 @@ export class UsersController {
    */
   @Post('invitations')
   @HttpCode(HttpStatus.OK)
-  @Throttle({ default: PER_ADDRESS_INVITATIONS })
+  @AddressCeiling(PER_ADDRESS_INVITATIONS)
   @UseGuards(InvitationThrottlerGuard)
   inviteMany(@Body() dto: InviteUsersDto, @CurrentUser() user: AuthenticatedUser) {
     return this.users.inviteMany(dto.userIds, user, { resend: dto.resend === true });

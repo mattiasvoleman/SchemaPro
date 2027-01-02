@@ -284,6 +284,17 @@ describe('GuardianHomeScreen', () => {
       tree = await render(GuardianHomeScreen);
       expect(withdrawableDates(tree)).toEqual(['1999-12-31']);
     });
+
+    it('says why a report in another’s name has no button, without saying whose it is', async () => {
+      jest.mocked(fetchAbsenceReports).mockResolvedValue([
+        { ...report('r1', 'c2', '2099-01-03'), removable: false, byOther: true },
+        { ...report('r2', 'c2', '2099-01-04'), removable: false },
+        { ...report('r3', 'c2', '2099-01-05'), removable: true, byOther: true },
+      ]);
+      tree = await render(GuardianHomeScreen);
+      const said = tree.root.findAll((n) => isHost(n) && [n.props.children].flat().join('') === t('guardian.reportedByOther'));
+      expect(said).toHaveLength(1);
+    });
   });
 
   describe('a report of several days, or of part of one (A1)', () => {

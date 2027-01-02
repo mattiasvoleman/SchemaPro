@@ -36,10 +36,11 @@ import { AttendanceSummaryQueryDto, GroupAttendanceQueryDto, MissingAttendanceQu
  * ## Rate limiting
  *
  * During morning peak hours every teacher's device may submit simultaneously.
- * A per-IP + per-user throttle of 120 req / 60 s (module default) guards the
- * service, with a tighter per-route override of 10 requests per 30 s for this
- * endpoint specifically. Adjust THROTTLE_TTL_SECONDS / THROTTLE_LIMIT via env
- * to tune for your school's concurrency profile.
+ * The global limit counts per login (CallerThrottlerGuard), so they do not use
+ * it up for each other, and this endpoint has one of its own: 60 a minute. A
+ * lesson is one request, and so is each lesson of a pupil's day that the
+ * expedition excuses, and the app sends what it has kept while offline in a
+ * row.
  *
  * The counters live in this process (WindowedThrottlerStorage), which is right
  * for a single instance. A multi-instance deployment needs a shared store:
@@ -61,7 +62,7 @@ export class AttendanceController {
    */
   @Post('report')
   @HttpCode(HttpStatus.OK)
-  @Throttle({ default: { limit: 10, ttl: 30_000 } })
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
   async report(
     @Body() dto: ReportAttendanceDto,
     @CurrentUser() user: AuthenticatedUser,

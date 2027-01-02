@@ -1,5 +1,5 @@
 import { Transform } from 'class-transformer';
-import { IsString, MaxLength, MinLength } from 'class-validator';
+import { IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 
 export class SearchDto {
   /** What the reader typed. In the body: it is often a person's name, and a name does not stand in an address or in a server's log. */
@@ -9,4 +9,9 @@ export class SearchDto {
   @MinLength(2, { message: 'text: minst två tecken.' })
   @MaxLength(100, { message: 'text: högst 100 tecken.' })
   text!: string;
+
+  /** Active pupils alone: no classes, rooms or adults. For a box that takes a pupil, where adults of the same name would otherwise take the places. */
+  @IsOptional()
+  @IsIn(['PUPILS'], { message: 'only: PUPILS, eller inget.' })
+  only?: 'PUPILS';
 }

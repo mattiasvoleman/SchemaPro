@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Put, Query, UseGuards } from '@nestjs/common';
-import { Throttle } from '@nestjs/throttler';
+import { AddressCeiling } from '../common/caller-throttler.guard';
 import { AnyAdministrator, Decides } from '../auth/decorators/area.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -35,11 +35,11 @@ export class SchoolDayController {
    * The day or the week: lessons, bookings, closures and the rows, from `from` to `to`. A week of a large school
    * is built in the API process and weighs up to 2 MB, and every teacher the school lets in reads it, so it is
    * limited to 30 a minute per login (SchoolDayThrottlerGuard). Not per address: the web asks from each person's
-   * browser, and a school's staff share one. The global guard keeps a high ceiling per address instead.
+   * browser, and a school's staff share one. The route keeps a high ceiling per address instead.
    */
   @Get()
   @UseGuards(SchoolDayThrottlerGuard)
-  @Throttle({ default: PER_ADDRESS })
+  @AddressCeiling(PER_ADDRESS)
   grid(@Query() query: GridQueryDto, @CurrentUser() user: AuthenticatedUser): Promise<SchoolDayView> {
     return this.schoolDay.grid(query, user);
   }
@@ -53,7 +53,7 @@ export class SchoolDayController {
    */
   @Get('free')
   @UseGuards(SchoolDayThrottlerGuard)
-  @Throttle({ default: PER_ADDRESS })
+  @AddressCeiling(PER_ADDRESS)
   free(@Query() query: FreeQueryDto, @CurrentUser() user: AuthenticatedUser): Promise<FreeView> {
     return this.schoolDay.free(query, user);
   }
