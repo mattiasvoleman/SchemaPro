@@ -1497,6 +1497,28 @@
       "deleteHalf": "{name} is left with one half, and cannot be split again until that one is deleted too."
     }
   },
+  "leftSchool": {
+    "heading": "Left in {name}",
+    "intro": "Pupils who left school and are still active. End them with their last day at school.",
+    "notEnded": "Left school, not ended:",
+    "select": "Left in {name} ({count})",
+    "lastDay": "Last day at school",
+    "lastDayHint": "Filled in with the last day of {name}. The pupils' time counts up to and including it.",
+    "dayMissing": "Enter a day (YYYY-MM-DD) to end them.",
+    "checking": "Checking the day…",
+    "chosen": "{chosen} of {count} selected.",
+    "cannot": "{count, plural, one {# pupil cannot be ended with that day.} other {# pupils cannot be ended with that day.}}",
+    "pupils": "Pupils who left in {name}",
+    "addedAfter": "Added to Rastra on {date}, after the chosen day.",
+    "returnedAfter": "Made active again on {date}, after the chosen day.",
+    "guardians": "The guardians' accounts are not changed.",
+    "register": "Pupils from the school register are ended here like the others. The sync does not make them active again, and while the register keeps them they stay in the sync's list as ended in Rastra.",
+    "end": "{count, plural, one {End # pupil} other {End # pupils}}",
+    "ended": "{count, plural, one {# pupil is ended.} other {# pupils are ended.}}",
+    "stopped": "{done} of {count} were ended. Press again for the rest. {reason}",
+    "none": "All of them are ended.",
+    "othersEnd": "{count, plural, one {# pupil left school. Whoever manages People ends them.} other {# pupils left school. Whoever manages People ends them.}}"
+  },
   "pupilChanges": {
     "when": "When",
     "now": "Right away",
@@ -7584,6 +7606,9 @@
     "pupils": "{count, plural, one {# pupil} other {# pupils}}",
     "noMoves": "No pupils move.",
     "graduatesTitle": "Graduating ({count})",
+    "graduatedTitle": "End the pupils who left",
+    "graduatedIntro": "{count, plural, one {The activation is done. # pupil left school and is still active.} other {The activation is done. # pupils left school and are still active.}}",
+    "graduatedLater": "Not now",
     "graduatesHint": "They get no class in the new year. Their accounts remain active.",
     "showNames": "Show names",
     "hideNames": "Hide names",

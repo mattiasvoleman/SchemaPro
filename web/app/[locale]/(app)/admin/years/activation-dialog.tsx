@@ -15,8 +15,12 @@
 // The execute takes the preview's hash. Anything that changed in between —
 // a pupil moved, a class renamed — is a 409, nobody is moved, and the preview
 // below is fetched again (useActivateYear invalidates it either way).
+//
+// Where pupils graduated, the dialog stays open on one more step: ending them,
+// with their last school day (components/people/left-school.tsx, fetched then).
+// The activation is done by then; "Inte nu" leaves them for Personer.
 
-import { useMemo, useState } from "react";
+import { Suspense, lazy, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { ArrowRight } from "lucide-react";
@@ -39,6 +43,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { problemText, yearErrorText } from "./year-messages";
+
+const LeftAfterActivation = lazy(() =>
+  import("@/components/people/left-school").then((module) => ({ default: module.LeftAfterActivation })),
+);
 
 interface ActivationDialogProps {
   year: { id: string; name: string } | null;
@@ -70,6 +78,8 @@ export function ActivationDialog({ year, onOpenChange }: ActivationDialogProps) 
     plan.unplaced.count === 0 &&
     plan.otherOrNone > 0;
   const [understood, setUnderstood] = useState(false);
+  /** The graduates of the activation just made: the dialog's second step. */
+  const [graduates, setGraduates] = useState<string[] | null>(null);
 
   const confirm = async () => {
     if (!year || !plan) return;
@@ -83,11 +93,34 @@ export function ActivationDialog({ year, onOpenChange }: ActivationDialogProps) 
           unplaced: result.unplaced,
         }),
       );
-      onOpenChange(false);
+      // The activation's own count, and the ids the admin was shown.
+      if (result.graduated > 0) setGraduates(plan.graduates.studentIds);
+      else onOpenChange(false);
     } catch (error) {
       toast.error(yearErrorText(tErrors, error, tCommon));
     }
   };
+
+  if (graduates !== null) {
+    return (
+      <Dialog open={year !== null} onOpenChange={onOpenChange}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{t("graduatedTitle")}</DialogTitle>
+            <DialogDescription>{t("graduatedIntro", { count: graduates.length })}</DialogDescription>
+          </DialogHeader>
+          <Suspense fallback={<Skeleton className="h-32 w-full" />}>
+            <LeftAfterActivation studentIds={graduates} onDone={() => onOpenChange(false)} />
+          </Suspense>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => onOpenChange(false)}>
+              {t("graduatedLater")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
+  }
 
   return (
     <Dialog open={year !== null} onOpenChange={(open) => (!pending ? onOpenChange(open) : undefined)}>

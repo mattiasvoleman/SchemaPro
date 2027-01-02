@@ -28,6 +28,14 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 const post = api.post as unknown as Mock;
 const del = api.delete as unknown as Mock;
+const get = api.get as unknown as Mock;
+
+/** The step after an activation asks who is signed in (Roller i skolan): ending a pupil is Personal's. */
+const signedIn = vi.hoisted(() => ({ adminProfile: "FULL" }));
+vi.mock("@/components/profile-context", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/profile-context")>()),
+  useProfile: () => ({ profile: signedIn, school: null }),
+}));
 
 const state = vi.hoisted(() => ({ years: [] as AcademicYear[] }));
 const y25: AcademicYear = { id: "y25", name: "2025/26", startDate: "2025-08-18", endDate: "2026-06-12", isActive: false, predecessorId: null, graduatingGradeLevel: null };
@@ -215,6 +223,61 @@ describe("YearsPage", () => {
       expect(post).toHaveBeenCalledWith("/api/v1/academic-years/y27/activation", { planHash: HASH }),
     );
     expect(toast.success).toHaveBeenCalledWith("2027/28 är aktivt. 2 elever flyttade, 1 gick ut och 1 saknar klass.");
+  });
+
+  const graduatedResult = { year: { id: "y27", name: "2027/28", isActive: true }, moved: 2, graduated: 1, unplaced: 1 };
+  const activate = async (user: ReturnType<typeof userEvent.setup>) => {
+    renderPage();
+    await user.click(within(rowOf("2027/28")).getByRole("button", { name: "Aktivera" }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText("2 elever");
+    await user.click(within(dialog).getByRole("button", { name: "Aktivera 2027/28" }));
+    return screen.findByRole("dialog", { name: "Avsluta de som gick ut" });
+  };
+
+  it("stays open after the activation and ends the graduates with their last school day (D5)", async () => {
+    signedIn.adminProfile = "FULL";
+    post.mockImplementation(async (path: string, body?: { dryRun?: boolean; ids?: string[] }) => {
+      if (path.endsWith("/preview")) return plan();
+      if (path === "/api/v1/users/students/bulk-update") return { applied: !body!.dryRun, dryRun: body!.dryRun, done: body!.ids, refused: [] };
+      return graduatedResult;
+    });
+    get.mockResolvedValue({
+      years: [
+        { academicYearId: "y26", name: "2026/27", endDate: "2026-06-12", studentIds: ["p-3", "p-4"], registerIds: [] },
+      ],
+    });
+    const user = userEvent.setup();
+    const step = await activate(user);
+
+    // The graduates of this activation alone: p-4 was left unplaced, and is read with another year's.
+    expect(await within(step).findByRole("checkbox", { name: "Cid Falk" })).toBeChecked();
+    expect(within(step).queryByRole("checkbox", { name: "Dan Gran" })).toBeNull();
+    expect(get).toHaveBeenCalledWith("/api/v1/users/students/left-school");
+    await user.click(await within(step).findByRole("button", { name: "Avsluta 1 elev" }));
+
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith("/api/v1/users/students/bulk-update", {
+        ids: ["p-3"],
+        changes: { isActive: false, leftOn: "2026-06-12" },
+        dryRun: false,
+      }),
+    );
+    expect(toast.success).toHaveBeenCalledWith("1 elev är avslutad.");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("only says how many graduated to somebody who may not end them (D5)", async () => {
+    signedIn.adminProfile = "SCHEMALAGGARE";
+    post.mockImplementation(async (path: string) => (path.endsWith("/preview") ? plan() : graduatedResult));
+    const user = userEvent.setup();
+    const step = await activate(user);
+
+    expect(await within(step).findByText("1 elev gick ut. Den som sköter Personer avslutar eleven.")).toBeInTheDocument();
+    expect(get).not.toHaveBeenCalled();
+    expect(within(step).queryByRole("checkbox")).toBeNull();
+    await user.click(within(step).getByRole("button", { name: "Inte nu" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("names an active year's stragglers and offers to move them, instead of a dead end", async () => {

@@ -1497,6 +1497,28 @@
       "deleteHalf": "{name} blir kvar med en halva, och kan inte delas på nytt förrän den också är borttagen."
     }
   },
+  "leftSchool": {
+    "heading": "Gick ut {name}",
+    "intro": "Elever som gick ut och fortfarande är aktiva. Avsluta dem med deras sista skoldag.",
+    "notEnded": "Gick ut, inte avslutade:",
+    "select": "Gick ut {name} ({count})",
+    "lastDay": "Sista skoldag",
+    "lastDayHint": "Förifylld med sista dagen i läsåret {name}. Elevernas tid räknas till och med den.",
+    "dayMissing": "Fyll i en dag (ÅÅÅÅ-MM-DD) för att kunna avsluta.",
+    "checking": "Kontrollerar dagen…",
+    "chosen": "{chosen} av {count} valda.",
+    "cannot": "{count, plural, one {# elev kan inte avslutas med den dagen.} other {# elever kan inte avslutas med den dagen.}}",
+    "pupils": "Elever som gick ut {name}",
+    "addedAfter": "Lades till i Rastra {date}, efter den valda dagen.",
+    "returnedAfter": "Aktiverades igen {date}, efter den valda dagen.",
+    "guardians": "Vårdnadshavarnas konton ändras inte.",
+    "register": "Elever från elevregistret avslutas här som de andra. Synken aktiverar dem inte igen, och så länge registret har dem kvar står de i synkens lista som avslutade i Rastra.",
+    "end": "{count, plural, one {Avsluta # elev} other {Avsluta # elever}}",
+    "ended": "{count, plural, one {# elev är avslutad.} other {# elever är avslutade.}}",
+    "stopped": "{done} av {count} avslutades. Tryck igen för resten. {reason}",
+    "none": "Alla är avslutade.",
+    "othersEnd": "{count, plural, one {# elev gick ut. Den som sköter Personer avslutar eleven.} other {# elever gick ut. Den som sköter Personer avslutar dem.}}"
+  },
   "pupilChanges": {
     "when": "När",
     "now": "Direkt",
@@ -7584,6 +7606,9 @@
     "pupils": "{count, plural, one {# elev} other {# elever}}",
     "noMoves": "Inga elever flyttas.",
     "graduatesTitle": "Går ut ({count})",
+    "graduatedTitle": "Avsluta de som gick ut",
+    "graduatedIntro": "{count, plural, one {Aktiveringen är klar. # elev gick ut och är fortfarande aktiv.} other {Aktiveringen är klar. # elever gick ut och är fortfarande aktiva.}}",
+    "graduatedLater": "Inte nu",
     "graduatesHint": "Får ingen klass i det nya läsåret. Kontona finns kvar och är aktiva.",
     "showNames": "Visa namn",
     "hideNames": "Dölj namn",

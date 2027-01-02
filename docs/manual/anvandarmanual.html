@@ -16040,7 +16040,7 @@
       <tr><td class="k">Försommar</td><td>Uppdatera grunddata</td><td>Nya salar, ändrade klasser, personal som slutar eller tillkommer. Tjänster och uppdrag som ändras till det nya läsåret — en nedsättning som upphör, ett nytt mentorskap — ändras på tjänstefördelningssidan.</td></tr>
       <tr><td class="k">Innan sommaren</td><td>Timplan och tillgänglighet</td><td>Fas 2 i sin helhet, för det nya läsåret. Det tidskrävande momentet — planera in det.</td></tr>
       <tr><td class="k">Innan sommaren</td><td>Generera och granska</td><td>Nästa läsårs schema, på de förberäknade klasslistorna (8.2). Iterera: generera, lås det som är bra, generera om.</td></tr>
-      <tr><td class="k">Efter sista skoldagen</td><td>Aktivera det nya läsåret</td><td>Eleverna flyttar till sina nya klasser och nians går ut (8.3).</td></tr>
+      <tr><td class="k">Efter sista skoldagen</td><td>Aktivera det nya läsåret</td><td>Eleverna flyttar till sina nya klasser och nians går ut (8.3). Avsluta sedan dem som gick ut, med sista skoldagen.</td></tr>
       <tr><td class="k">Sensommar</td><td>Granska efter sommarens klassbyten</td><td>Klassbyten och nya elever efter genereringen kan ge krockar; de ritas i grundschemat. Justera, eller generera om med hög <span class="ui">Schemastabilitet</span>.</td></tr>
       <tr><td class="k">Före terminsstart</td><td>Spara version och publicera</td><td>Publicera hela terminen eller läsåret.</td></tr>
       <tr><td class="k">Oktober</td><td>SCB Pedagogisk personal</td><td>Mätdatum 15 oktober. Hämta SCB-filen under <span class="path">Rapporter › Tjänstefördelning</span>, fyll i personnummer och det listan under knappen nämner, och kontrollera den (6.9).</td></tr>
@@ -16318,8 +16318,32 @@
     <em>går ut</em> och vilka som blir <em>utan klass</em> — med namn och skäl,
     till exempel en klass som inte rullades vidare. Aktiveringen gör det nya
     läsåret aktivt och flyttar eleverna i ett enda steg. Elever som går ut
-    behåller aktiva konton utan klass; placera eleverna utan klass under
-    <span class="path">Grunddata › Personer</span>.
+    behåller aktiva konton utan klass tills de avslutas (se nedan); placera
+    eleverna utan klass under <span class="path">Grunddata › Personer</span>.
+  </p>
+  <p>
+    <strong>Avsluta dem som gick ut.</strong> När aktiveringen har flyttat
+    eleverna visar dialogen vilka som gick ut, alla ikryssade, med det gamla
+    läsårets sista dag förifylld som <span class="ui">Sista skoldag</span>.
+    Ändra dagen eller bocka ur dem som ska vara kvar och tryck
+    <span class="ui">Avsluta N elever</span>. Elevernas tid räknas då till och
+    med den dagen, precis som när en elev avslutas med <em>Ett datum</em>.
+    <span class="ui">Inte nu</span> stänger dialogen; under
+    <span class="path">Grunddata › Personer</span> står sedan en knapp för
+    varje läsår med sådana elever, <em>Gick ut 2026/27 (12)</em>, med samma
+    datumfält och avslut. Den finns så länge någon elev som gick ut då
+    fortfarande är aktiv och saknar klass, och den räknar inte in elever som
+    gått om eller som saknar klass av något annat skäl.
+  </p>
+  <p>
+    Den som får avsluta är den som sköter Personer (rektor, fullständig
+    administratör eller expeditionen). Aktiverar någon annan läsåret säger
+    dialogen hur många som gick ut och att de avslutas från Personer. En elev
+    som lades till i Rastra efter den valda dagen, eller aktiverades igen
+    efter den, går inte att avsluta med den dagen: eleven står urbockad med
+    skälet. Vårdnadshavarnas konton ändras inte. Elever från elevregistret
+    avslutas på samma sätt; synken aktiverar dem inte igen, och så länge
+    registret har dem kvar står de i synkens lista som avslutade i Rastra.
   </p>
   <p>
     Flytten skrivs i klasshistoriken (4.1, Stadium) i samma steg. Aktiveras

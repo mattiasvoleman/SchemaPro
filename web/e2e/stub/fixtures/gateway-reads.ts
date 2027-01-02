@@ -116,6 +116,16 @@ export const readRoutes: GatewayRoute[] = [
     return { lessonIds: [] };
   }),
 
+  // De som går ut (D5): the stub's year has no leavers, so Personer shows no button for them.
+  route("GET", "/api/v1/users/students/left-school", (context) => {
+    if (context.person?.persona !== "admin") return context.person ? new Reply(403, { message: "Forbidden." }) : unauthorised;
+    return { years: [] };
+  }),
+  route("GET", "/api/v1/users/students/left-school/counts", (context) => {
+    if (context.person?.persona !== "admin") return context.person ? new Reply(403, { message: "Forbidden." }) : unauthorised;
+    return { years: [] };
+  }),
+
   route("GET", "/api/v1/users/counts", (context) => {
     if (context.person?.persona !== "admin") return context.person ? new Reply(403, { message: "Forbidden." }) : unauthorised;
     const count = (role: Person["role"]) => ALL_PEOPLE.filter((person) => person.role === role).length;
