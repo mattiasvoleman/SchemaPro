@@ -170,7 +170,7 @@ export interface CoverEffects {
  *  - a piece that is not written in the end is said in the answer (`unnotified`, the lessons) and not only in the log, and the log says how many and never which.
  *  - the teacher apps hear of a lesson from the broadcast, which a piece makes in its own transaction: the lessons of a piece that was not written (or not tried, the time being out) are broadcast after the
  *    pieces, in a transaction of their own, so that a lesson whose notices were lost is not also lost to the apps.
- * The pieces are 25 lessons. The decision's own transaction (60 s) takes the notices when the decision itself has used no more than NOTICES_IN_THE_DECISION_BEFORE_MS of it.
+ * The pieces are 25 lessons; an Ångra's are cut between its people's weeks and can be larger (`weekGroups`). The decision's own transaction (60 s) takes the notices when the decision itself has used no more than NOTICES_IN_THE_DECISION_BEFORE_MS of it.
  */
 export const NOTICES_IN_THE_DECISION_MAX = 200;
 export const NOTICE_PIECE_LESSONS = 25;

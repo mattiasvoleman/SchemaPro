@@ -10537,7 +10537,7 @@ Section 740 of `scripts/test/rls-policies.sql`, `src/family/leave.service.spec.t
 
 No migration. An *Ångra* (one lesson, several at once, or an absence withdrawn or shortened with its decisions undone) that takes away two or more of one person's vikariepass in one week writes that person one notice and one e-mail for them: `LESSON_COVER_WITHDRAWN` as before, its four fields those of the first pass, with `meta.lessonCount`, `week` and `lessons`. Passes the same *Ångra* gives back to somebody are gathered the same way, as a booking by week is (`LESSON_SUBSTITUTE` with `cover: true`). One pass in a week is told as before, and the class, its guardians and the lesson's teachers get the same rows as before, one for each lesson. The push already says a number; it counts the lessons.
 
-Notices written after the commit (more than 200 lessons, or a decision that ran long) are cut between people's weeks, never inside one, so a piece holds more than 25 lessons when one person's week does.
+Notices written after the commit (more than 200 lessons, or a decision that ran long) are cut between people's weeks, never inside one. A piece therefore holds more than 25 lessons when one person's week does, and also when lessons that several people are told of chain their weeks together.
 
 A web page or app from before the release shows a week's row as its first pass and does not say how many there are.
 

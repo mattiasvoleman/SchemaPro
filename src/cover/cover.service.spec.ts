@@ -891,6 +891,28 @@ describe('CoverService', () => {
       expect(realtime.notifyCoverBoardChanged).not.toHaveBeenCalled();
     });
 
+    it('an Ångra says the Monday of the lesson’s week (D9)', async () => {
+      world({ teachers: [{ teacherId: S, role: 'SUBSTITUTE' }] }, [decision()]);
+      const tell = jest.spyOn(cover, 'tellWithin');
+      await cover.undo(LESSON, ABSENCE, testUser());
+      expect(tell.mock.calls[0]![2].undoneWeeks).toEqual({ [LESSON]: '2026-10-12' });
+    });
+
+    it.each([
+      ['an Ångra (D9)', { undoneWeeks: {} }, [['LESSON_SUBSTITUTE', 2], ['LESSON_COVER_WITHDRAWN', 2]]],
+      ['a press by week (G5c)', { byWeek: true }, [['LESSON_SUBSTITUTE', 2], ['LESSON_COVER_WITHDRAWN', 1], ['LESSON_COVER_WITHDRAWN', 1]]],
+    ])('tells by week what %s tells by week', async (_name, flags, expected) => {
+      world();
+      const notices = [
+        { kind: 'COVER', userId: S, lessonId: LESSON },
+        { kind: 'COVER', userId: S, lessonId: LESSON_B },
+        { kind: 'WITHDRAWN', userId: T, lessonId: LESSON },
+        { kind: 'WITHDRAWN', userId: T, lessonId: LESSON_B },
+      ];
+      await (cover as unknown as { tellIn: (...args: unknown[]) => Promise<void> }).tellIn(tx, testUser(), { ...emptyEffects(), notices, ...flags }, 'key', false);
+      expect(notifications.notifyUsers.mock.calls.map(([, notice]) => [notice.type, (notice.meta as { lessonCount?: number }).lessonCount ?? 1])).toEqual(expected);
+    });
+
     it('UNDO takes the decisions on one lesson newest first, whatever order the board sent them in', async () => {
       const ABSENCE_B = '56565656-5656-4565-8565-565656565656';
       world({ teachers: [{ teacherId: S, role: 'SUBSTITUTE' }] });
@@ -1475,6 +1497,25 @@ describe('CoverService', () => {
       expect(apart.map((piece) => [...new Set(piece.notices.map((notice) => notice.userId))])).toEqual([[S], [A]]);
       const bound = piecesOf({ ...both, notices: [...both.notices, { kind: 'COVER' as const, lessonId: 'L1', userId: S }] });
       expect(bound).toHaveLength(1);
+    });
+
+    it('keeps a chain together when a lesson already in one person’s week joins another’s', () => {
+      // A has L0…L13, B has L14…L27 and also L1.
+      const ids = Array.from({ length: 28 }, (_, index) => `L${index}`);
+      const effects: CoverEffects = {
+        ...emptyEffects(),
+        lessonIds: ids,
+        notices: [...ids.map((lessonId, index) => ({ kind: 'WITHDRAWN' as const, lessonId, userId: index < 14 ? A : B })), { kind: 'COVER' as const, lessonId: 'L1', userId: B }],
+        undoneWeeks: Object.fromEntries(ids.map((id) => [id, 'W'])),
+      };
+      expect(piecesOf(effects)).toHaveLength(1);
+    });
+
+    it('merges the weeks of every lesson of a press', () => {
+      const all = emptyEffects();
+      merge(all, { ...emptyEffects(), lessonIds: ['a'], undoneWeeks: { a: 'W' } });
+      merge(all, { ...emptyEffects(), lessonIds: ['b'], undoneWeeks: { b: 'W' } });
+      expect(all.undoneWeeks).toEqual({ a: 'W', b: 'W' });
     });
 
     it('lets the same person’s two weeks go in two pieces', () => {
