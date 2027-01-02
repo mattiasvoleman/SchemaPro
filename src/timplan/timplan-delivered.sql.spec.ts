@@ -29,7 +29,8 @@ const hash = (statement: { sql: string; values: unknown[] }): string =>
 
 describe('P3’s statements are unchanged by the options', () => {
   // datesStatement's pin was taken again 2026-12-29: it holds the lesson to the school as well (bySchool). Less that condition and its value the new
-  // statement hashed to the old pin, to the byte.
+  // statement hashed to the old pin, to the byte. horizonStatement's pins were taken again with G6 (20270511090000): the published span leaves out a
+  // lesson added for its date (`cl."addedAt" IS NULL`), and less that line the new statements hashed to the old pins, to the byte.
   it('holds the lesson to the school where a statement narrows to days, and nowhere else: a year or a period is reached through the year’s groups', () => {
     const held = /cl\."schoolId" = \?::uuid/;
     const days = datesStatement(WINDOW, ['2026-09-25']);
@@ -44,7 +45,7 @@ describe('P3’s statements are unchanged by the options', () => {
     ['deliveredLessons', () => deliveredLessons(WINDOW), 'bae6b546037745129311eb73794929b3dc32107a582edc3eea07bc6afa88b036'],
     ['deliveredLessons({})', () => deliveredLessons(WINDOW, {}), 'bae6b546037745129311eb73794929b3dc32107a582edc3eea07bc6afa88b036'],
     ['datesStatement', () => datesStatement(WINDOW, ['2026-09-25']), '73cbbfc4b3fa8a46c576598ae83ae78064e1aee60ab038043bd29dfc814d14b4'],
-    ['horizonStatement', () => horizonStatement(WINDOW), 'ad3cc12f7ecee14fc6e7769193f22eb19a7bc52efc4d2c0f3a5a17564eb15e8d'],
+    ['horizonStatement', () => horizonStatement(WINDOW), '98f8172818f88db2d8f320847fe9fd16b80845eb0fe3438c8450b023a5f88978'],
   ] as const)('%s is pinned: 8d2fb2e’s to the byte, and datesStatement’s but for the school', (_name, build, expected) => {
     expect(hash(build())).toBe(expected);
   });
@@ -253,7 +254,7 @@ describe('the published key (Publicering), read in a DRAFT school by somebody wh
 
   // Pinned as P3's are, so a change to a variant is a decision taken here.
   it.each([
-    ['horizonStatement(published)', () => horizonStatement(WINDOW, key), '186464a356afa4dd51d0745ae39fd8bcecb2e0cd59442aceceda0c97ca796a99'],
+    ['horizonStatement(published)', () => horizonStatement(WINDOW, key), 'c7a09b173a7d8b3ea82b903352ae75970fd7d32dd4eac7b43287e2e7b3da94c6'],
     [
       'staffingCreditStatement(published)',
       () => staffingCreditStatement(WINDOW, range, 'me', key),

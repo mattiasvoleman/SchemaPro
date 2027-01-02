@@ -31,6 +31,8 @@ const CALLS: Record<string, Verdict[]> = {
   'src/cover/undo-store.ts': ['none'],
   // the rooms of the exam's own new lessons; the rooms taken off them when the exam is changed
   'src/exams/exam-planner.service.ts': ['new', 'clears'],
+  // an extra lesson's own new row
+  'src/calendar/extra-lesson.service.ts': ['new'],
   'src/optimization/room-optimization.service.ts': ['follows'],
   'src/publication/activity-replacements.ts': ['new', 'none'],
   // cancel; reinstate; reinstate carried to the lesson's place

@@ -91,6 +91,7 @@ export class PupilOnboardingService {
               select: { studentGroup: { select: { id: true, name: true, halfOfId: true } } },
             });
       const adultFrom = pupil.adultDate ? dayOf(pupil.adultDate.adultFrom) : null;
+      const marks = await tx.personProtection.findMany({ where: { schoolId, userId: studentId }, select: { userId: true } });
       const planned = home
         ? null
         : await tx.pupilChange.findFirst({
@@ -110,6 +111,7 @@ export class PupilOnboardingService {
           adultFrom,
           // The day is Sweden's, as app.pupil_is_of_age counts it.
           ofAge: adultFrom === null ? null : adultFrom <= dayOf(todayInZone('Europe/Stockholm', now)),
+          ...(marks.length > 0 ? { protectedIdentity: true as const } : {}),
         },
         placement: home
           ? {

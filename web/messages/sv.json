@@ -161,6 +161,15 @@
       "EXEMPT_NEEDS_LOCK": "Ett undantag förutsätter att lektionen är låst. Behåll låset, eller ta bort undantaget.",
       "EXEMPT_NOT_FOR_PLACED": "En lektion som Generera skrivit från en förläggning kan inte få undantag. Ändra förläggningen i stället.",
       "EXEMPT_NOT_FOR_TRAY": "En parkerad lektion kan inte få undantag. Lägg tillbaka den först.",
+      "EXTRA_LESSON_BEGUN": "Lektionen har börjat och kan inte tas bort. Ställ in den i stället.",
+      "EXTRA_LESSON_HAS_RECORDS": "Lektionen har närvaro, en lektionslogg eller en anteckning till vikarien och kan inte tas bort. Ställ in den i stället.",
+      "EXTRA_LESSON_NOT_ADDED": "Bara en lektion som har lagts till för dagen kan tas bort. Ställ in den i stället.",
+      "EXTRA_LESSON_NOT_A_SCHOOL_DAY": "En extra lektion läggs måndag till fredag.",
+      "EXTRA_LESSON_NOT_PUBLISHED": "Dagen har inget publicerat schema för klassen. En lektion som läggs dit syns direkt och blir den enda som hemmen ser, så publicera veckan först.",
+      "EXTRA_LESSON_OUTSIDE_YEAR": "Dagen ligger utanför klassens läsår.",
+      "EXTRA_LESSON_RULES": "Lektionen bryter mot {rules, select, FRAME {stadiets ramtid} LUNCH {klassens lunch} other {stadiets ramtid och klassens lunch}}, som inte har godkänts. Se över tiden och försök igen.",
+      "EXTRA_LESSON_STARTED": "En lektion kan inte läggas till på en tid som har gått.",
+      "EXTRA_LESSON_TIME_TAKEN": "Något hindrar tiden. Se över den och försök igen.",
       "EXTERNAL_BOOKINGS_REGISTERED": "Personen har registrerat en extern bokning som pågår till {date}. Avboka den under Externa bokningar först, eller låt en kollega registrera den på nytt.",
       "EXTERNAL_BOOKING_ALREADY_CANCELLED": "Serien är redan avbokad.",
       "EXTERNAL_BOOKING_DAY_ALREADY_CANCELLED": "Dagen är redan avbokad.",
@@ -575,7 +584,7 @@
     "action": "Flytta lektionen",
     "backAction": "Flytta tillbaka",
     "movedFrom": "Flyttad från {when}",
-    "standingFailed": "Den flyttade tiden kunde inte prövas.",
+    "standingFailed": "Lektionens tid kunde inte prövas.",
     "title": "Flytta lektionen",
     "backTitle": "Flytta tillbaka lektionen",
     "description": "{lesson} flyttas bara den här gången. Grundschemat ändras inte, och flytten gäller direkt.",
@@ -1106,7 +1115,9 @@
     "timetable": "Schema",
     "guardians": "Vårdnadshavare",
     "inPeople": "Visa i Personer",
-    "linkFor": "{link} för {name}"
+    "linkFor": "{link} för {name}",
+    "report": "Anmäl frånvaro",
+    "protected": "Skyddad identitet"
   },
   "setup": {
     "title": "Kom igång",
@@ -4703,7 +4714,10 @@
     "unreportedEmptyTitle": "Ingen avslutad lektion saknar närvaro",
     "unreportedEmptyHint": "Här visas lektioner som är slut, har elever och en lärare på plats, men ingen sparad närvaro.",
     "unreportedShowAll": "Visa alla lektioner",
-    "unreportedFailed": "Kunde inte hämta vilka lektioner som saknar närvaro"
+    "unreportedFailed": "Kunde inte hämta vilka lektioner som saknar närvaro",
+    "addLesson": "Lägg till lektion",
+    "removeLesson": "Ta bort",
+    "extraBadge": "Extra"
   },
   "teacherAbsence": {
     "title": "Lärarfrånvaro",
@@ -5283,6 +5297,8 @@
     "lessonMovedFrom": "{subject} {from} har flyttats till {to}.",
     "lessonMovedTo": "{subject} har flyttats till {to}.",
     "lessonChanged": "{subject} den {when} har ändrats.",
+    "extraLessonAdded": "Extra lektion i {subject} den {when}.",
+    "extraLessonRemoved": "Den extra lektionen i {subject} den {when} blir inte av.",
     "namesAnd": "{first} och {last}",
     "roomBookingApproved": "Din bokning av {room} den {when} godkändes.",
     "roomBookingRejected": "Din bokning av {room} den {when} avslogs.",
@@ -15486,7 +15502,33 @@
     "invitedOn": "Inbjuden {when}",
     "notInvited": "Inte inbjuden",
     "cannotInvite": "Ingen adress, så ingen inbjudan kan skickas",
-    "invitedBy": "Inbjudan skickar {writers}."
+    "invitedBy": "Inbjudan skickar {writers}.",
+    "protected": "Skyddad identitet",
+    "reportAbsence": "Anmäl frånvaro"
+  },
+  "extraLesson": {
+    "title": "Lägg till en lektion",
+    "description": "En lektion bara det här datumet. Grundschemat ändras inte. Lektionen gäller direkt, och klassen, vårdnadshavarna och lärarna får besked.",
+    "choose": "Välj",
+    "coTeacher": "Andra läraren",
+    "noCoTeacher": "Ingen",
+    "noRoom": "Ingen sal",
+    "start": "Börjar",
+    "end": "Slutar",
+    "reason": "Anledning",
+    "reasonHint": "Står i e-posten till elever och vårdnadshavare. Skriv inga namn och inget om någons hälsa.",
+    "noYear": "Inget läsår täcker datumet.",
+    "checking": "Prövar tiden…",
+    "stopsTitle": "Lektionen kan inte läggas dit",
+    "rulesTitle": "Lektionen bryter mot regler som får passeras",
+    "add": "Lägg till",
+    "addAnyway": "Lägg ändå",
+    "added": "Lektionen är tillagd och besked går ut till dem den rör.",
+    "removeTitle": "Ta bort den extra lektionen?",
+    "removeBody": "{lesson} tas bort. Klassen, vårdnadshavarna och lärarna får besked.",
+    "removeBodyCancelled": "{lesson} tas bort. Den är redan inställd, så inget nytt besked går ut.",
+    "remove": "Ta bort",
+    "removed": "Lektionen är borttagen."
   },
   "absenceDesk": {
     "title": "Frånvaroanmälda",
@@ -15551,6 +15593,10 @@
     "byGUARDIAN": "Anmäld av vårdnadshavare",
     "byPUPIL": "Anmäld av eleven",
     "byLEAVE": "Beviljad ledighet",
-    "byUNKNOWN": "Anmäld av okänd"
+    "byUNKNOWN": "Anmäld av okänd",
+    "ofAge": "Myndig",
+    "sameGuardian": "Har samma vårdnadshavare: {names}.",
+    "sibling": "{name}, {className} (vårdnadshavare: {guardians})",
+    "reportAlso": "Anmäl även {name}"
   }
 }

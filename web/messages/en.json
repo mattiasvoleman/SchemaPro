@@ -161,6 +161,15 @@
       "EXEMPT_NEEDS_LOCK": "An exemption requires the lesson to be locked. Keep the lock, or remove the exemption.",
       "EXEMPT_NOT_FOR_PLACED": "A lesson that Generera wrote from a placement cannot be given an exemption. Change the placement instead.",
       "EXEMPT_NOT_FOR_TRAY": "A parked lesson cannot be given an exemption. Put it back first.",
+      "EXTRA_LESSON_BEGUN": "The lesson has begun and cannot be removed. Cancel it instead.",
+      "EXTRA_LESSON_HAS_RECORDS": "The lesson has attendance, a lesson log or a note to the substitute and cannot be removed. Cancel it instead.",
+      "EXTRA_LESSON_NOT_ADDED": "Only a lesson that was added for its day can be removed. Cancel it instead.",
+      "EXTRA_LESSON_NOT_A_SCHOOL_DAY": "An extra lesson is added Monday to Friday.",
+      "EXTRA_LESSON_NOT_PUBLISHED": "The day has no published schedule for the class. A lesson put there is shown at once and would be the only one the homes see, so publish the week first.",
+      "EXTRA_LESSON_OUTSIDE_YEAR": "The day lies outside the school year of the class.",
+      "EXTRA_LESSON_RULES": "The lesson breaks {rules, select, FRAME {the stage’s frame time} LUNCH {the class’s lunch} other {the stage’s frame time and the class’s lunch}}, which has not been accepted. Look at the time again and retry.",
+      "EXTRA_LESSON_STARTED": "A lesson is not added at a time that has passed.",
+      "EXTRA_LESSON_TIME_TAKEN": "Something stands against the time. Look at it again and retry.",
       "EXTERNAL_BOOKINGS_REGISTERED": "The person has registered an external booking that runs until {date}. Cancel it under External bookings first, or let a colleague register it again.",
       "EXTERNAL_BOOKING_ALREADY_CANCELLED": "The series is already cancelled.",
       "EXTERNAL_BOOKING_DAY_ALREADY_CANCELLED": "The day is already cancelled.",
@@ -575,7 +584,7 @@
     "action": "Move lesson",
     "backAction": "Move back",
     "movedFrom": "Moved from {when}",
-    "standingFailed": "The moved time could not be checked.",
+    "standingFailed": "The lesson's time could not be checked.",
     "title": "Move the lesson",
     "backTitle": "Move the lesson back",
     "description": "{lesson} is moved this time only. The timetable template is not changed, and the move takes effect at once.",
@@ -1106,7 +1115,9 @@
     "timetable": "Timetable",
     "guardians": "Guardians",
     "inPeople": "Show in People",
-    "linkFor": "{link} for {name}"
+    "linkFor": "{link} for {name}",
+    "report": "Report absence",
+    "protected": "Protected identity"
   },
   "setup": {
     "title": "School setup",
@@ -4703,7 +4714,10 @@
     "unreportedEmptyTitle": "No ended lesson is missing attendance",
     "unreportedEmptyHint": "Shown here are lessons that have ended, have pupils and a teacher present, but no saved register.",
     "unreportedShowAll": "Show all lessons",
-    "unreportedFailed": "Which lessons are missing attendance could not be read"
+    "unreportedFailed": "Which lessons are missing attendance could not be read",
+    "addLesson": "Add lesson",
+    "removeLesson": "Remove",
+    "extraBadge": "Extra"
   },
   "teacherAbsence": {
     "title": "Teacher absence",
@@ -5283,6 +5297,8 @@
     "lessonMovedFrom": "{subject} {from} has been moved to {to}.",
     "lessonMovedTo": "{subject} has been moved to {to}.",
     "lessonChanged": "{subject} on {when} was changed.",
+    "extraLessonAdded": "Extra lesson in {subject} on {when}.",
+    "extraLessonRemoved": "The extra lesson in {subject} on {when} will not take place.",
     "namesAnd": "{first} and {last}",
     "roomBookingApproved": "Your booking of {room} on {when} was approved.",
     "roomBookingRejected": "Your booking of {room} on {when} was rejected.",
@@ -15486,7 +15502,33 @@
     "invitedOn": "Invited {when}",
     "notInvited": "Not invited",
     "cannotInvite": "No address, so no invitation can be sent",
-    "invitedBy": "Invitations are sent by {writers}."
+    "invitedBy": "Invitations are sent by {writers}.",
+    "protected": "Protected identity",
+    "reportAbsence": "Report absence"
+  },
+  "extraLesson": {
+    "title": "Add a lesson",
+    "description": "A lesson on this date only. The timetable template is not changed. The lesson takes effect at once, and the class, the guardians and the teachers are told.",
+    "choose": "Choose",
+    "coTeacher": "Second teacher",
+    "noCoTeacher": "None",
+    "noRoom": "No room",
+    "start": "Starts",
+    "end": "Ends",
+    "reason": "Reason",
+    "reasonHint": "It is in the e-mail to pupils and guardians. Write no names and nothing about anybody's health.",
+    "noYear": "No school year covers the date.",
+    "checking": "Checking the time…",
+    "stopsTitle": "The lesson cannot be put there",
+    "rulesTitle": "The lesson breaks rules that may be passed",
+    "add": "Add",
+    "addAnyway": "Add anyway",
+    "added": "The lesson is added, and those it concerns are told.",
+    "removeTitle": "Remove the extra lesson?",
+    "removeBody": "{lesson} is removed. The class, the guardians and the teachers are told.",
+    "removeBodyCancelled": "{lesson} is removed. It is cancelled already, so nothing new is sent.",
+    "remove": "Remove",
+    "removed": "The lesson is removed."
   },
   "absenceDesk": {
     "title": "Reported absences",
@@ -15551,6 +15593,10 @@
     "byGUARDIAN": "Reported by a guardian",
     "byPUPIL": "Reported by the pupil",
     "byLEAVE": "Granted leave",
-    "byUNKNOWN": "Reported by someone unknown"
+    "byUNKNOWN": "Reported by someone unknown",
+    "ofAge": "Of age",
+    "sameGuardian": "Shares a guardian: {names}.",
+    "sibling": "{name}, {className} (guardians: {guardians})",
+    "reportAlso": "Report {name} too"
   }
 }

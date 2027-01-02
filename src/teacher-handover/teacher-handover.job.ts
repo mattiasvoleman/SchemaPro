@@ -537,7 +537,8 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
             masterLessonId: { in: [...standing] },
             masterLesson: { AND: [{ OR: [{ teacherId: null }, { teacherId: { not: toId } }] }, { OR: [{ coTeacherId: null }, { coTeacherId: { not: toId } }] }] },
           },
-          ...gone.map((lesson) => ({ masterLessonId: null, subjectId: lesson.subjectId, studentGroupId: lesson.studentGroupId })),
+          // Not an extra lesson somebody added for its day: it never had a template.
+          ...gone.map((lesson) => ({ masterLessonId: null, addedAt: null, subjectId: lesson.subjectId, studentGroupId: lesson.studentGroupId })),
         ],
       },
     });

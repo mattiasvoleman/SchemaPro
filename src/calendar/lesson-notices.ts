@@ -49,6 +49,17 @@ export function lessonEmail(
   }
 }
 
+/**
+ * The e-mail of a lesson added for one date, and of one that was added and is taken away again (G6): the subject and the time, and for an added one the reason the admin gave.
+ * Never the group, the room or a teacher, as above.
+ */
+export function extraLessonEmail(change: 'ADDED' | 'REMOVED', lesson: { subjectName: string; startsAt: Date }, timezone: string, reason?: string | null): { subject: string; body: string } {
+  const what = `${lesson.subjectName} ${swedishWhen(lesson.startsAt, timezone)}`;
+  const see = 'Se schemat i Rastra Schema.';
+  if (change === 'REMOVED') return { subject: `Extra lektion blir inte av: ${what}`, body: `Den extra lektionen i ${what} blir inte av.\n\n${see}` };
+  return { subject: `Extra lektion: ${what}`, body: `Extra lektion i ${what}.${reason ? ` Anledning: ${reason}` : ''}\n\n${see}` };
+}
+
 /** What `substituteWeeks` reads of a lesson. */
 export interface WeekLessonNamed {
   id: string;

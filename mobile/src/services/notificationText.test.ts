@@ -713,5 +713,10 @@ describe('notificationText', () => {
     expect(say('sv', {})).toBe('Matematik har flyttats till tors 15 okt 13:00.');
     expect(say('sv', { fromStartsAt: to })).toBe('Matematik (tors 15 okt 13:00) har ändrats.');
     expect(say('en', { fromStartsAt: to })).toBe('Matematik (Thu 15 Oct 13:00) was changed.');
+    // One added for its date, or taken away again (G6).
+    expect(say('sv', { fromStartsAt: to, change: 'ADDED' })).toBe('Extra lektion i Matematik (tors 15 okt 13:00).');
+    expect(say('sv', { fromStartsAt: to, change: 'REMOVED' })).toBe('Den extra lektionen i Matematik (tors 15 okt 13:00) blir inte av.');
+    expect(say('en', { fromStartsAt: to, change: 'ADDED' })).toBe('Extra lesson in Matematik (Thu 15 Oct 13:00).');
+    expect(say('en', { fromStartsAt: to, change: 'REMOVED' })).toBe('The extra lesson in Matematik (Thu 15 Oct 13:00) will not take place.');
   });
 });

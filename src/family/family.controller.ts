@@ -24,6 +24,7 @@ import {
   FamilyReadsService,
   type AbsenceReportView,
   type ChildView,
+  type DeskPupilView,
   type GuardianExport,
   type GuardianLinkView,
 } from './family-reads.service';
@@ -90,6 +91,16 @@ export class FamilyController {
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<GuardianLinkView[]> {
     return this.reads.guardianLinks(query, user);
+  }
+
+  /** For the school's box for an absence report, after a save: the pupil's siblings here. */
+  @Get('guardian-links/siblings')
+  @Roles(Role.SCHOOL_ADMIN)
+  siblings(
+    @Query() query: GuardianLinksQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<DeskPupilView> {
+    return this.reads.siblings(query, user);
   }
 
   /**

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "@/lib/api";
 import { NETWORK_FAILURE } from "@/lib/network-failure";
 import { schoolToday } from "@/lib/scope-assessment-form";
+import type { DeskFamily } from "@/lib/absence-desk";
 import type { AbsenceReport } from "@/lib/types";
 import AbsenceReportsPage from "./page";
 
@@ -53,6 +54,11 @@ const HITS = {
 };
 
 let listed: AbsenceReport[];
+/** What GET /api/v1/guardian-links/siblings answers about each pupil; nobody has a sibling unless a test says so. */
+let families: Record<string, DeskFamily>;
+const SIBLINGS = "/api/v1/guardian-links/siblings?studentId=";
+const answerGet = async (path: string) =>
+  (path.startsWith(SIBLINGS) ? (families[path.slice(SIBLINGS.length)] ?? { siblings: [] }) : listed) as never;
 
 const renderPage = () =>
   render(
@@ -75,9 +81,10 @@ const findPupil = async () => {
 beforeEach(() => {
   state.adminProfile = "FULL";
   listed = [];
+  families = {};
   toasts.success.mockClear();
   toasts.error.mockClear();
-  vi.spyOn(api, "get").mockImplementation(async () => listed as never);
+  vi.spyOn(api, "get").mockImplementation(answerGet);
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -193,6 +200,263 @@ describe("Frånvaroanmälda", () => {
     expect(within(box).getByRole("searchbox", { name: "absenceDesk.pupil" })).toHaveFocus();
     expect(within(box).getByRole("searchbox", { name: "absenceDesk.pupil" })).toHaveValue("");
     expect(within(box).getByRole("button", { name: "common.save" })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  /** What the box has asked about siblings. */
+  const askedSiblings = () => vi.mocked(api.get).mock.calls.filter(([path]) => String(path).startsWith(SIBLINGS));
+
+  it("suggests the siblings after a save, with the same day, times and type and without the note", async () => {
+    const bo = { id: "st-Bo", firstName: "Bo", lastName: "Ek", className: "3B", guardians: ["Anna Ek"] };
+    const ida = { id: "st-Ida", firstName: "Ida", lastName: "Ek", className: null, guardians: ["Anna Ek", "Per Ek"] };
+    families = { "st-Alva": { siblings: [bo, ida] }, "st-Bo": { siblings: [{ id: "st-Alva", firstName: "Alva", lastName: "Ek", className: "7B", guardians: ["Anna Ek"] }] } };
+    const post = vi.spyOn(api, "post").mockImplementation(async (path: string, body?: unknown) => {
+      if (path !== "/api/v1/search") return {} as never;
+      return ((body as { text: string }).text === "Zed" ? { ...HITS, people: [] } : HITS) as never;
+    });
+    renderPage();
+    const { user, box, save } = await findPupil();
+    await user.selectOptions(within(box).getByRole("combobox", { name: "guardian.absenceType" }), "APPOINTMENT");
+    await user.selectOptions(within(box).getByRole("combobox", { name: "absenceDesk.part" }), "LATE");
+    await user.type(within(box).getByRole("textbox", { name: /guardian\.note/ }), "Tandläkare");
+    // Nothing is read about anyone's siblings for a call that has not been written.
+    expect(askedSiblings()).toEqual([]);
+    await user.click(save);
+    // Each is named with the guardians it shares, so that whoever answers sees whether that is who is calling.
+    await waitFor(() =>
+      expect(within(box).getByRole("status").textContent).toContain(
+        "absenceDesk.sameGuardian(absenceDesk.sibling(Bo Ek|3B|Anna Ek); absenceDesk.sibling(Ida Ek|absenceDesk.noClass|Anna Ek, Per Ek))",
+      ),
+    );
+
+    await user.click(within(box).getByRole("button", { name: "absenceDesk.reportAlso(Bo Ek)" }));
+    expect(suggested(box)).toEqual(["absenceDesk.reportAlso(Ida Ek)"]);
+    await waitFor(() => expect(save).toHaveFocus());
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(post).toHaveBeenLastCalledWith("/api/v1/absence-reports", { studentId: "st-Bo", date: today, startTime: "00:00", endTime: "10:00", type: "APPOINTMENT" }));
+    // Ida is no sibling of Bo's and is still offered; Alva, who is, is already reported.
+    await waitFor(() =>
+      expect(within(box).getByRole("status").textContent).toContain("absenceDesk.sameGuardian(absenceDesk.sibling(Ida Ek|absenceDesk.noClass|Anna Ek, Per Ek))"),
+    );
+    expect(suggested(box)).toHaveLength(1);
+
+    // A new call starts over, also where it finds nobody.
+    await user.type(within(box).getByRole("searchbox", { name: "absenceDesk.pupil" }), "Zed{Enter}");
+    expect(await within(box).findByText("absenceDesk.noPupil")).toBeInTheDocument();
+    expect(suggested(box)).toEqual([]);
+    expect(within(box).getByRole("status").textContent).not.toContain("absenceDesk.sameGuardian");
+  });
+
+  it("fills the form anew with what was just saved when another sibling is taken instead", async () => {
+    families = { "st-Alva": { siblings: [BO, IDA] } };
+    const post = savesAll();
+    renderPage();
+    const { user, box, save } = await findPupil();
+    await user.selectOptions(within(box).getByRole("combobox", { name: "guardian.absenceType" }), "APPOINTMENT");
+    await user.click(save);
+    await waitFor(() => expect(suggested(box)).toHaveLength(2));
+
+    await user.click(within(box).getByRole("button", { name: "absenceDesk.reportAlso(Bo Ek)" }));
+    await user.selectOptions(within(box).getByRole("combobox", { name: "guardian.absenceType" }), "OTHER");
+    await user.type(within(box).getByRole("textbox", { name: /guardian\.note/ }), "Gäller Bo");
+    await user.click(within(box).getByRole("button", { name: "absenceDesk.reportAlso(Ida Ek)" }));
+    expect(suggested(box)).toEqual(["absenceDesk.reportAlso(Bo Ek)"]);
+    expect(within(box).getByRole("combobox", { name: "guardian.absenceType" })).toHaveValue("APPOINTMENT");
+    expect(within(box).getByRole("textbox", { name: /guardian\.note/ })).toHaveValue("");
+    await user.click(save);
+    await waitFor(() => expect(post).toHaveBeenLastCalledWith("/api/v1/absence-reports", expect.objectContaining({ studentId: "st-Ida", type: "APPOINTMENT" })));
+  });
+
+  it("takes no other pupil while a report is on its way", async () => {
+    families = { "st-Alva": { siblings: [BO, IDA] } };
+    let arrive!: () => void;
+    const held = new Promise<void>((resolve) => {
+      arrive = resolve;
+    });
+    let sent = 0;
+    const post = vi.spyOn(api, "post").mockImplementation(async (path: string) => {
+      if (path === "/api/v1/search") return HITS as never;
+      sent += 1;
+      if (sent > 1) await held;
+      return {} as never;
+    });
+    renderPage();
+    const { user, box, save } = await findPupil();
+    await user.click(save);
+    await waitFor(() => expect(suggested(box)).toHaveLength(2));
+    await user.click(within(box).getByRole("button", { name: "absenceDesk.reportAlso(Bo Ek)" }));
+    await user.click(save);
+    const other = within(box).getByRole("button", { name: "absenceDesk.reportAlso(Ida Ek)" });
+    expect(other).toHaveAttribute("aria-disabled", "true");
+    await user.click(other);
+    expect(suggested(box)).toEqual(["absenceDesk.reportAlso(Ida Ek)"]);
+    arrive();
+    await waitFor(() => expect(within(box).getByRole("status").textContent).toContain("absenceDesk.saved(Bo Ek)"));
+    expect(post).toHaveBeenLastCalledWith("/api/v1/absence-reports", expect.objectContaining({ studentId: "st-Bo" }));
+  });
+
+  it("still takes the answer about the last save where a sibling is taken before it comes", async () => {
+    families = { "st-Alva": { siblings: [BO, IDA] } };
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+      if (path !== `${SIBLINGS}st-Bo`) return answerGet(path);
+      await held;
+      return { siblings: [{ id: "st-Cy", firstName: "Cy", lastName: "Ek", className: null, guardians: ["Per Ek"] }] } as never;
+    });
+    savesAll();
+    renderPage();
+    const { user, box, save } = await findPupil();
+    await user.click(save);
+    await waitFor(() => expect(suggested(box)).toHaveLength(2));
+    await user.click(within(box).getByRole("button", { name: "absenceDesk.reportAlso(Bo Ek)" }));
+    await user.click(save);
+    await waitFor(() => expect(within(box).getByRole("status").textContent).toContain("absenceDesk.saved(Bo Ek)"));
+    await user.click(within(box).getByRole("button", { name: "absenceDesk.reportAlso(Ida Ek)" }));
+    answer();
+    await waitFor(() => expect(suggested(box)).toEqual(["absenceDesk.reportAlso(Cy Ek)"]));
+  });
+
+  it("reads nothing about siblings for a pupil who is only chosen, nor for a report that is changed", async () => {
+    listed = [report("1", "Alva", "7B")];
+    vi.spyOn(api, "post").mockResolvedValue(HITS as never);
+    renderPage();
+    const { user } = await findPupil();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await user.click(await screen.findByRole("button", { name: "absenceDesk.changeFor(Alva Ek)" }));
+    await screen.findByRole("dialog");
+    await settled();
+    expect(askedSiblings()).toEqual([]);
+  });
+
+  const BO = { id: "st-Bo", firstName: "Bo", lastName: "Ek", className: "3B", guardians: ["Anna Ek"] };
+  const IDA = { id: "st-Ida", firstName: "Ida", lastName: "Ek", className: null, guardians: ["Anna Ek"] };
+  const suggested = (box: HTMLElement) => within(box).queryAllByRole("button", { name: /absenceDesk\.reportAlso/ }).map((button) => button.textContent);
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
+  const savesAll = () =>
+    vi.spyOn(api, "post").mockImplementation(async (path: string, body?: unknown) => {
+      if (path !== "/api/v1/search") return {} as never;
+      return ((body as { text: string }).text === "Zed" ? { ...HITS, people: [] } : HITS) as never;
+    });
+  /** The siblings are answered when the test says so. */
+  const heldSiblings = () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+      if (!path.startsWith(SIBLINGS)) return listed as never;
+      await held;
+      return { siblings: [BO] } as never;
+    });
+    return release;
+  };
+
+  it("drops a late answer about the last call once the next is begun", async () => {
+    const release = heldSiblings();
+    savesAll();
+    renderPage();
+    const { user, box, save } = await findPupil();
+    await user.click(save);
+    await waitFor(() => expect(within(box).getByRole("status").textContent).toContain("absenceDesk.saved"));
+    await user.type(within(box).getByRole("searchbox", { name: "absenceDesk.pupil" }), "Zed{Enter}");
+    await within(box).findByText("absenceDesk.noPupil");
+    release();
+    await settled();
+    expect(suggested(box)).toEqual([]);
+  });
+
+  it("drops a late answer about an opening that is closed", async () => {
+    const release = heldSiblings();
+    savesAll();
+    renderPage();
+    const { user, box, save } = await findPupil();
+    await user.click(save);
+    await waitFor(() => expect(within(box).getByRole("status").textContent).toContain("absenceDesk.saved"));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await user.click(screen.getByRole("button", { name: "absenceDesk.report" }));
+    const again = await screen.findByRole("dialog");
+    release();
+    await settled();
+    expect(suggested(again)).toEqual([]);
+  });
+
+  it("opens anew without the siblings of the last opening", async () => {
+    families = { "st-Alva": { siblings: [BO] } };
+    savesAll();
+    renderPage();
+    const { user, box, save } = await findPupil();
+    await user.click(save);
+    await waitFor(() => expect(suggested(box)).toHaveLength(1));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await user.click(screen.getByRole("button", { name: "absenceDesk.report" }));
+    const again = await screen.findByRole("dialog");
+    await settled();
+    expect(suggested(again)).toEqual([]);
+  });
+
+  it("may suggest in a new opening whoever was reported in the last", async () => {
+    families = { "st-Alva": { siblings: [] } };
+    savesAll();
+    renderPage();
+    const { user, box, save } = await findPupil();
+    await user.click(save);
+    await waitFor(() => expect(within(box).getByRole("status").textContent).toContain("absenceDesk.saved"));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // The second call is about a sibling of the first, who has one to suggest: the pupil of the first.
+    vi.spyOn(api, "post").mockImplementation(async (path: string) =>
+      (path === "/api/v1/search" ? { ...HITS, people: [{ ...HITS.people[0], id: "st-Bo", firstName: "Bo" }] } : {}) as never,
+    );
+    families = { "st-Bo": { siblings: [{ id: "st-Alva", firstName: "Alva", lastName: "Ek", className: "7B", guardians: ["Anna Ek"] }] } };
+    const second = await findPupil();
+    await second.user.click(second.save);
+    await waitFor(() => expect(suggested(second.box)).toEqual(["absenceDesk.reportAlso(Alva Ek)"]));
+  });
+
+  it("offers nobody just reported, also where their own siblings cannot be read", async () => {
+    families = { "st-Alva": { siblings: [BO, IDA] } };
+    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+      if (path === `${SIBLINGS}st-Bo`) throw new ApiError(500, "Fel");
+      return answerGet(path);
+    });
+    savesAll();
+    renderPage();
+    const { user, box, save } = await findPupil();
+    await user.click(save);
+    await waitFor(() => expect(suggested(box)).toHaveLength(2));
+    await user.click(within(box).getByRole("button", { name: "absenceDesk.reportAlso(Bo Ek)" }));
+    await waitFor(() => expect(save).toHaveFocus());
+    await user.click(save);
+    await waitFor(() => expect(within(box).getByRole("status").textContent).toContain("absenceDesk.saved(Bo Ek)"));
+    await settled();
+    expect(suggested(box)).toEqual(["absenceDesk.reportAlso(Ida Ek)"]);
+  });
+
+  it("says that a chosen pupil is of age, as the search answered", async () => {
+    vi.spyOn(api, "post").mockResolvedValue({ ...HITS, people: [{ ...HITS.people[0]!, ofAge: true }] } as never);
+    renderPage();
+    const { box } = await findPupil();
+    expect(within(box).getByText("absenceDesk.ofAge")).toBeInTheDocument();
+    expect(askedSiblings()).toEqual([]);
+  });
+
+  it("writes the report as ever where the siblings cannot be read", async () => {
+    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+      if (path.startsWith(SIBLINGS)) throw new ApiError(404, "Cannot GET");
+      return listed as never;
+    });
+    vi.spyOn(api, "post").mockImplementation(async (path: string) => (path === "/api/v1/search" ? HITS : {}) as never);
+    renderPage();
+    const { user, box, save } = await findPupil();
+    await user.click(save);
+    await waitFor(() => expect(within(box).getByRole("status").textContent).toContain("absenceDesk.saved(Alva Ek)"));
+    expect(within(box).queryByRole("button", { name: /absenceDesk\.reportAlso/ })).toBeNull();
+    expect(toasts.error).not.toHaveBeenCalled();
   });
 
   it.each([

@@ -16,7 +16,22 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { SearchField } from "@/components/ui/search-field";
 import { Textarea } from "@/components/ui/textarea";
-import { draftOf, isUnanswered, lostReport, newDraft, reportBody, timesFor, timesProblem, type Draft, type Part, type ReportBody } from "@/lib/absence-desk";
+import {
+  draftOf,
+  isUnanswered,
+  lostReport,
+  newDraft,
+  reportBody,
+  stillToReport,
+  timesFor,
+  timesProblem,
+  type DeskFamily,
+  type DeskPupil,
+  type Draft,
+  type Part,
+  type ReportBody,
+  type Sibling,
+} from "@/lib/absence-desk";
 import { absenceSpan } from "@/lib/absence-span";
 import { api, ApiError } from "@/lib/api";
 import { apiErrorText } from "@/lib/api-error-text";
@@ -29,13 +44,6 @@ const PARTS: Part[] = ["DAY", "LATE", "LEAVES", "BETWEEN"];
 /** The reports the box names of the chosen pupil before it counts the rest. */
 const ALREADY_NAMED = 5;
 
-interface Chosen {
-  id: string;
-  name: string;
-  className: string | null;
-  protectedIdentity: boolean;
-}
-
 interface Written {
   registeredAbsent?: number;
   dates?: string[];
@@ -43,6 +51,13 @@ interface Written {
 }
 
 const nowClock = () => new Date().toTimeString().slice(0, 5);
+
+/** The pupil's siblings at the school, asked once a report is saved. Without an answer the box suggests nobody. */
+const familyOf = (studentId: string) => ({
+  queryKey: ["desk-family", studentId],
+  queryFn: () => api.get<DeskFamily>(`/api/v1/guardian-links/siblings?studentId=${studentId}`),
+  staleTime: 60_000,
+});
 
 /** What is wrong with the report that was changed, said by the API where somebody else was first. */
 const GONE = "ABSENCE_REPORT_NOT_FOUND";
@@ -56,6 +71,7 @@ export function ReportDeskDialog({
   onOpenChange,
   today,
   changing,
+  preset = null,
   onReplaced,
   onCloseAutoFocus,
 }: {
@@ -64,6 +80,8 @@ export function ReportDeskDialog({
   /** The school's own date today. */
   today: string;
   changing: AbsenceReport | null;
+  /** The pupil the box opens on, from their own page. The same object for as long as the box is open. */
+  preset?: DeskPupil | null;
   /** The report that was changed is gone from the list, and with it the button that opened the box. */
   onReplaced?: () => void;
   /** Where focus goes once the box has closed, as a dialog's own. */
@@ -89,12 +107,17 @@ export function ReportDeskDialog({
   // Sök answers at most twenty of everything it holds, adults among them: a pupil may be among those left out.
   const [more, setMore] = useState(false);
   const [searching, setSearching] = useState(false);
-  const [chosen, setChosen] = useState<Chosen | null>(null);
+  const [chosen, setChosen] = useState<DeskPupil | null>(null);
   const [draft, setDraft] = useState<Draft>(() => newDraft(today, nowClock()));
   const [saving, setSaving] = useState(false);
   const [asking, setAsking] = useState(false);
   // What the last save said, which stays in the box beside the next call.
   const [said, setSaid] = useState<string[]>([]);
+  // Who shares a guardian with a pupil just reported, and the draft to report them by.
+  const [also, setAlso] = useState<{ siblings: Sibling[]; draft: Draft } | null>(null);
+  const reported = useRef(new Set<string>());
+  // Rises with each new call, so that a late answer about the last one is not shown in this.
+  const turn = useRef(0);
   // Which opening this is, and whether the box is open: an answer that comes after it was closed is said in a toast and touches nothing in it.
   const opening = useRef(0);
   const isOpen = useRef(open);
@@ -104,7 +127,7 @@ export function ReportDeskDialog({
 
   // What is reported already about the chosen pupil those days, so that a second caller is not written twice unawares. A read that fails says nothing.
   const oneDay = draft.until > draft.date ? null : draft.date;
-  const reported = useQuery({
+  const earlier = useQuery({
     queryKey: [...GUARDIAN_KEYS.absenceReports, "desk", chosen?.id ?? null, oneDay],
     queryFn: () => api.get<AbsenceReport[]>(`/api/v1/absence-reports?${oneDay ? `date=${oneDay}&` : ""}studentId=${chosen!.id}`),
     enabled: open && chosen !== null,
@@ -119,19 +142,23 @@ export function ReportDeskDialog({
     setHits(null);
     setSaid([]);
     setAsking(false);
+    setAlso(null);
+    reported.current = new Set();
+    turn.current += 1;
     if (changing) {
       setChosen({
         id: changing.studentId,
         name: changing.pupil ? `${changing.pupil.firstName} ${changing.pupil.lastName}` : "—",
         className: changing.pupil?.className ?? null,
         protectedIdentity: changing.pupil?.protectedIdentity === true,
+        ofAge: false,
       });
       setDraft(draftOf(changing, nowClock()));
     } else {
-      setChosen(null);
+      setChosen(preset);
       setDraft(newDraft(today, nowClock()));
     }
-  }, [open, changing, today]);
+  }, [open, changing, today, preset]);
 
   // A chosen pupil leaves one thing to do: Enter saves.
   useEffect(() => {
@@ -139,7 +166,23 @@ export function ReportDeskDialog({
   }, [chosen, changing]);
 
   const choose = (person: SearchedPerson) => {
-    setChosen({ id: person.id, name: `${person.firstName} ${person.lastName}`, className: person.className, protectedIdentity: person.protectedIdentity === true });
+    turn.current += 1;
+    setChosen({
+      id: person.id,
+      name: `${person.firstName} ${person.lastName}`,
+      className: person.className,
+      protectedIdentity: person.protectedIdentity === true,
+      ofAge: person.ofAge === true,
+    });
+    setHits(null);
+  };
+
+  const takeSibling = (sibling: Sibling) => {
+    // The pupil of a report on its way is not changed under it. The call is the same, so an answer still on its way counts.
+    if (!also || saving) return;
+    // The gateway never names a pupil with a protected identity, or one of age, among them.
+    setChosen({ id: sibling.id, name: `${sibling.firstName} ${sibling.lastName}`, className: sibling.className, protectedIdentity: false, ofAge: false });
+    setDraft(also.draft);
     setHits(null);
   };
 
@@ -148,6 +191,8 @@ export function ReportDeskDialog({
     const asked = text.trim();
     // The pupil of a report on its way is not changed under it.
     if (asked.length < MIN_SEARCH || searching || saving) return;
+    turn.current += 1;
+    setAlso(null);
     setSearching(true);
     try {
       const view = await api.post<SearchView>("/api/v1/search", { text: asked, only: "PUPILS" });
@@ -223,6 +268,7 @@ export function ReportDeskDialog({
         return;
       }
       setSaid(lines);
+      suggest(chosen.id);
       setChosen(null);
       setText("");
       setDraft(newDraft(today, nowClock()));
@@ -232,6 +278,22 @@ export function ReportDeskDialog({
       void queryClient.invalidateQueries({ queryKey: GUARDIAN_KEYS.absenceReports });
       void queryClient.invalidateQueries({ queryKey: ["dashboard", "today"] });
     }
+  };
+
+  /** After a save: the pupil's siblings join those still offered, with the same day, times and type. The note is the one pupil's. */
+  const suggest = (studentId: string) => {
+    reported.current.add(studentId);
+    const offered = also?.siblings ?? [];
+    const next = { ...draft, note: "" };
+    const show = (found: readonly Sibling[]) => setAlso({ siblings: stillToReport(offered, found, reported.current), draft: next });
+    show([]);
+    const mine = (turn.current += 1);
+    void queryClient.fetchQuery(familyOf(studentId)).then(
+      (answer) => {
+        if (turn.current === mine) show(answer.siblings);
+      },
+      () => undefined,
+    );
   };
 
   // Asked before it is sent: a day that has passed cannot be taken back, and nobody else is told that theirs is changed.
@@ -245,9 +307,15 @@ export function ReportDeskDialog({
   const blocked = !chosen || saving || searching || wrongTimes !== null;
   const set = (next: Partial<Draft>) => setDraft((current) => ({ ...current, ...next }));
   const several = draft.until > draft.date;
+  const siblings = also?.siblings ?? [];
+  // The one taken is on the form; the others stay a press away.
+  const others = siblings.filter((sibling) => sibling.id !== chosen?.id);
+  const nameOf = (sibling: Sibling) => `${sibling.firstName} ${sibling.lastName}`;
+  const lineOf = (sibling: Sibling) =>
+    t("sibling", { name: nameOf(sibling), className: sibling.className ?? t("noClass"), guardians: sibling.guardians.join(", ") });
 
   const last = several ? draft.until : draft.date;
-  const already = (reported.data ?? [])
+  const already = (earlier.data ?? [])
     .filter((report) => report.id !== changing?.id && report.date.slice(0, 10) >= draft.date && report.date.slice(0, 10) <= last)
     .sort((a, b) => a.date.localeCompare(b.date) || (a.startTime ?? "").localeCompare(b.startTime ?? ""));
   const dayText = (date: string) =>
@@ -285,7 +353,26 @@ export function ReportDeskDialog({
             {said.map((line) => (
               <p key={line}>{line}</p>
             ))}
+            {siblings.length > 0 ? <p>{t("sameGuardian", { names: siblings.map(lineOf).join("; ") })}</p> : null}
           </div>
+          {others.length > 0 ? (
+            <div className="flex flex-wrap gap-2">
+              {others.map((sibling) => (
+                <Button
+                  key={sibling.id}
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  // A long name breaks the line in a narrow box instead of being cut at its edge.
+                  className="h-auto min-h-8 max-w-full whitespace-normal py-1 text-left aria-disabled:opacity-50"
+                  aria-disabled={saving || undefined}
+                  onClick={() => takeSibling(sibling)}
+                >
+                  {t("reportAlso", { name: nameOf(sibling) })}
+                </Button>
+              ))}
+            </div>
+          ) : null}
 
           {changing ? null : (
             <form role="search" onSubmit={search} className="flex items-end gap-2">
@@ -331,6 +418,7 @@ export function ReportDeskDialog({
                 <span className="font-medium">{chosen.name}</span>
                 <Badge variant="secondary">{chosen.className ?? t("noClass")}</Badge>
                 {chosen.protectedIdentity ? <Badge variant="warning">{t("protected")}</Badge> : null}
+                {chosen.ofAge ? <Badge variant="secondary">{t("ofAge")}</Badge> : null}
               </p>
               <div aria-live="polite" className="space-y-1 text-sm">
                 {already.slice(0, ALREADY_NAMED).map((report) => (

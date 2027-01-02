@@ -24,6 +24,35 @@ export interface Draft {
 const DAY_STARTS = "00:00";
 const DAY_ENDS = "23:59";
 
+/** The pupil the box is about. */
+export interface DeskPupil {
+  id: string;
+  name: string;
+  className: string | null;
+  protectedIdentity: boolean;
+  /** Of age, as the search or the pupil's own page says it. A report that is changed carries no answer. */
+  ofAge: boolean;
+}
+
+export interface Sibling {
+  id: string;
+  firstName: string;
+  lastName: string;
+  className: string | null;
+  /** The guardians it shares with the pupil it was found through. */
+  guardians: string[];
+}
+
+/** What GET /api/v1/guardian-links/siblings answers about a pupil who has just been reported. */
+export interface DeskFamily {
+  siblings: Sibling[];
+}
+
+/** Who to suggest next: those already offered and those just found, each once, but nobody this opening has reported. */
+export function stillToReport(offered: readonly Sibling[], found: readonly Sibling[], reported: ReadonlySet<string>): Sibling[] {
+  return [...new Map([...offered, ...found].map((sibling) => [sibling.id, sibling])).values()].filter((sibling) => !reported.has(sibling.id));
+}
+
 const clockOf = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 
 /**
