@@ -141,7 +141,7 @@ const weekRowId = (kind: number, weeks: number, index: number) => uid(kind, 0x10
  * is the same weekly pattern published again, without this week's
  * cancellation and substitute, and with nothing on a lov or studiedag.
  */
-function familyWeek(student: Person, monday: string, bounds: FamilySchedule["bounds"]): FamilySchedule {
+export function familyWeek(student: Person, monday: string, bounds: FamilySchedule["bounds"]): FamilySchedule {
   const shift = daysBetween(THIS_MONDAY, monday);
   const weeks = shift / 7;
   const shown = (date: string) => shift === 0 || !onBreak(date);

@@ -7,6 +7,7 @@ import { Plus, UserX } from "lucide-react";
 import { LazyReportDesk } from "@/components/absence/lazy-report-desk";
 import { Page } from "@/components/layout/page";
 import { PageHeader } from "@/components/layout/page-header";
+import { DaySection } from "@/components/onboarding/day-section";
 import { DetailsSection } from "@/components/onboarding/details-section";
 import { GroupsSection } from "@/components/onboarding/groups-section";
 import { GuardiansSection } from "@/components/onboarding/guardians-section";
@@ -140,6 +141,13 @@ export default function PupilPage() {
         <Notice title={t("endedTitle")}>{t("endedBody")}</Notice>
       ) : (
         <>
+          <DaySection
+            key={`day-${data.pupil.id}`}
+            studentId={data.pupil.id}
+            today={schoolToday(school?.timezone ?? "Europe/Stockholm")}
+            timezone={school?.timezone ?? "Europe/Stockholm"}
+            writes={writesDrift}
+          />
           <RemainingSection data={data} />
           <DetailsSection key={`details-${data.pupil.id}`} data={data} onCreated={onCreated} />
           <GuardiansSection key={`guardians-${data.pupil.id}`} data={data} />

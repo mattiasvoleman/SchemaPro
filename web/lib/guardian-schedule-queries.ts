@@ -19,8 +19,10 @@ import type { FamilySchedule } from "@/lib/family-schedule";
  * published calendar, never a draft. `week` is any day of the week asked for;
  * without it, the school's own today.
  */
-export function useFamilySchedule(studentId: string | null, week: string | null) {
+export function useFamilySchedule(studentId: string | null, week: string | null, retry?: (failures: number, error: unknown) => boolean) {
   return useQuery({
+    // Only a caller that says otherwise: the app's own default holds for the rest.
+    ...(retry ? { retry } : {}),
     queryKey: ["familySchedule", studentId ?? "", week ?? ""],
     enabled: studentId !== null,
     // Stepping a week keeps the last one on screen until the next arrives,
