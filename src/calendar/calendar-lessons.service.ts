@@ -1233,6 +1233,8 @@ export class CalendarLessonsService {
         lessonId: string;
         type: 'LESSON_SUBSTITUTE' | 'LESSON_CANCELLED' | 'LESSON_SUPERVISED_STUDY' | 'LESSON_REINSTATED';
         teacherIds: readonly string[];
+        /** Pupils named on the lesson before the change, told whether or not they are named on it after it. */
+        named?: readonly string[];
       }>;
       timezone: string;
       /** Told under this key, a notice that is told again writes nobody twice (NotificationsService.notifyUsers). */
@@ -1269,11 +1271,17 @@ export class CalendarLessonsService {
     if (args.classes.length === 0) return { arriving: ofArrivals, classes: [] };
 
     const classLessons = [...new Set(args.classes.map((notice) => notice.lessonId))].map(lessonOf);
-    // (A pupil moved off the lesson for the day is not told what becomes of it; one moved onto it is a named
-    // pupil, read before the change, so a cancellation still reaches the pupil who was to be there.)
+    // The lessons are read AFTER the decision. A cancellation has then taken the moves of the lesson with it: a pupil who was moved onto it is no longer named on it, so the notice
+    // carries who was (`named`), and one who was moved off it is back on it and is told. Otherwise a pupil moved off the lesson for the day is not told what becomes of it.
+    const namedBefore = new Map<string, string[]>();
+    for (const notice of args.classes) {
+      if (notice.named) namedBefore.set(notice.lessonId, [...(namedBefore.get(notice.lessonId) ?? []), ...notice.named]);
+    }
     const audiences = await this.notifications.recipientsPerLesson(
       tx,
-      classLessons.map((lesson) => scopeOf({ ...lesson, movedOff: lesson.movesFrom })),
+      classLessons.map((lesson) =>
+        scopeOf({ ...lesson, participants: [...lesson.participants, ...(namedBefore.get(lesson.id) ?? []).map((studentId) => ({ studentId }))], movedOff: lesson.movesFrom }),
+      ),
     );
     const audienceOf = new Map(classLessons.map((lesson, at) => [lesson.id, audiences[at] ?? []]));
     const told = args.classes.flatMap((notice) => {

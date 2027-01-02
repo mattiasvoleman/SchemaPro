@@ -331,6 +331,16 @@ describe('CoverService', () => {
       expect(cancelled.email.subject).toBe('Inställd lektion: Matematik ons 14 okt 10:00');
     });
 
+    it('tells a pupil who was moved onto the lesson for the day that it is cancelled, though the cancellation has taken their move with it', async () => {
+      world();
+      // Named on the lesson as the decision reads it; not as the notices read it afterwards.
+      tx.calendarLesson.findUnique.mockResolvedValue(lessonRow({ participants: [{ studentId: 'moved' }] }));
+
+      await cover.decide(LESSON, { absenceId: ABSENCE, kind: 'CANCELLED', expected: 'OPEN' }, testUser());
+
+      expect(notifications.recipientsForLessons).toHaveBeenCalledWith(tx, [expect.objectContaining({ participantIds: ['moved'] })]);
+    });
+
     it('SUPERVISED_STUDY removes the absent row, writes the constant note and keeps the old one', async () => {
       world({ note: 'Ta med miniräknare' });
       await cover.decide(LESSON, { absenceId: ABSENCE, kind: 'SUPERVISED_STUDY', expected: 'OPEN' }, testUser());

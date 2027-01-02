@@ -99,6 +99,8 @@ export interface ClassNotice {
   lessonId: string;
   type: 'LESSON_SUBSTITUTE' | 'LESSON_CANCELLED' | 'LESSON_SUPERVISED_STUDY' | 'LESSON_REINSTATED';
   teacherIds: string[];
+  /** The pupils named on the lesson before it was cancelled. One moved onto it for the day is taken off it with the cancellation (the move lapses), and is told all the same. */
+  named?: string[];
 }
 
 /** Somebody who came onto a pass that was released when the co-teacher took the day (releaseAfterDecision): told that it goes ahead, as at Ångra, and nobody else is. */
@@ -706,6 +708,8 @@ export class CoverService {
         // A lesson that has begun is not cancelled (as an avbokning never
         // cancels one): the class is in the room.
         if (lesson.startsAt.getTime() <= now.getTime()) throw started();
+        // Read before the cancellation: after it nobody moved onto the lesson is named on it.
+        const named = (lesson.participants ?? []).map((row) => row.studentId);
         await this.calendarLessons.cancelInTransaction(tx, lesson, { cause: 'TEACHER_UNAVAILABLE' }, { remembered: args.remembered });
         await takeOffLeaving();
         tellLeaving([]);
@@ -713,6 +717,7 @@ export class CoverService {
           lessonId: lesson.id,
           type: 'LESSON_CANCELLED',
           teacherIds: (lesson.teachers ?? []).map((t) => t.teacherId).filter((teacherId) => teacherId !== leaving),
+          ...(named.length > 0 ? { named } : {}),
         });
         await writeDecision(tx, {
           schoolId,
