@@ -6,6 +6,7 @@ import Ajv from 'ajv-draft-04';
 import addFormats from 'ajv-formats';
 import type { OpenAPIObject, OperationObject, ParameterObject, PathItemObject, SchemaObject } from '@nestjs/swagger';
 import { ModulesContainer } from '@nestjs/core';
+import { LIMITS_UNDER_A_CEILING } from '../src/openapi/description';
 import { CONFLICT_ANSWERS, NOT_FOUND_ANSWERS } from '../src/openapi/problem-answers';
 import { routesOf } from '../src/openapi/route-table';
 import { OpenApiService } from '../src/openapi/openapi.service';
@@ -300,6 +301,19 @@ describe('OpenAPI document of /api/v1 (openapi)', () => {
 
     it('says how often a route may be asked, where it has its own limit', () => {
       expect(document.paths['/api/v1/schedule-exchange/export']?.post).toMatchObject({ 'x-rate-limit': { limit: 10, ttlSeconds: 60 } });
+    });
+
+    it('says where the limit is an address\'s ceiling, and names the lower limit each login has there', () => {
+      const ceilings = Object.entries(document.paths).flatMap(([path, operations]) =>
+        Object.values(operations as Record<string, { 'x-rate-limit'?: { limit: number; per?: string } }>)
+          .filter((operation) => operation['x-rate-limit']?.per === 'address')
+          .map((operation) => ({ path, limit: operation['x-rate-limit']!.limit })),
+      );
+      expect(ceilings.length).toBeGreaterThan(0);
+      const named = (path: string) => LIMITS_UNDER_A_CEILING.find((entry) => path.startsWith(entry.path));
+      noneOf(ceilings.filter(({ path, limit }) => !(limit > (named(path)?.limit.limit ?? Infinity))).map(({ path }) => path), 'Routes with a ceiling per address whose limit per login the description does not name');
+      noneOf(LIMITS_UNDER_A_CEILING.filter((entry) => !ceilings.some(({ path }) => path.startsWith(entry.path))).map((entry) => entry.path), 'Limits the description names for routes with no ceiling per address');
+      for (const { path, limit } of LIMITS_UNDER_A_CEILING) expect(document.info.description).toContain(`\`${path}\` ${limit.limit} anrop`);
     });
 
     it('describes the error body of every route once, as RFC 7807', () => {

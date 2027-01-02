@@ -222,7 +222,6 @@ function token(sub: string): string {
 }
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-let calls = 0;
 
 type Step = { label: string; path: string; body: any };
 /** The same files with other values, for the roads that change what is there: every pupil to the next class, every post another number of lessons, every qualification another kind. */
@@ -271,14 +270,21 @@ export async function measured(bearer: string, label: string, method: 'GET' | 'P
   }
   await wait(150);
   const sentBefore = sentSoFar();
-  const t0 = Date.now();
-  // An address of its own for each request, so that the throttle of the import routes (ten a minute) does not stand in the way of a bench.
-  calls += 1;
-  const response = await fetch(`${API}/api/v1/${path}`, {
-    method,
-    headers: { authorization: `Bearer ${bearer}`, 'x-forwarded-for': `10.9.${Math.floor(calls / 250)}.${calls % 250}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
+  let t0 = Date.now();
+  const ask = () =>
+    fetch(`${API}/api/v1/${path}`, {
+      method,
+      headers: { authorization: `Bearer ${bearer}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  let response = await ask();
+  // The limits are the login's (CallerThrottlerGuard), and the import routes' is ten a minute: wait as long as the answer says, and time the request that is let through.
+  while (response.status === 429) {
+    await response.text();
+    await wait((Number(response.headers.get('retry-after')) || 60) * 1000);
+    t0 = Date.now();
+    response = await ask();
+  }
   const text = await response.text();
   const t1 = Date.now();
   await wait(150);
@@ -359,8 +365,9 @@ async function ss12000Phase(prisma: PrismaClient): Promise<void> {
     const started = await measured(bearer, 'ss12000 starta körningen', 'POST', 'ss12000-sync/runs', { mode: 'FULL' });
     let run: { status: string; statusCode?: string | null; basisHash?: string } = { status: 'RUNNING' };
     for (let i = 0; i < 1200 && run.status === 'RUNNING'; i += 1) {
-      await wait(250);
-      const response = await fetch(`${API}/api/v1/ss12000-sync/runs/${started.body.runId}`, { headers: { authorization: `Bearer ${bearer}`, 'x-forwarded-for': `10.8.${Math.floor(i / 250)}.${i % 250}` } });
+      // 100 a minute: under the global limit of 120 a login.
+      await wait(600);
+      const response = await fetch(`${API}/api/v1/ss12000-sync/runs/${started.body.runId}`, { headers: { authorization: `Bearer ${bearer}` } });
       run = (await response.json()) as typeof run;
     }
     report(`ss12000 körningen (${run.status} ${run.statusCode ?? ''})`, 'ss12000-sync/runs', 200, t0, Date.now());

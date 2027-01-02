@@ -165,9 +165,9 @@ describe('the roster of a lesson', () => {
     ['no answer', 'schedule.openError', () => fetchMock.mockRejectedValue(new TypeError('Network request failed'))],
     ['a 429', 'schedule.busy', () => fetchMock.mockResolvedValue(answer(429, { statusCode: 429 }))],
   ] as const)('opens nothing on %s with nothing cached, and says %s', async (_, message, gatewayFails) => {
-    // A 429 is the per-address limit a school or kommun behind one address
-    // shares, and it clears within a minute: the teacher is told to wait
-    // rather than that the lesson cannot be opened.
+    // A 429 is the gateway's limit for this login, and it clears within a
+    // minute: the teacher is told to wait rather than that the lesson cannot
+    // be opened.
     gatewayFails();
 
     const opening = await openLessonForAttendance(lesson, async () => true);

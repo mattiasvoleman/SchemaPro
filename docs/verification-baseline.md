@@ -553,14 +553,12 @@ like `/api/v1/resources/rooms` that do not exist and would have timed 404s.
 
 **Two endpoints cannot be flood-tested, for good reasons.** The global
 throttler is 120 req/60s, and `POST /attendance/report` carries its own
-`@Throttle({ limit: 10, ttl: 30_000 })`. Under load 99.9% of responses were
-429, and the benchmark cheerfully reported PASS on the throttler's latency
-until the non-2xx guard was tightened from "all failed" to ">1% failed". The
-attendance route is now sampled serially instead — 10 per 30s is 0.33 req/s and
-autocannon's minimum rate is 1 req/s, so the allowance cannot be expressed to it
-at all — in 300 single requests 300ms apart across twelve throttler buckets,
-each with a baseline GET halfway to the next (below). Raise `THROTTLE_LIMIT` on the target before a run —
-the throttler is not what this gate measures.
+`@Throttle({ limit: 60, ttl: 60_000 })`, both counted per login. Under load the
+answers are 429, and the non-2xx guard (>1% failed) fails such a run. The
+attendance route is therefore sampled serially, in 300 single requests 1.1s
+apart, each with a baseline GET halfway to the next (below). Raise
+`THROTTLE_LIMIT` on the target before a run — the throttler is not what this
+gate measures.
 
 ### The gate is relative to the run's own authenticated floor
 
@@ -825,21 +823,18 @@ held both runs until 2026-11-02 and cannot now, since neither has floor rounds.
 The derivations, the sensitivity table and the argument about a slowed health
 window are in this file's git history before that date.
 
-**The write takes 300 samples on twelve trackers.** Over 24 samples the p99 is
-the slowest single write — 152ms in run 34825468923, 194ms in 34832429087 —
-roughly their p96, and on a fresh database only the first sample inserts. Over
-300 it is rank 297. At the route's own pace of one sample per 3.2s that would
-take 16 minutes, so the samples rotate across twelve `X-Forwarded-For`
-addresses 300ms apart: the throttler keys its bucket on `req.ip`, `main.ts`
-trusts one proxy hop, and each bucket sees a hit at most every 3.6s — 9 inside
-any 30s, under the limit of 10. A mistake there would show as 429s and fail the
-run on the non-2xx check, which over 300 samples lets up to 3 non-2xx pass
-where 24 allowed none.
+**The write takes 300 samples.** Over 24 samples the p99 is the slowest single
+write — 152ms in run 34825468923, 194ms in 34832429087 — roughly their p96, and
+on a fresh database only the first sample inserts. Over 300 it is rank 297. The
+route's limit is 60 a minute per login, so the samples are 1.1s apart: at most
+55 inside any 60s. A mistake there would show as 429s and fail the run on the
+non-2xx check, which over 300 samples lets up to 3 non-2xx pass where 24 allowed
+none.
 
 **The write's baseline is interleaved with it.** Each write sample is followed
-150ms later by one serial GET of the floor with the same token and
-`X-Forwarded-For`, and 150ms after that by the next write. The writes stay
-300ms plus latencies apart, so the arithmetic above is unchanged, and the GET
+550ms later by one serial GET of the floor with the same token, and 550ms after
+that by the next write. The writes stay
+1.1s plus latencies apart, so the arithmetic above is unchanged, and the GET
 counts in its own handler's bucket. The pair is adjacent in time and each
 follows the other after the same idle, which cancels the runner's CPU speed,
 the authenticated path (token, identity lookup, guards, RLS), the network stack

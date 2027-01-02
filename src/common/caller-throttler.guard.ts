@@ -21,9 +21,8 @@ export const AddressCeiling = (ceiling: { limit: number; ttl: number }): MethodD
  * The global rate limit, per caller and route (app.module.ts): the verified login, or the address where nobody is signed in (the public routes and the integration keys). Every limit a route sets with
  * `@Throttle` is counted the same way.
  *
- * The web and the app call the API from each person's own device, and a school's devices share one address. A limit counted per address is one limit for the whole school: the teachers who save
- * their registers as a lesson starts would use it up for each other. JwtAuthGuard is the first of the global guards, so the login is verified when this one asks for it, and a request it refuses is
- * never counted. Nest hashes the key, so the store holds no login id.
+ * The web and the app call the API from each person's own device, and a school's devices share one address: the limit is the person's and not the address's. JwtAuthGuard is the first of the global
+ * guards, so the login is verified when this one asks for it, and a request it refuses is never counted. Nest hashes the key, so the store holds no login id.
  *
  * It refuses with the same code as the guards of routes that have a limit of their own: TOO_MANY_REQUESTS, and as the one flat param the seconds until the next try is allowed (K2b). Nest's own guard
  * throws a `ThrottlerException` with the sentence "ThrottlerException: Too Many Requests", which the web lists as a log's and says in general words whatever its code; the sentence here is the one of

@@ -1,7 +1,11 @@
 import { AREA_LABELS, PROFILE_LABELS } from '../auth/admin-areas';
 import { EnvironmentVariables } from '../config/env.validation';
 import { SCHOOL_HEADER } from '../auth/school-choice';
-import { PER_ADDRESS_INVITATIONS, PER_LOGIN_INVITATIONS } from '../users/invitation-throttler.guard';
+import { PER_LOGIN as PER_LOGIN_ANALYSIS } from '../analysis/analysis-throttler.guard';
+import { PER_LOGIN_RUN_READS } from '../first-schedule/first-schedule-throttler.guard';
+import { PER_LOGIN as PER_LOGIN_SCHOOL_DAY } from '../school-day/school-day-throttler.guard';
+import { PER_LOGIN_INVITATIONS } from '../users/invitation-throttler.guard';
+import { PER_LOGIN as PER_LOGIN_MY_SCHOOLS } from '../users/per-login-throttler.guard';
 
 /**
  * The prose of the OpenAPI document (info.description and the pieces the
@@ -26,6 +30,16 @@ const areas = Object.values(AREA_LABELS)
   .map((label) => `**${label}**`)
   .join(', ');
 const defaults = new EnvironmentVariables();
+
+/** The routes whose `x-rate-limit` is an address's ceiling (AddressCeiling), and the limit each login has there. */
+export const LIMITS_UNDER_A_CEILING: ReadonlyArray<{ path: string; limit: { limit: number; ttl: number } }> = [
+  { path: '/api/v1/analysis/', limit: PER_LOGIN_ANALYSIS },
+  { path: '/api/v1/first-schedule', limit: PER_LOGIN_RUN_READS },
+  { path: '/api/v1/me/schools', limit: PER_LOGIN_MY_SCHOOLS },
+  { path: '/api/v1/school-day', limit: PER_LOGIN_SCHOOL_DAY },
+  { path: '/api/v1/users/invitations', limit: PER_LOGIN_INVITATIONS },
+];
+const underACeiling = LIMITS_UNDER_A_CEILING.map(({ path, limit }) => `\`${path}\` ${limit.limit} anrop per ${limit.ttl / 1000} sekunder`).join(', ');
 
 if (SCHOOL_HEADER_NAME.toLowerCase() !== SCHOOL_HEADER) {
   throw new Error(`The documented school header ${SCHOOL_HEADER_NAME} is not the gateway's (${SCHOOL_HEADER}).`);
@@ -62,7 +76,7 @@ Varje läsning av personuppgifter skrivs till läsloggen (vem läste vems uppgif
 
 ## Hastighetsbegränsning
 
-Gatewayen begränsar anropen per inloggning och route; ett anrop utan inloggning räknas på sin klientadress. Standardvärdet är ${defaults.THROTTLE_LIMIT} anrop per ${defaults.THROTTLE_TTL_SECONDS} sekunder; driftmiljön kan sätta ett annat. Vissa routes har en egen gräns, som står i \`x-rate-limit\` på operationen. Massinbjudan (\`POST /api/v1/users/invitations\`) är undantaget: \`x-rate-limit\` är där adressens tak (${PER_ADDRESS_INVITATIONS.limit} anrop per ${PER_ADDRESS_INVITATIONS.ttl / 1000} sekunder, högt för att en skola är en adress), och den gräns som gäller är ${PER_LOGIN_INVITATIONS.limit} anrop per ${PER_LOGIN_INVITATIONS.ttl / 1000} sekunder per inloggning. Överskrids en gräns svarar gatewayen 429 med \`Retry-After\`; svaren bär \`X-RateLimit-Limit\`, \`X-RateLimit-Remaining\` och \`X-RateLimit-Reset\`.
+Gatewayen begränsar anropen per inloggning och route; ett anrop utan inloggning räknas på sin klientadress. Standardvärdet är ${defaults.THROTTLE_LIMIT} anrop per ${defaults.THROTTLE_TTL_SECONDS} sekunder; driftmiljön kan sätta ett annat. Vissa routes har en egen gräns, som står i \`x-rate-limit\` på operationen. Står där \`per: address\` är den ett högt tak för alla på samma adress, och varje inloggning har en lägre gräns: ${underACeiling}. Överskrids en gräns svarar gatewayen 429 med \`Retry-After\`; svaren bär \`X-RateLimit-Limit\`, \`X-RateLimit-Remaining\` och \`X-RateLimit-Reset\`.
 
 ## Fel
 
