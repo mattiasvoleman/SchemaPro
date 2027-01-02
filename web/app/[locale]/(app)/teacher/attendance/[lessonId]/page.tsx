@@ -118,8 +118,9 @@ export default function LessonAttendancePage({
    *
    * Only the roster's pupils, which is all the save sends. The stored records
    * also hold pupils who have since left the lesson's groups; sent back, the
-   * gateway refuses the whole register (403, not on the roster), and a
-   * deactivated pupil's row would be rewritten in this teacher's name.
+   * gateway would take a correction of them from a teacher who does not see
+   * them, and a deactivated pupil's row would be rewritten in this teacher's
+   * name.
    */
   const statuses = useMemo(() => {
     const listed = new Set((students ?? []).map((student) => student.id));

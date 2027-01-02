@@ -21,7 +21,7 @@ export interface PupilDayLesson {
   registerMissing: boolean;
   /** The lesson has ended, by the gateway's clock. */
   ended: boolean;
-  /** The pupil is on the lesson's class list now: the register's write refuses every other. */
+  /** The pupil is on the lesson's class list now. For one who is not, the register's write takes only a correction of a mark already held. */
   onRoster: boolean;
 }
 
@@ -68,14 +68,14 @@ export function dayRows(schedule: readonly FamilyLesson[] | null, register: read
 
 const invalidAndReported = (lesson: PupilDayLesson) => lesson.status === "ABSENT" && lesson.covered;
 
-/** The lessons *Gör giltiga* changes: invalid absence that an absence report covers, on a lesson whose list the pupil is still on. */
+/** The lessons *Gör giltiga* changes: invalid absence that an absence report covers. A mark that is held is changed also where the pupil has left the lesson. */
 export function excusable(lessons: readonly PupilDayLesson[]): PupilDayLesson[] {
-  return lessons.filter((lesson) => invalidAndReported(lesson) && lesson.onRoster);
+  return lessons.filter(invalidAndReported);
 }
 
-/** Reported, invalid absence that cannot be changed: the pupil is on the lesson's list no longer. */
-export function leftBehind(lesson: PupilDayLesson): boolean {
-  return invalidAndReported(lesson) && !lesson.onRoster;
+/** A lesson the pupil has left and is marked on: its register lists the pupil no longer, so the mark is changed on the pupil's page. */
+export function leftWithMark(lesson: PupilDayLesson): boolean {
+  return !lesson.onRoster && lesson.status !== null;
 }
 
 export type ExcuseOutcome =

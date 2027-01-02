@@ -689,6 +689,79 @@ describe('AttendanceService', () => {
       ).rejects.toThrow(ForbiddenException);
       expectNothingWritten();
     });
+
+    /** A pupil who had the lesson and is on its roster no longer: Student B, with the mark the register holds. */
+    describe('a pupil who has left the lesson', () => {
+      const held = (note: string | null = 'sjuk på morgonen') => {
+        arrangeUsers({ homeClass: [STUDENT_A] });
+        register([{ calendarLessonId: LESSON_ID, studentId: STUDENT_B, status: 'ABSENT', note } as never]);
+      };
+      const mark = (entry: Record<string, unknown>) =>
+        service.reportAttendance(dto([{ studentId: STUDENT_B, ...entry } as never]), teacher());
+
+      it('has a mark already held corrected, keeping its note when none is sent, and nothing written anew', async () => {
+        held();
+
+        await expect(mark({ status: 'EXCUSED' })).resolves.toEqual({ created: 0, updated: 1 });
+
+        expect(writes().map((write) => [write.studentId, write.how])).toEqual([[STUDENT_B, 'update']]);
+        expect(writes()[0]!.args['data']).toEqual(expect.objectContaining({ status: 'EXCUSED', note: 'sjuk på morgonen' }));
+      });
+
+      it.each([
+        ['a new note', 'läkarintyg', 'läkarintyg'],
+        ['no note, said in so many words', null, null],
+      ])('has the note changed when one is sent: %s', async (_case, sent, stored) => {
+        held();
+
+        await mark({ status: 'EXCUSED', note: sent });
+
+        expect(writes()[0]!.args['data']).toEqual(expect.objectContaining({ note: stored }));
+      });
+
+      it('is sent the mark already held, with no note, and nothing is written', async () => {
+        held();
+
+        await expect(mark({ status: 'ABSENT' })).resolves.toEqual({ created: 0, updated: 0 });
+
+        expectNothingWritten();
+      });
+
+      it('keeps a newer mark, as every pupil does, and gets no second one where the update finds none', async () => {
+        held();
+        tx.attendanceRecord.updateMany.mockResolvedValue({ count: 0 });
+
+        await expect(mark({ status: 'PRESENT', recordedAt: '2026-09-01T08:00:00.000Z' })).resolves.toEqual({ created: 0, updated: 0 });
+
+        expect(tx.attendanceRecord.createMany).not.toHaveBeenCalled();
+      });
+
+      it('is marked together with the pupils on the roster, and a pupil with no mark still refuses the whole batch', async () => {
+        held();
+
+        await expect(
+          service.reportAttendance(
+            dto([
+              { studentId: STUDENT_A, status: 'PRESENT' as never },
+              { studentId: STUDENT_B, status: 'LATE' as never },
+              { studentId: STUDENT_C, status: 'PRESENT' as never },
+            ]),
+            teacher(),
+          ),
+        ).rejects.toThrow(`These students are not on the roster for lesson ${LESSON_ID}: ${STUDENT_C}.`);
+
+        expectNothingWritten();
+      });
+
+      it('leaves the note of a pupil on the roster as it was sent: none sent is none held', async () => {
+        arrangeRoster([STUDENT_A]);
+        register([{ calendarLessonId: LESSON_ID, studentId: STUDENT_A, status: 'PRESENT', note: 'glömde boken' } as never]);
+
+        await service.reportAttendance(dto([{ studentId: STUDENT_A, status: 'LATE' as never }]), teacher());
+
+        expect(writes()[0]!.args['data']).toEqual(expect.objectContaining({ note: null }));
+      });
+    });
   });
 
   // -------------------------------------------------------------------------

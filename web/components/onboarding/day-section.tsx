@@ -11,6 +11,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DateField } from "@/components/ui/date-field";
 import { FormField } from "@/components/ui/form-field";
 import { SectionCard } from "@/components/ui/section-card";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { absenceSpan } from "@/lib/absence-span";
 import { ApiError, api } from "@/lib/api";
@@ -18,11 +19,13 @@ import { apiErrorText } from "@/lib/api-error-text";
 import { lessonMarks, lessonState } from "@/lib/family-schedule";
 import { GUARDIAN_KEYS } from "@/lib/guardian-keys";
 import { useFamilySchedule } from "@/lib/guardian-schedule-queries";
-import { dayRows, excusable, excuseLessons, leftBehind, type DayRow, type PupilDayResult, type RegisterMark } from "@/lib/pupil-day";
+import { dayRows, excusable, excuseLessons, leftWithMark, type DayRow, type PupilDayResult, type RegisterMark } from "@/lib/pupil-day";
 import type { AbsenceReport } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const DAY_ID = "elev-dag";
+
+const MARKS: readonly RegisterMark[] = ["PRESENT", "LATE", "EXCUSED", "ABSENT"];
 
 const MARK_BADGE: Record<RegisterMark, "success" | "warning" | "secondary" | "destructive"> = {
   PRESENT: "success",
@@ -45,7 +48,8 @@ export interface DaySectionProps {
 
 /**
  * I dag: what the one who answers the phone asks about a pupil. The day's absence reports, each lesson with what the
- * schedule and the register say of it, and *Gör giltiga* for the invalid absence that a report covers.
+ * schedule and the register say of it, *Gör giltiga* for the invalid absence that a report covers, and *Ändra märket*
+ * where the pupil has left a lesson they are marked on, which its register no longer lists them on.
  */
 export function DaySection({ studentId, today, timezone, writes }: DaySectionProps) {
   const t = useTranslations("pupilDay");
@@ -59,6 +63,7 @@ export function DaySection({ studentId, today, timezone, writes }: DaySectionPro
   const [date, setDate] = useState(today);
   const [asked, setAsked] = useState<DayRow[] | null>(null);
   const [saving, setSaving] = useState(false);
+  const [changing, setChanging] = useState<{ row: DayRow; was: RegisterMark; to: RegisterMark } | null>(null);
   // After the writes the button that opened the question goes away with the last invalid lesson; a question that was left goes back to it.
   const written = useRef(false);
 
@@ -141,6 +146,37 @@ export function DaySection({ studentId, today, timezone, writes }: DaySectionPro
     }
   };
 
+  const changeMark = async () => {
+    if (!changing) return;
+    const { row, was, to } = changing;
+    if (to === was) {
+      setChanging(null);
+      return;
+    }
+    setSaving(true);
+    try {
+      // Read again at the moment of the change, as *Gör giltiga* does: a mark somebody has changed since is not written over.
+      const now = (await readRegister()).find((lesson) => lesson.lessonId === row.lessonId);
+      if (now?.status !== was) {
+        toast.error(t("markMoved"));
+        return;
+      }
+      const answer = await api.post<{ updated: number }>("/api/v1/attendance/report", {
+        calendarLessonId: row.lessonId,
+        records: [{ studentId, status: to, ...(now.note === null ? {} : { note: now.note }) }],
+      });
+      if (answer.updated > 0) toast.success(t("markSaved"));
+      else toast.error(t("markMoved"));
+    } catch (error) {
+      toast.error(apiErrorText(error, tCommon));
+    } finally {
+      setSaving(false);
+      setChanging(null);
+      void queryClient.invalidateQueries({ queryKey: ["pupilDay", studentId] });
+      void queryClient.invalidateQueries({ queryKey: ["lessonAttendance"] });
+    }
+  };
+
   return (
     <SectionCard id={DAY_ID} title={title} tabIndex={-1}>
       <div className="max-w-xs">
@@ -218,9 +254,18 @@ export function DaySection({ studentId, today, timezone, writes }: DaySectionPro
                       {place ? <span className="block text-muted-foreground">{place}</span> : null}
                       {marks.length > 0 ? <span className="block font-medium">{marks.map((entry) => entry.text).join(" · ")}</span> : null}
                       {row.register?.note ? <span className="block">{t("note", { note: row.register.note })}</span> : null}
-                      {writes && row.register && leftBehind(row.register) ? <span className="block">{t("leftRoster")}</span> : null}
+                      {writes && !cancelled && row.register && leftWithMark(row.register) ? <span className="block">{t("leftRoster")}</span> : null}
                     </span>
-                    {writes && !cancelled ? (
+                    {writes && !cancelled && row.register && leftWithMark(row.register) ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        aria-label={t("changeMarkFor", { subject: row.subject, time: row.start })}
+                        onClick={() => setChanging({ row, was: row.register!.status!, to: row.register!.status! })}
+                      >
+                        {t("changeMark")}
+                      </Button>
+                    ) : writes && !cancelled ? (
                       <Link
                         href={`/teacher/attendance/${row.lessonId}`}
                         className="underline underline-offset-4"
@@ -262,6 +307,35 @@ export function DaySection({ studentId, today, timezone, writes }: DaySectionPro
           document.getElementById(DAY_ID)?.focus();
         }}
       />
+      <ConfirmDialog
+        open={changing !== null}
+        onOpenChange={(open) => {
+          if (!open) setChanging(null);
+        }}
+        title={t("changeMarkTitle")}
+        description={changing ? t("changeMarkBody", { lesson: nameOf(changing.row), mark: t(`register${changing.was}`).toLocaleLowerCase(locale) }) : undefined}
+        confirmLabel={tCommon("save")}
+        destructive={false}
+        loading={saving}
+        onConfirm={() => void changeMark()}
+      >
+        <FormField id="pupil-day-mark" label={t("newMark")}>
+          {(control) => (
+            <Select value={changing?.to ?? ""} onValueChange={(to) => setChanging((open) => open && { ...open, to: to as RegisterMark })}>
+              <SelectTrigger {...control}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {MARKS.map((mark) => (
+                  <SelectItem key={mark} value={mark}>
+                    {t(`register${mark}`)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+        </FormField>
+      </ConfirmDialog>
     </SectionCard>
   );
 }
