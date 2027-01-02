@@ -131,6 +131,22 @@ describe('closeDays', () => {
     expect(taken.map((row) => row.id)).toEqual(['åk3', 'språk']);
   });
 
+  it('locks the lessons in id order before it deletes them, so a register being saved is waited for', async () => {
+    givenLessons([lesson('b', '2027-02-23'), lesson('a', '2027-02-23')]);
+    const raw: string[] = [];
+    tx.$queryRaw.mockImplementation((async (strings: TemplateStringsArray) => {
+      raw.push(strings.join('?'));
+      order.push('lock');
+      return [];
+    }) as never);
+
+    await close([lov('2027-02-22', '2027-02-26')]);
+
+    expect(raw).toEqual(['SELECT "id" FROM "CalendarLessons" WHERE "id" = ANY(?::uuid[]) ORDER BY "id" FOR UPDATE']);
+    expect(order.indexOf('lock')).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf('lock')).toBeLessThan(order.indexOf('delete calendarLesson'));
+  });
+
   it('deletes with the protection it read by, so a register taken in between refuses the write', async () => {
     givenLessons([lesson('a', '2027-02-23')]);
     await close([lov('2027-02-22', '2027-02-26')]);
@@ -236,6 +252,30 @@ describe('closeDays', () => {
       expect(deleted('supervisionCover')).toEqual(['a', 'b']);
       expect(notices).toEqual([expect.objectContaining({ type: 'SUPERVISION_COVER_WITHDRAWN', userIds: ['vik-a'] })]);
       expect(tx.supervisionCover.findMany.mock.calls[0]![0].where).toMatchObject({ schoolId: SCHOOL_ID, startsAt: { gt: NOW } });
+    });
+
+    it('counts only the lov of the pass’s own läsår as closed before', async () => {
+      givenAreas();
+      const mine = lov('2027-02-22', '2027-02-26');
+      givenStored(mine);
+      tx.supervisionCover.findMany.mockResolvedValue([cover('a', 'upper', '2027-02-23')]);
+
+      await close([mine], [lov('2027-02-22', '2027-02-26', null, 'another-year')]);
+
+      expect(deleted('supervisionCover')).toEqual(['a']);
+    });
+
+    it('reads an earlier lov of a tioårig läsår in that numbering: its 8–10 is nioårig 7–9', async () => {
+      givenAreas();
+      tx.academicYear.findMany.mockResolvedValue([{ id: YEAR_ID, startDate: date('2026-08-17'), endDate: date('2027-06-11'), gradeNumbering: 'TIOARIG' }]);
+      const earlier = lov('2027-02-22', '2027-02-26', [8, 10]);
+      const wider = lov('2027-02-22', '2027-02-26');
+      givenStored(earlier, wider);
+      tx.supervisionCover.findMany.mockResolvedValue([cover('upper', 'upper', '2027-02-23'), cover('lower', 'lower', '2027-02-23')]);
+
+      await close([wider], [earlier]);
+
+      expect(deleted('supervisionCover')).toEqual(['lower']);
     });
 
     it('leaves a pass on a day its area was closed already', async () => {

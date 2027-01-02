@@ -312,6 +312,11 @@ export async function closeDays(
     }
   }
 
+  // Held until the delete. A register saved since the lessons were read is committed by the time the lock is had (its insert holds the lesson's key), and the
+  // delete, which asks again for no register (takeable), then takes fewer and refuses the write instead of taking the register with its lesson.
+  if (lessonIds.length > 0) {
+    await tx.$queryRaw`SELECT "id" FROM "CalendarLessons" WHERE "id" = ANY(${lessonIds}::uuid[]) ORDER BY "id" FOR UPDATE`;
+  }
   await deleteAll(lessonIds, (piece) => tx.calendarLesson.deleteMany({ where: { id: { in: piece }, ...takeable(now) } }));
   await deleteAll(
     passes.map((cover) => cover.id),

@@ -60,6 +60,8 @@ const YEAR_READ =
 
 /** The school's publication lock, as a write that closes days takes it (publish-mode.ts enterPublication). */
 const LOCK = /app\.enter_publication/;
+/** The lessons locked before they are deleted. */
+const LESSON_LOCK = /FROM "CalendarLessons" WHERE "id" = ANY\([^)]*\) ORDER BY "id" FOR UPDATE/;
 
 const date = (value: string): Date => new Date(`${value}T00:00:00.000Z`);
 
@@ -152,6 +154,10 @@ interface FixtureLesson {
   status: string;
   hasAttendance: boolean;
   gradeLevel: number | null;
+  /** Added by hand to the day. */
+  added?: boolean;
+  /** Booked vikarier. */
+  substitutes?: string[];
 }
 
 const lesson = (overrides: Partial<FixtureLesson>): FixtureLesson => ({
@@ -252,7 +258,7 @@ describe('SchoolBreaksService', () => {
     // year a test stored, and throws on a read that takes another lock or
     // none. A year nobody stored is one RLS hides.
     queryRaw = jest.fn((...call: unknown[]) =>
-      Promise.resolve(LOCK.test(rawSql(call)) ? [{ mode: 'DIRECT' }] : lockingRead(YEARS, years, call)),
+      Promise.resolve(LOCK.test(rawSql(call)) ? [{ mode: 'DIRECT' }] : LESSON_LOCK.test(rawSql(call)) ? [] : lockingRead(YEARS, years, call)),
     );
     Object.assign(tx, { $queryRaw: queryRaw });
     tx.calendarLesson.deleteMany.mockResolvedValue({ count: 0 });
@@ -283,11 +289,14 @@ describe('SchoolBreaksService', () => {
             id: row.id,
             date: date(row.date),
             startsAt: zonedTimeToUtc(row.date, row.time, SCHOOL_TIMEZONE),
-            addedAt: null,
+            addedAt: row.added ? date(row.date) : null,
             movedFromDate: null,
             subject: { name: 'Matematik' },
             studentGroup: { name: row.id, gradeLevel: row.gradeLevel },
-            teachers: [],
+            teachers: (row.substitutes ?? []).map((teacherId) => ({ teacherId, role: 'SUBSTITUTE' })),
+            studentGroupId: 'g',
+            roomId: null,
+            subjectId: 's',
           })),
       ),
     );
@@ -1024,6 +1033,83 @@ describe('SchoolBreaksService', () => {
     });
   });
 
+  describe('what a write tells and answers', () => {
+    let notifyUsers: jest.Mock;
+
+    beforeEach(() => {
+      notifyUsers = jest.fn(async () => 1);
+      service = new SchoolBreaksService(prisma as unknown as PrismaService, { deliver: jest.fn(), notifyUsers } as unknown as NotificationsService);
+      givenYear();
+      // The mentors and the substitute notices read through SQL of their own: nothing to answer with here.
+      queryRaw.mockImplementation((...call: unknown[]) =>
+        Promise.resolve(LOCK.test(rawSql(call)) ? [{ mode: 'DIRECT' }] : YEAR_READ.test(rawSql(call)) ? lockingRead(YEARS, years, call) : []),
+      );
+      tx.school.findUnique.mockResolvedValue({ timezone: SCHOOL_TIMEZONE });
+      tx.schoolBreak.findMany.mockResolvedValue([]);
+      tx.schoolBreak.create.mockResolvedValue(storedBreak());
+      tx.schoolBreak.findUnique.mockResolvedValue(storedBreak());
+      tx.schoolBreak.update.mockResolvedValue(storedBreak({ startDate: date('2027-02-22'), endDate: date('2027-02-26') }));
+    });
+
+    const toldOfWithdrawal = () =>
+      notifyUsers.mock.calls.map((call) => call[1] as { type: string; userIds: string[] }).filter((notice) => notice.type === 'LESSON_COVER_WITHDRAWN');
+
+    it('tells the booked vikarie on a create', async () => {
+      givenCalendar([lesson({ id: 'mine', substitutes: ['vik'] })]);
+      await service.create(dto(), testUser());
+      expect(toldOfWithdrawal()).toEqual([expect.objectContaining({ userIds: ['vik'] })]);
+    });
+
+    it('tells the booked vikarie on an update', async () => {
+      tx.schoolBreak.findUnique.mockResolvedValue(storedBreak({ startDate: date('2027-02-25') }));
+      givenCalendar([lesson({ id: 'mine', substitutes: ['vik'] })]);
+      await service.update(BREAK_ID, { startDate: '2027-02-22' }, testUser());
+      expect(toldOfWithdrawal()).toEqual([expect.objectContaining({ userIds: ['vik'] })]);
+    });
+
+    it('names the extra lessons a create takes', async () => {
+      givenCalendar([lesson({ id: 'extra', added: true }), lesson({ id: 'week' })]);
+      const result = await service.create(dto(), testUser());
+      expect(result.removedCalendarLessons).toBe(2);
+      expect(result.removedExtraOrMovedLessons).toEqual([expect.objectContaining({ kind: 'EXTRA', groupName: 'extra', date: '2027-02-23' })]);
+    });
+
+    it('gives an update and a saved calendar the same time as a create', async () => {
+      givenCalendar([]);
+      await service.update(BREAK_ID, { name: 'Vinterlov' }, testUser());
+      await service.applyCalendar({ academicYearId: YEAR_ID, breaks: [{ name: 'Sportlov', startDate: '2027-02-22', endDate: '2027-02-26' }] }, testUser());
+      expect(prisma.withRls.mock.calls.map((call) => call[2])).toEqual([{ timeoutMs: 30_000 }, { timeoutMs: 30_000 }]);
+    });
+
+    it('counts every läsår’s lov as closed already when a calendar is saved', async () => {
+      const other = storedBreak({ id: 'other', academicYearId: 'another-year', startDate: date('2027-02-22'), endDate: date('2027-02-26') });
+      tx.schoolBreak.findMany.mockImplementation((async (args?: { where?: { academicYearId?: string } }) =>
+        [other].filter((row) => !args?.where?.academicYearId || row.academicYearId === args.where.academicYearId)) as never);
+      givenCalendar([lesson({ id: 'closed-by-another-year' })]);
+
+      const result = await service.applyCalendar({ academicYearId: YEAR_ID, breaks: [{ name: 'Sportlov', startDate: '2027-02-22', endDate: '2027-02-26' }] }, testUser());
+
+      expect(result.removedCalendarLessons).toBe(0);
+      expect(survivors).toHaveLength(1);
+    });
+
+    it('bounds the waits for a lock, and answers 409 WRITE_CONFLICT when one runs out', async () => {
+      const statements: string[] = [];
+      tx.$executeRaw.mockImplementation((async (strings: TemplateStringsArray) => {
+        statements.push(strings.join('?'));
+        return 0;
+      }) as never);
+      givenCalendar([]);
+      await service.create(dto(), testUser());
+      expect(statements).toContain("SELECT set_config('lock_timeout', '5s', true)");
+
+      tx.schoolBreak.create.mockRejectedValueOnce(new Error('canceling statement due to lock timeout'));
+      const refused = await service.create(dto(), testUser()).catch((error: unknown) => error);
+      expect(refused).toBeInstanceOf(ConflictException);
+      expect((refused as ConflictException).getResponse()).toMatchObject({ code: 'WRITE_CONFLICT' });
+    });
+  });
+
   describe('list', () => {
     it('returns the year’s breaks in calendar order, with dates as strings', async () => {
       tx.schoolBreak.findMany.mockResolvedValue([storedBreak()]);
@@ -1138,7 +1224,9 @@ describe('SchoolBreaksService', () => {
       deliver = jest.fn();
       service = new SchoolBreaksService(prisma as unknown as PrismaService, { deliver } as unknown as NotificationsService);
       queryRaw.mockImplementation((...call: unknown[]) =>
-        Promise.resolve(rawSql(call).includes(TELL) ? [] : LOCK.test(rawSql(call)) ? [{ mode: 'DIRECT' }] : lockingRead(YEARS, years, call)),
+        Promise.resolve(
+          rawSql(call).includes(TELL) || LESSON_LOCK.test(rawSql(call)) ? [] : LOCK.test(rawSql(call)) ? [{ mode: 'DIRECT' }] : lockingRead(YEARS, years, call),
+        ),
       );
       givenYear();
       tx.schoolBreak.findMany.mockResolvedValue([]);

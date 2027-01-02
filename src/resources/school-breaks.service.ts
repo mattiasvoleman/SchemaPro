@@ -1,12 +1,12 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
-import type { SchoolBreak } from '@prisma/client';
+import type { Prisma, SchoolBreak } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../database/prisma.service';
 import { tellNewMentors } from '../family/leave-notices';
 import { NotificationsService } from '../notifications/notifications.service';
 import { requireSchoolId } from '../common/utils/request-context';
-import { rethrowPrismaError } from '../common/utils/prisma-errors';
-import { enterPublication } from '../publication/publish-mode';
+import { rethrowPrismaError, writeConflict } from '../common/utils/prisma-errors';
+import { enterPublication, isLockTimeout } from '../publication/publish-mode';
 import { parseDateString } from '../common/utils/time';
 import { readYearBoundsForShare } from './academic-year-bounds';
 import { closeDays, closes, listExtraAndMoved, readTakenLessons, type RemovedLesson } from './school-break-closing';
@@ -88,6 +88,18 @@ export interface SchoolCalendarResult {
 /** A write that closes days waits for the school's publication lock (ten seconds at most) and then takes what is on them. */
 const WRITE_TIMEOUT_MS = 30_000;
 
+/**
+ * A row somebody else holds (a recipient's, a lesson's) is waited for this long and no longer by a write that holds the publication lock, which every other
+ * grundschema write waits for; the write then answers 409 WRITE_CONFLICT with nothing saved.
+ */
+const boundLockWaits = (tx: Prisma.TransactionClient): Promise<number> => tx.$executeRaw`SELECT set_config('lock_timeout', '5s', true)`;
+
+/** A lock waited out is a write that lost to another: nothing was saved, and it is tried again. */
+function rethrowLovError(error: unknown): never {
+  if (isLockTimeout(error)) throw writeConflict();
+  return rethrowPrismaError(error);
+}
+
 @Injectable()
 export class SchoolBreaksService {
   /**
@@ -151,6 +163,7 @@ export class SchoolBreaksService {
         async (tx) => {
           // First, before anything is read: no publication lays a lesson while this takes them (school-break-closing.ts).
           await enterPublication(tx, schoolId);
+          await boundLockWaits(tx);
           const year = await readYearBoundsForShare(tx, dto.academicYearId);
           this.assertRangeFitsYear(year, startDate, endDate);
 
@@ -175,7 +188,7 @@ export class SchoolBreaksService {
         { timeoutMs: WRITE_TIMEOUT_MS },
       );
     } catch (error) {
-      rethrowPrismaError(error);
+      rethrowLovError(error);
     }
   }
 
@@ -225,7 +238,10 @@ export class SchoolBreaksService {
     try {
       return await this.prisma.withRls(user, async (tx) => {
         // A dry run writes nothing and waits for nobody.
-        if (!dryRun) await enterPublication(tx, schoolId);
+        if (!dryRun) {
+          await enterPublication(tx, schoolId);
+          await boundLockWaits(tx);
+        }
         const year = await readYearBoundsForShare(tx, dto.academicYearId);
         wanted.forEach((row, index) => {
           try {
@@ -371,7 +387,7 @@ export class SchoolBreaksService {
         };
       }, dryRun ? undefined : { timeoutMs: WRITE_TIMEOUT_MS });
     } catch (error) {
-      rethrowPrismaError(error);
+      rethrowLovError(error);
     }
   }
 
@@ -408,6 +424,7 @@ export class SchoolBreaksService {
     try {
       return await this.prisma.withRls(user, async (tx) => {
         await enterPublication(tx, schoolId);
+        await boundLockWaits(tx);
         // The range is checked as it will END UP, not as it arrived: a PATCH
         // carrying only `endDate` still has to be measured against the
         // `startDate` already on the row, or half a lov escapes its läsår
@@ -474,7 +491,7 @@ export class SchoolBreaksService {
         return { ...this.toResponse(updated), removedCalendarLessons: taken.length, removedExtraOrMovedLessons: await listExtraAndMoved(tx, schoolId, taken) };
       }, { timeoutMs: WRITE_TIMEOUT_MS });
     } catch (error) {
-      rethrowPrismaError(error);
+      rethrowLovError(error);
     }
   }
 
