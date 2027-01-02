@@ -100,6 +100,17 @@ describe('CallHomeService.contacts', () => {
     expect(reads(tx)).toEqual([['PEOPLE', [PUPIL]]]);
   });
 
+  it('enters each read with the client it was asked from', async () => {
+    const channels = (tx: TxMock) => (tx.$executeRaw.mock.calls as unknown[][]).map(([statement]) => (statement as { values: unknown[] }).values[1]);
+    const { tx, service } = setup({ mentor: true, rows: [guardianRow] });
+    await service.contacts(PUPIL, { ...teacher, channel: 'APP' });
+    expect(channels(tx)).toEqual(['APP', 'APP']);
+    const list = setup({ mentees: [PUPIL] });
+    list.tx['user']!['findMany']!.mockResolvedValue([{ id: PUPIL, firstName: 'Elsa', lastName: 'Ek', studentGroup: null }]);
+    await list.service.mentees({ ...teacher, channel: 'WEB' });
+    expect(channels(list.tx)).toEqual(['WEB']);
+  });
+
   it('logs nothing where no number is given out', async () => {
     for (const rows of [[], [{ personId: PUPIL, isPupil: true, firstName: 'Elsa', lastName: 'Ek', phone: null }]]) {
       const { tx, service } = setup({ mentor: true, rows });
@@ -117,6 +128,7 @@ describe('CallHomeService.mentees', () => {
     expect(tx['user']!['findMany']!.mock.calls[0]![0]).toMatchObject({
       where: { id: { in: [PUPIL] }, schoolId: SCHOOL, role: 'STUDENT', isActive: true },
       select: { id: true, firstName: true, lastName: true, studentGroup: { select: { name: true } } },
+      orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
     });
     expect(asked.some((text) => text.includes('call_home_contacts'))).toBe(false);
     expect(reads(tx)).toEqual([['ROSTER', [PUPIL]]]);

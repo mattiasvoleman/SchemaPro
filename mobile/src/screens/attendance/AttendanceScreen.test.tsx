@@ -212,9 +212,18 @@ describe('Ring hem from the register', () => {
       .findAll((n) => typeof n.type === 'string' && typeof n.props.children === 'string' && n.props.children.startsWith('sheet:'))
       .map((n) => n.props.children as string);
 
+  /** The button under a pupil's name, by the words a screen reader hears. */
+  const ring = (name: string): string => `${sv('callHome.action')}, ${name}`;
+
   afterEach(() => {
     jest.useRealTimers();
     mockLesson.studentIds = [];
+    mockLesson.id = 'l-7';
+    prefill.mockReset();
+  });
+
+  beforeEach(() => {
+    prefill.mockResolvedValue(read());
   });
 
   it('opens the sheet for the pupil pressed on a lesson of today', async () => {
@@ -222,8 +231,36 @@ describe('Ring hem from the register', () => {
     mockLesson.studentIds = ['s1', 's2'];
     const tree = await open();
     expect(sheets(tree)).toEqual([]);
-    await act(async () => named(tree, `Ada Andersson, ${sv('callHome.action')}`)[0]!.props.onPress());
+    await act(async () => named(tree, ring('Ada Andersson'))[0]!.props.onPress());
     expect(sheets(tree)).toEqual(['sheet:Ada Andersson']);
+    await act(async () => tree.unmount());
+  });
+
+  it('has a button of its own for it: the name and a reported absence are read and are not pressed', async () => {
+    jest.useFakeTimers({ now: new Date(noon), doNotFake: ['setTimeout', 'setImmediate', 'nextTick', 'queueMicrotask'] });
+    mockLesson.studentIds = ['s1', 's2'];
+    prefill.mockResolvedValue(read({ reported: new Set(['s1']) }));
+    const tree = await register();
+    const heard = `Ada Andersson, ${sv('attendance.reportedAbsent')}`;
+    const name = tree.root.findAll((n) => typeof n.type === 'string' && n.props.accessibilityLabel === heard);
+    expect(name.length).toBe(1);
+    expect(name[0]!.props.accessible).toBe(true);
+    // Nothing that is pressed holds the name.
+    const pressed = tree.root
+      .findAll((n) => typeof n.props.onPress === 'function')
+      .filter((n) => n.findAll((inner) => (inner.type as unknown) === 'Text' && inner.props.children === 'Ada Andersson').length > 0);
+    expect(pressed.length).toBe(0);
+    await act(async () => tree.unmount());
+  });
+
+  it('closes the sheet when another lesson comes on the register', async () => {
+    jest.useFakeTimers({ now: new Date(noon), doNotFake: ['setTimeout', 'setImmediate', 'nextTick', 'queueMicrotask'] });
+    mockLesson.studentIds = ['s1', 's2'];
+    const tree = await open();
+    await act(async () => named(tree, ring('Ada Andersson'))[0]!.props.onPress());
+    mockLesson.id = 'l-8';
+    await act(async () => tree.update(<AttendanceScreen />));
+    expect(sheets(tree).length).toBe(0);
     await act(async () => tree.unmount());
   });
 
@@ -231,7 +268,8 @@ describe('Ring hem from the register', () => {
     jest.useFakeTimers({ now: new Date('2026-10-20T12:00:00Z'), doNotFake: ['setTimeout', 'setImmediate', 'nextTick', 'queueMicrotask'] });
     mockLesson.studentIds = ['s1', 's2'];
     const tree = await open();
-    expect(named(tree, `Ada Andersson, ${sv('callHome.action')}`)).toEqual([]);
+    // A count, not the instances themselves: a failure that prints them takes minutes.
+    expect(named(tree, ring('Ada Andersson')).length).toBe(0);
     await act(async () => tree.unmount());
   });
 });

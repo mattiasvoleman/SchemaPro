@@ -75302,7 +75302,12 @@ BEGIN
   PERFORM pg_temp.vo_expect('810 the pupil is answered nothing', pg_temp.e810_answer(pupil_sub, pupil), '(none)');
   PERFORM pg_temp.vo_expect('810 a guardian is answered nothing', pg_temp.e810_answer(gun_sub, pupil), '(none)');
   PERFORM pg_temp.vo_expect('810 a teacher of another school is answered nothing', pg_temp.e810_answer(elsewhere, pupil), '(none)');
+  -- With a day of age and a number of their own, so that only the role stands between them and an answer.
+  PERFORM pg_temp.vo_as(rektor);
+  INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") VALUES (gun, s, DATE '2020-01-01');
   PERFORM pg_temp.vo_expect('810 nothing about a person who is no pupil', pg_temp.e810_answer(teacher_sub, gun), '(none)');
+  PERFORM pg_temp.vo_as(rektor);
+  DELETE FROM "PupilAdultDates" WHERE "userId" = gun;
 
   PERFORM pg_temp.vo_as(rektor);
   INSERT INTO "PersonProtections" ("userId", "schoolId", source) VALUES (pupil, s, 'MANUAL');
@@ -75317,7 +75322,10 @@ BEGIN
   PERFORM pg_temp.vo_expect('810 a pupil of age with no number is still said to be of age', pg_temp.e810_answer(teacher_sub, pupil), 'pupil Elsa -');
   PERFORM pg_temp.vo_as(rektor);
   INSERT INTO "PersonProtections" ("userId", "schoolId", source) VALUES (pupil, s, 'MANUAL');
-  PERFORM pg_temp.vo_expect('810 a pupil of age with a protected identity: nothing', pg_temp.e810_answer(teacher_sub, pupil), '(none)');
+  -- The same answer as for a number that is missing, or the answer tells the mark.
+  PERFORM pg_temp.vo_as(rektor);
+  UPDATE "Users" SET phone = '070-000 00 01' WHERE id = pupil;
+  PERFORM pg_temp.vo_expect('810 a pupil of age with a protected identity: said to be of age, no number', pg_temp.e810_answer(teacher_sub, pupil), 'pupil Elsa -');
   PERFORM pg_temp.vo_as(rektor);
   DELETE FROM "PersonProtections" WHERE "userId" = pupil;
   UPDATE "Users" SET "isActive" = false WHERE id = pupil;
@@ -75327,6 +75335,10 @@ BEGIN
     concat_ws(' ', has_function_privilege('app_authenticated', 'app.call_home_contacts(uuid)', 'EXECUTE'),
                    has_function_privilege('authenticated', 'app.call_home_contacts(uuid)', 'EXECUTE'),
                    has_function_privilege('anon', 'app.call_home_contacts(uuid)', 'EXECUTE')), 't f f');
+
+  PERFORM pg_temp.vo_true('810 the function is definer with a fixed search_path',
+    (SELECT p.prosecdef AND EXISTS (SELECT 1 FROM unnest(p.proconfig) AS c WHERE c LIKE 'search_path=%public%pg_temp%')
+       FROM pg_proc p WHERE p.oid = 'app.call_home_contacts(uuid)'::regprocedure));
 
   RAISE NOTICE 'ut 810: % checks', current_setting('vo.checks');
 END $$;

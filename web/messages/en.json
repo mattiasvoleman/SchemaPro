@@ -15600,11 +15600,12 @@
   "callHome": {
     "action": "Call home",
     "actionFor": "Call home for {name}",
-    "note": "That you fetched the numbers is noted in the school’s read log.",
+    "note": "Fetching the numbers is noted in the school’s read log.",
     "ofAge": "The pupil is of age.",
     "pupil": "{name} (the pupil)",
     "pupilMissing": "The pupil’s number is missing. Contact the school office.",
     "none": "No number to show here. Contact the school office.",
+    "offline": "The numbers need a connection.",
     "failed": "The numbers could not be loaded",
     "title": "My mentor class",
     "subtitle": "The pupils you are mentor of today",

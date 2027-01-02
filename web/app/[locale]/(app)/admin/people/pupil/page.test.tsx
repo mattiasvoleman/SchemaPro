@@ -936,6 +936,22 @@ describe("the focus after the question Koppla bort", () => {
     expect(section.getByText("Skyddad identitet")).toBeInTheDocument();
   });
 
+  it("links the first number of a guardian's text alone, and nothing where the text holds none", async () => {
+    const gun = pupilOf().guardians[0]!;
+    state.onboarding = pupilOf({
+      guardians: [
+        { ...gun, phone: "070-123 45 67 ankn. 12" },
+        { ...gun, linkId: "link-2", guardianId: "gu-9", firstName: "Per", email: "per@example.com", phone: "2 barn hemma" },
+      ],
+    });
+    open();
+    await loaded();
+    const section = within(region("Vårdnadshavare"));
+    expect(section.getByRole("link", { name: "070-123 45 67 ankn. 12" })).toHaveAttribute("href", "tel:0701234567");
+    expect(section.getByText("2 barn hemma")).toBeInTheDocument();
+    expect(section.queryByRole("link", { name: "2 barn hemma" })).toBeNull();
+  });
+
   it("the next guardian's question, after one is unlinked, gives the focus back to its own button", async () => {
     const gun = pupilOf().guardians[0]!;
     state.onboarding = pupilOf({ guardians: [gun, { ...gun, linkId: "link-2", guardianId: "gu-9", firstName: "Per", email: "per@example.com" }] });

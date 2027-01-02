@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, onlineManager } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
@@ -46,10 +46,35 @@ beforeEach(() => {
 });
 
 describe("Ring hem, the dialog", () => {
+  it("says that it needs a connection when there is none, and asks nothing", async () => {
+    onlineManager.setOnline(false);
+    try {
+      const dialog = await open();
+      expect(await dialog.findByText("Numren kräver uppkoppling.")).toBeInTheDocument();
+      expect(get).not.toHaveBeenCalled();
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
+
+  it("names each link by whose number it is", async () => {
+    get.mockResolvedValue(answer({ guardians: [{ id: "g-1", firstName: "Gun", lastName: "Sjö", phone: "070-111 11 11" }] }));
+    const dialog = await open();
+    expect(await dialog.findByRole("link", { name: "Gun Sjö 070-111 11 11" })).toHaveAttribute("href", "tel:0701111111");
+  });
+
+
+  it("shows a text that holds no number without a link", async () => {
+    get.mockResolvedValue(answer({ guardians: [{ id: "g-1", firstName: "Gun", lastName: "Sjö", phone: "2 barn hemma" }] }));
+    const dialog = await open();
+    expect(await dialog.findByText("2 barn hemma")).toBeInTheDocument();
+    expect(dialog.queryByRole("link")).toBeNull();
+  });
+
   it("asks for the one pupil and sets out each guardian's number as a telephone link", async () => {
     get.mockResolvedValue(answer({ guardians: [{ id: "g-1", firstName: "Gun", lastName: "Sjö", phone: "070-111 11 11" }] }));
     const dialog = await open();
-    expect(await dialog.findByRole("link", { name: "070-111 11 11" })).toHaveAttribute("href", "tel:0701111111");
+    expect(await dialog.findByRole("link", { name: "Gun Sjö 070-111 11 11" })).toHaveAttribute("href", "tel:0701111111");
     expect(dialog.getByText("Gun Sjö")).toBeInTheDocument();
     expect(get).toHaveBeenCalledWith("/api/v1/call-home/students/p-1");
   });
@@ -65,7 +90,7 @@ describe("Ring hem, the dialog", () => {
     get.mockResolvedValue(answer({ ofAge: true, pupilPhone: "070-222 22 22" }));
     const dialog = await open();
     expect(await dialog.findByText("Eleven är myndig.")).toBeInTheDocument();
-    expect(dialog.getByRole("link", { name: "070-222 22 22" })).toHaveAttribute("href", "tel:0702222222");
+    expect(dialog.getByRole("link", { name: "Jamal Sjö (eleven) 070-222 22 22" })).toHaveAttribute("href", "tel:0702222222");
     expect(dialog.getByText("Jamal Sjö (eleven)")).toBeInTheDocument();
   });
 

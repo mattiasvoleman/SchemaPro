@@ -57,6 +57,8 @@ const NONE_SAVED: ReadonlySet<string> = new Set();
 // ─────────────────────────────────────────────────────────────────────────────
 
 const STATUS_OPTIONS = ['present', 'absent', 'late', 'excused'] as const satisfies readonly AttendanceStatus[];
+/** The button under a name is 32 high; with this it takes a press over 44. */
+const CALL_HIT_SLOP = { top: 6, bottom: 6 } as const;
 
 /** One meaning per colour, as the web's ATTENDANCE_STATUS_VARIANT: excused is information. */
 const STATUS_TONE: Record<AttendanceStatus, Tone> = {
@@ -175,7 +177,7 @@ interface StudentRowProps {
   readonly onStatusChange: (studentId: string, status: AttendanceStatus) => void;
   /** 44 pt buttons where there is room (Apple's minimum target); the phone keeps 38. */
   readonly large: boolean;
-  /** Ring hem, on a lesson of today: the name is the button. Absent, the row is only read. */
+  /** Ring hem, on a lesson of today: a button of its own under the name. Absent, the row has none. */
   readonly onCall?: (pupil: { readonly id: string; readonly name: string }) => void;
 }
 
@@ -185,24 +187,9 @@ function StudentRow({ item, onStatusChange, large, onCall }: StudentRowProps): R
   const styles = useStyles();
   return (
     <View style={styles.row}>
-      {onCall ? (
-        <TouchableOpacity
-          style={[styles.rowWho, styles.rowCall]}
-          accessibilityRole="button"
-          accessibilityLabel={[item.student.displayName, item.reported ? t('attendance.reportedAbsent') : null, t('callHome.action')]
-            .filter(Boolean)
-            .join(', ')}
-          onPress={() => onCall({ id: item.student.id, name: item.student.displayName })}
-        >
-          <Text style={styles.rowName} numberOfLines={1}>
-            {item.student.displayName}
-          </Text>
-          {item.reported ? <Text style={styles.rowReported}>{t('attendance.reportedAbsent')}</Text> : null}
-          <Text style={styles.rowCallText}>{t('callHome.action')}</Text>
-        </TouchableOpacity>
-      ) : (
+      <View style={styles.rowWho}>
+        {/* The name is no button: a press meant for the register must not fetch a family's numbers. */}
         <View
-          style={styles.rowWho}
           // Read as one where there is a reason to hear with the name.
           accessible={item.reported}
           accessibilityLabel={item.reported ? `${item.student.displayName}, ${t('attendance.reportedAbsent')}` : undefined}
@@ -212,7 +199,18 @@ function StudentRow({ item, onStatusChange, large, onCall }: StudentRowProps): R
           </Text>
           {item.reported ? <Text style={styles.rowReported}>{t('attendance.reportedAbsent')}</Text> : null}
         </View>
-      )}
+        {onCall ? (
+          <TouchableOpacity
+            style={styles.rowCall}
+            hitSlop={CALL_HIT_SLOP}
+            accessibilityRole="button"
+            accessibilityLabel={`${t('callHome.action')}, ${item.student.displayName}`}
+            onPress={() => onCall({ id: item.student.id, name: item.student.displayName })}
+          >
+            <Text style={styles.rowCallText}>{t('callHome.action')}</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
       <View style={styles.rowButtons}>
         {STATUS_OPTIONS.map((s) => {
           const isActive = item.status === s;
@@ -733,8 +731,8 @@ const useStyles = makeStyles((c) => ({
     flex: 1,
     marginRight: 12,
   },
-  rowCall: { minHeight: 44, justifyContent: 'center' },
-  rowCallText: { fontSize: 12, fontWeight: '700', color: c.primary, marginTop: 2 },
+  rowCall: { alignSelf: 'flex-start', minHeight: 32, justifyContent: 'center', marginTop: 2 },
+  rowCallText: { fontSize: 12, fontWeight: '700', color: c.primary },
   rowName: {
     fontSize: 15,
     fontWeight: '500',

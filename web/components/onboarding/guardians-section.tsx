@@ -14,8 +14,8 @@ import { Notice } from "@/components/ui/notice";
 import { SearchField } from "@/components/ui/search-field";
 import { SectionCard } from "@/components/ui/section-card";
 import { Link } from "@/i18n/navigation";
-import { dialled } from "@/lib/school-contact";
 import { apiErrorText } from "@/lib/api-error-text";
+import { callable } from "@/lib/call-home";
 import { useRegister, useSaved } from "@/lib/pupil-onboarding-queries";
 import { SECTIONS, type PupilOnboarding } from "@/lib/pupil-onboarding";
 import { useCrudMutations, useGuardianLinkActions } from "@/lib/queries";
@@ -25,6 +25,18 @@ import type { Person } from "@/lib/types";
 const EMPTY = { firstName: "", lastName: "", email: "", phone: "" };
 const SHOWN = 8;
 const fullName = (person: { firstName: string; lastName: string }) => `${person.firstName} ${person.lastName}`;
+
+/** A guardian's number: a link to call from where the text holds one (callable), else the text alone. */
+function GuardianPhone({ phone }: { phone: string }) {
+  const dials = callable(phone);
+  return dials === null ? (
+    <span className="block">{phone}</span>
+  ) : (
+    <a className="block w-fit underline underline-offset-4" href={`tel:${dials}`}>
+      {phone}
+    </a>
+  );
+}
 
 /** The person the address already belongs to, and what can be done with that. */
 type Taken = { person: Person; as: "guardian" | "linked" | "ended" | "other" };
@@ -135,11 +147,7 @@ export function GuardiansSection({ data }: { data: PupilOnboarding }) {
                   {guardian.email ?? t("noAddress")}
                   {guardian.isActive ? null : ` · ${t("ended")}`}
                 </span>
-                {guardian.phone ? (
-                  <a className="block w-fit underline underline-offset-4" href={`tel:${dialled(guardian.phone)}`}>
-                    {guardian.phone}
-                  </a>
-                ) : null}
+                {guardian.phone ? <GuardianPhone phone={guardian.phone} /> : null}
                 {guardian.protectedIdentity ? <Badge variant="warning">{t("protected")}</Badge> : null}
               </span>
               {writes("PERSONAL") ? (

@@ -1,4 +1,4 @@
-import { fetchCallHome } from './callHome';
+import { callable, fetchCallHome } from './callHome';
 import { apiRequest } from './api';
 
 jest.mock('./api', () => ({ apiRequest: jest.fn() }));
@@ -24,4 +24,27 @@ it.each([
 ])('does not take %s for an answer', async (_what, body) => {
   request.mockResolvedValue(body);
   await expect(fetchCallHome('s1')).rejects.toThrow('does not know');
+});
+
+/* web/lib/call-home.test.ts has the same cases. */
+it.each<[string, string | null]>([
+  ['070-123 45 67', '0701234567'],
+  ['070.123.45.67', '0701234567'],
+  ['+46 (0)70-123 45 67', '+46701234567'],
+  ['(+46) 70 123 45 67', '+46701234567'],
+  ['(08) 123 45', '0812345'],
+  ['070-123 45 67 ankn. 12', '0701234567'],
+  ['070-123 45 67, 073-111 22 33', '0701234567'],
+  ['mamma 070-123 45 67 efter 17', '0701234567'],
+  ['(mormor) 070-123 45 67', '0701234567'],
+  ['12345', '12345'],
+  ['123456789012345', '123456789012345'],
+  ['1234567890123456', null],
+  ['1234', null],
+  ['2 barn hemma', null],
+  ['070/123 45 67', null],
+  ['saknas', null],
+  ['', null],
+])('a person’s number %j dials %j', (text, dials) => {
+  expect(callable(text)).toBe(dials);
 });

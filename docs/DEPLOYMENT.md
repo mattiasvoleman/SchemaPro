@@ -10662,11 +10662,11 @@ Migration `20270513090000_en_larare_far_numret_till_den_som_ska_ringas_upp`.
 
 A teacher, or an administrator who teaches, gets the telephone numbers of one pupil's home at a press (`GET /api/v1/call-home/students/:studentId`): for a pupil of their mentor class today, or a pupil on a lesson they teach today, as its teacher, second teacher or substitute. A cancelled lesson does not count, and the lesson's list of the day does, so a pupil moved for the day is the pupil of the lesson they were moved to. Anyone else is refused (403 `CALL_HOME_NOT_YOURS`). `GET /api/v1/call-home/mentees` lists the mentor's pupils by name and class, with no number.
 
-The numbers are those of the pupil's active guardians who have one. A guardian with a protected identity is left out without that being said, and of a pupil with a protected identity nothing is answered. For a pupil of age no guardian's number is given, only the pupil's own where there is one. The database says this itself: `app.call_home_contacts(student)` is granted to the API's role only and answers nothing to anyone but a teacher of the school. Which pupil a teacher may ask about is the API's.
+The numbers are those of the pupil's active guardians who have one. A guardian with a protected identity is left out without that being said. For a pupil of age no guardian's number is given, only the pupil's own where there is one. Of a pupil with a protected identity no number is given, neither theirs nor a guardian's; one of age is answered as a pupil of age whose number is missing. The database says this itself: `app.call_home_contacts(student)` is granted to the API's role only and answers nothing to anyone but a teacher of the school. Which pupil a teacher may ask about is the API's.
 
 Each number given out is in the read log (`GUARDIANS` for the pupil and the guardians, `PEOPLE` for whose number it was), once per reader and person within 15 minutes. A refusal or an answer without a number writes none. The answers are `Cache-Control: no-store`, and neither the web nor the app keeps them.
 
-The web has it on the register of a lesson of today, pupil by pupil, and on *Min mentorsklass*; the app on the register of a lesson of today, by the pupil's name. The administrator's pupil page shows a guardian's number as a link to call from, and for a guardian with a protected identity the mark instead of the number.
+The web has it on the register of a lesson of today, pupil by pupil, and on *Min mentorsklass*; the app on the register of a lesson of today, by a *Ring hem* button under the pupil's name. The administrator's pupil page shows a guardian's number as a link to call from, no number for an ended guardian, and for a guardian with a protected identity the mark instead of the number. A link dials the first run of digits in the number's text (digits, spaces, hyphens, dots and parentheses with a plus first, 5 to 15 digits); a text that holds none is shown without a link.
 
 ### 91.2 Order and rollback
 
@@ -10680,4 +10680,4 @@ Apply the migration before merging: the API of the merge calls the function. The
 
 ### 91.4 Tests
 
-`src/call-home/call-home.service.spec.ts`, `test/call-home.e2e-spec.ts`, `web/components/call-home/call-home-dialog.test.tsx`, the register's and *Min mentorsklass*'s page tests, and in the app `mobile/src/services/callHome.test.ts`, `CallHomeSheet.test.tsx` and the register's tests. On a real database: section 810 of `scripts/test/rls-policies.sql` and checks rh1–rh7 of `scripts/test/probe-ringa-hem.ts`.
+`src/call-home/call-home.service.spec.ts`, `test/call-home.e2e-spec.ts`, `web/components/call-home/call-home-dialog.test.tsx`, `web/lib/call-home.test.ts`, the register's and *Min mentorsklass*'s page tests, and in the app `mobile/src/services/callHome.test.ts`, `CallHomeSheet.test.tsx` and the register's tests. On a real database: section 810 of `scripts/test/rls-policies.sql` and checks rh1–rh7 of `scripts/test/probe-ringa-hem.ts`.

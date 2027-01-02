@@ -115,12 +115,14 @@ describe('PupilOnboardingService.read', () => {
     expect(tx['personProtection']!['findMany']).toHaveBeenLastCalledWith({ where: { schoolId: 'school-1', userId: { in: [PUPIL] } }, select: { userId: true } });
   });
 
-  it('sets out a guardian’s number to call from, and not that of a guardian with a protected identity', async () => {
+  it('sets out a guardian’s number to call from, and not that of a guardian with a protected identity or an ended one', async () => {
     const OTHER = '33333333-3333-4333-8333-333333333333';
+    const ENDED = '44444444-4444-4444-8444-444444444444';
     const { tx, service } = setup({
       links: [
         { ...LINK, guardian: { ...LINK.guardian, phone: ' 070-111 11 11 ' } },
         { id: 'l2', guardian: { ...LINK.guardian, id: OTHER, firstName: 'Dold', phone: '070-222 22 22' } },
+        { id: 'l3', guardian: { ...LINK.guardian, id: ENDED, firstName: 'Slutat', phone: '070-333 33 33', isActive: false } },
       ],
     });
     tx['personProtection']!['findMany']!.mockResolvedValue([{ userId: OTHER }]);
@@ -128,6 +130,7 @@ describe('PupilOnboardingService.read', () => {
     expect(view.guardians.map((guardian) => [guardian.firstName, guardian.phone, guardian.protectedIdentity])).toEqual([
       ['Vera', '070-111 11 11', undefined],
       ['Dold', null, true],
+      ['Slutat', null, undefined],
     ]);
     // The mark is the guardian’s own: the pupil has none.
     expect(view.pupil).not.toHaveProperty('protectedIdentity');

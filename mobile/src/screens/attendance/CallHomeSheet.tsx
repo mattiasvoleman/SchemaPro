@@ -4,9 +4,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useI18n } from '../../context/LocaleContext';
 import type { MessageKey } from '../../i18n';
 import { ApiError } from '../../services/api';
-import { fetchCallHome, type CallHome } from '../../services/callHome';
+import { callable, fetchCallHome, type CallHome } from '../../services/callHome';
 import { noNetwork } from '../../services/network/deviceOffline';
-import { dialled } from '../../services/schoolContact';
 import { makeStyles, useAppTheme } from '../../theme/ThemeContext';
 
 /** A question not answered by then is a network that is not there. */
@@ -65,17 +64,26 @@ export function CallHomeSheet({
 
   const dial = useCallback(
     // A tablet has no telephone.
-    (phone: string) =>
-      void Linking.openURL(`tel:${dialled(phone)}`).catch(() => Alert.alert(t('callHome.action'), t('callHome.cannotOpen', { phone }))),
+    (dials: string, phone: string) =>
+      void Linking.openURL(`tel:${dials}`).catch(() => Alert.alert(t('callHome.action'), t('callHome.cannotOpen', { phone }))),
     [t],
   );
 
-  const row = (key: string, who: string, phone: string) => (
-    <TouchableOpacity key={key} accessibilityRole="link" accessibilityLabel={`${who} ${phone}`} style={styles.number} onPress={() => dial(phone)}>
-      <Text style={styles.who}>{who}</Text>
-      <Text style={styles.phone}>{phone}</Text>
-    </TouchableOpacity>
-  );
+  /** A number to press where the text holds one (callable), else the text alone. */
+  const row = (key: string, who: string, phone: string) => {
+    const dials = callable(phone);
+    return dials === null ? (
+      <View key={key} accessible accessibilityLabel={`${who} ${phone}`} style={styles.number}>
+        <Text style={styles.who}>{who}</Text>
+        <Text style={styles.phoneText}>{phone}</Text>
+      </View>
+    ) : (
+      <TouchableOpacity key={key} accessibilityRole="link" accessibilityLabel={`${who} ${phone}`} style={styles.number} onPress={() => dial(dials, phone)}>
+        <Text style={styles.who}>{who}</Text>
+        <Text style={styles.phone}>{phone}</Text>
+      </TouchableOpacity>
+    );
+  };
 
   const numbers = state.kind === 'READY' ? state.numbers : null;
 
@@ -153,4 +161,5 @@ const useStyles = makeStyles((c) => ({
   },
   who: { fontSize: 13, color: c.textMuted },
   phone: { fontSize: 18, fontWeight: '700', color: c.text, textDecorationLine: 'underline' },
+  phoneText: { fontSize: 18, fontWeight: '700', color: c.text },
 }));

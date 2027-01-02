@@ -270,7 +270,7 @@ export const en: Messages = {
   callHome: {
     action: 'Call home',
     actionFor: 'Call home for {name}',
-    note: 'That you fetched the numbers is entered in the school’s read log.',
+    note: 'Fetching the numbers is entered in the school’s read log.',
     ofAge: 'The pupil is of age.',
     pupil: '{name} (the pupil)',
     pupilMissing: 'The pupil’s number is missing. Contact the school office.',

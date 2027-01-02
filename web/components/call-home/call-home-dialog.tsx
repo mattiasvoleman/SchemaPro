@@ -7,8 +7,7 @@ import { LoadError } from "@/components/ui/load-error";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
 import { apiErrorText } from "@/lib/api-error-text";
-import type { CallHomeView } from "@/lib/call-home";
-import { dialled } from "@/lib/school-contact";
+import { callable, type CallHomeView } from "@/lib/call-home";
 
 export interface CalledPupil {
   id: string;
@@ -16,13 +15,19 @@ export interface CalledPupil {
   lastName: string;
 }
 
+/* The link is named by whose number it is, as in the app: a list of links read aloud is otherwise digits alone. */
 function NumberRow({ name, phone }: { name: string; phone: string }) {
+  const dials = callable(phone);
   return (
     <li className="py-2 first:pt-0 last:pb-0">
       <span className="block [overflow-wrap:anywhere]">{name}</span>
-      <a className="inline-flex min-h-11 items-center text-lg underline underline-offset-4" href={`tel:${dialled(phone)}`}>
-        {phone}
-      </a>
+      {dials === null ? (
+        <span className="block text-lg [overflow-wrap:anywhere]">{phone}</span>
+      ) : (
+        <a className="inline-flex min-h-11 items-center text-lg underline underline-offset-4" href={`tel:${dials}`} aria-label={`${name} ${phone}`}>
+          {phone}
+        </a>
+      )}
     </li>
   );
 }
@@ -35,7 +40,7 @@ export default function CallHomeDialog({ pupil, onClose }: { pupil: CalledPupil;
   const t = useTranslations("callHome");
   const tCommon = useTranslations("common");
   const name = `${pupil.firstName} ${pupil.lastName}`;
-  const { data, error, isError } = useQuery({
+  const { data, error, isError, fetchStatus } = useQuery({
     queryKey: ["call-home", pupil.id],
     queryFn: () => api.get<CallHomeView>(`/api/v1/call-home/students/${encodeURIComponent(pupil.id)}`),
     gcTime: 0,
@@ -54,6 +59,8 @@ export default function CallHomeDialog({ pupil, onClose }: { pupil: CalledPupil;
         </DialogHeader>
         {isError ? (
           <LoadError variant="inline" title={t("failed")} hint={apiErrorText(error, tCommon)} />
+        ) : data === undefined && fetchStatus === "paused" ? (
+          <p role="status" className="text-sm">{t("offline")}</p>
         ) : data === undefined ? (
           <div aria-busy="true">
             <Skeleton className="h-16 w-full" />

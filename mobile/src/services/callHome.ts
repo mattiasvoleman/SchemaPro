@@ -1,4 +1,5 @@
 import { apiRequest } from './api';
+import { dialled } from './schoolContact';
 
 /*
  * Ring hem (src/call-home): the numbers of one pupil's guardians, or the pupil's own where they are of age, for the
@@ -7,6 +8,20 @@ import { apiRequest } from './api';
  *
  * web/lib/call-home.ts says the same on the web.
  */
+
+/**
+ * What the link of a person's number dials: the first run of digits in the text (digits, spaces, hyphens, dots and
+ * parentheses, a plus first), where it holds 5 to 15 digits. A person's number is free text, unlike the school's own, so
+ * a text whose first run is not a number is shown without a link.
+ *
+ * web/lib/call-home.ts says the same on the web, with the same cases.
+ */
+export function callable(text: string): string | null {
+  const run = /(?:\(?\+|\()?[0-9][0-9 \u00a0\u202f().-]*/.exec(text)?.[0];
+  if (run === undefined) return null;
+  const digits = run.replace(/[^0-9]/g, '').length;
+  return digits >= 5 && digits <= 15 ? dialled(run) : null;
+}
 
 export interface CallHomeGuardian {
   readonly id: string;

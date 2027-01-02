@@ -274,7 +274,7 @@ export const sv = {
   callHome: {
     action: 'Ring hem',
     actionFor: 'Ring hem för {name}',
-    note: 'Att du har hämtat numren antecknas i skolans läslogg.',
+    note: 'Att numren hämtas antecknas i skolans läslogg.',
     ofAge: 'Eleven är myndig.',
     pupil: '{name} (eleven)',
     pupilMissing: 'Elevens nummer saknas. Kontakta expeditionen.',

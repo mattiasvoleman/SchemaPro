@@ -145,8 +145,8 @@ export class PupilOnboardingService {
           firstName: guardian.firstName,
           lastName: guardian.lastName,
           email: guardian.email,
-          // To call from here (Ring hem). A marked guardian's number is not set out on the pupil's page: *Personer* has it.
-          phone: marked.has(guardian.id) ? null : guardian.phone?.trim() || null,
+          // To call from here (Ring hem). A marked guardian's number is not set out on the pupil's page (*Personer* has it), nor an ended one's.
+          phone: marked.has(guardian.id) || !guardian.isActive ? null : guardian.phone?.trim() || null,
           ...(marked.has(guardian.id) ? { protectedIdentity: true as const } : {}),
           invitedAt: guardian.invitedAt ? guardian.invitedAt.toISOString() : null,
           isActive: guardian.isActive,
