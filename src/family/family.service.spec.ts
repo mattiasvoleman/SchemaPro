@@ -495,7 +495,7 @@ describe('FamilyService', () => {
       await expect(service.createAbsenceReport(dto() as any, testUser({ channel: 'WEB' }))).resolves.toMatchObject({ id: REPORT_ID, registeredAbsent: 2 });
       expect(tx.attendanceRecord.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { studentId: STUDENT_ID, status: 'ABSENT', calendarLesson: { date: { in: [new Date('2026-08-07T00:00:00.000Z')] }, status: { not: 'CANCELLED' } } },
+          where: { studentId: STUDENT_ID, status: 'ABSENT', calendarLesson: { schoolId: SCHOOL_ID, date: { in: [new Date('2026-08-07T00:00:00.000Z')] }, status: { not: 'CANCELLED' } } },
         }),
       );
       expect(recordedReads(tx)).toEqual([{ kind: 'ATTENDANCE', channel: 'WEB', ids: [STUDENT_ID] }]);

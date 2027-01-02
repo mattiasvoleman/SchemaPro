@@ -160,7 +160,7 @@ export class FamilyService {
       }
       if (several) {
         const answer = await this.createForSchoolDays(tx, schoolId, reportedById, dto, until);
-        return this.forTheSchool(tx, user, answer, [...answer.dates, ...answer.alreadyReported], dto);
+        return this.forTheSchool(tx, user, schoolId, answer, [...answer.dates, ...answer.alreadyReported], dto);
       }
 
       const report = await tx.absenceReport.create({
@@ -177,7 +177,7 @@ export class FamilyService {
         select: { id: true, studentId: true, date: true },
       });
       this.logger.log(`Absence reported [report=${report.id}]`);
-      return this.forTheSchool(tx, user, report, [dto.date], dto);
+      return this.forTheSchool(tx, user, schoolId, report, [dto.date], dto);
     });
   }
 
@@ -188,13 +188,14 @@ export class FamilyService {
   private async forTheSchool<T extends { studentId: string }>(
     tx: PrismaClient,
     user: AuthenticatedUser,
+    schoolId: string,
     answer: T,
     days: readonly string[],
     dto: CreateAbsenceReportDto,
   ): Promise<T & { registeredAbsent?: number }> {
     if (user.role !== Role.SCHOOL_ADMIN) return answer;
     const marks = await tx.attendanceRecord.findMany({
-      where: { studentId: answer.studentId, status: 'ABSENT', calendarLesson: { date: { in: days.map(parseUtcDate) }, status: { not: 'CANCELLED' } } },
+      where: { studentId: answer.studentId, status: 'ABSENT', calendarLesson: { schoolId, date: { in: days.map(parseUtcDate) }, status: { not: 'CANCELLED' } } },
       select: { calendarLesson: { select: { date: true, startsAt: true, endsAt: true, school: { select: { timezone: true } } } } },
     });
     const span = {
