@@ -1,7 +1,7 @@
 /**
  * What the browser gets in place of auth-js's `lib/webauthn` (next.config.mjs, `turbopack.resolveAlias`, browser condition only).
  *
- * This app has no passkeys and no WebAuthn second factor: sign-in is the e-mailed password and the identity providers. But `GoTrueClient` imports the module for
+ * This app has no passkeys and no WebAuthn second factor: sign-in is an e-mail address with a password, or an identity provider. But `GoTrueClient` imports the module for
  * `mfa.webauthn` and builds a `WebAuthnApi` in its constructor, so the module and its error table rode along in every signed-in page's first load, about 3 KB gzipped
  * for something nothing here calls. auth-js reaches these names only from its passkey methods and from a WebAuthn factor's challenge and verify.
  *

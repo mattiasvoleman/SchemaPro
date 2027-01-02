@@ -1,12 +1,12 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as stub from "./webauthn-stub";
 
 /**
  * The browser build swaps auth-js's `lib/webauthn` for ./webauthn-stub.ts (next.config.mjs). The app has no passkeys and no WebAuthn factor, so the swap saves about
- * 3 KB gzipped on every signed-in page. The bundle gate cannot see that it stays safe: a stub that no longer fits the auth-js installed, or an alias whose specifier the
- * library no longer writes, would build and pass.
+ * 3 KB gzipped on every signed-in page. An export the stub lacks fails the build; an alias whose specifier the library no longer writes, or a stubbed name the client has
+ * come to use, would build and pass the bundle gate.
  */
 
 const webRoot = path.resolve(import.meta.dirname, "../..");
@@ -63,6 +63,20 @@ describe("the webauthn stub fits the installed auth-js", () => {
     ]) {
       expect(use).toThrow(/not bundled in the browser build/);
     }
+  });
+});
+
+describe("the installed client on the stub", () => {
+  // As the browser build builds it: a call the constructor or initialize() makes on a stubbed name refuses here.
+  // Not where node_modules is a link to another checkout's: Vite loads nothing from outside its root. CI installs its own.
+  it.skipIf(realpathSync(authModule) !== realpathSync(webRoot) + authModule.slice(webRoot.length))("is built and initialised without using it", async () => {
+    // Both by path, so that the client is of the module tree the mock is in.
+    vi.doMock(path.join(authModule, "lib/webauthn.js"), () => import("./webauthn-stub"));
+    const { GoTrueClient } = await import(/* @vite-ignore */ path.join(authModule, "index.js"));
+    const client = new GoTrueClient({ url: "https://placeholder.supabase.co/auth/v1", headers: {}, autoRefreshToken: false, persistSession: false });
+    await client.initialize();
+    // The mock reached the client, so the lines above were a test of the stub.
+    expect(() => client.mfa.webauthn.enroll()).toThrow(/not bundled in the browser build/);
   });
 });
 

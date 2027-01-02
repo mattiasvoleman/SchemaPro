@@ -495,7 +495,9 @@ Two concrete leads from the per-chunk breakdown:
    reads the installed package for it. The 87 routes that carry the SDK in
    their first load are 3.6–3.7KB smaller (`/admin/timetable`: 3 739B, from
    74B left under the budget to 3 813B), and the shared runtime is unchanged.
-   `e2e/smoke.spec.ts` signs in and out through the built client.
+   `e2e/smoke.spec.ts` sends a sign-in that is refused and a sign-out through
+   the built client, and fails on a stub's refusal also where the SDK only
+   logs it.
 
 5. **`NextIntlClientProvider` is rendered with no `messages` prop**, which
    next-intl treats as "send everything" — all 32 namespaces reach the client
