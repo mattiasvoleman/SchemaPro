@@ -1,4 +1,4 @@
-import { callable, fetchCallHome } from './callHome';
+import { callable, fetchCallHome, fetchMentees } from './callHome';
 import { apiRequest } from './api';
 
 jest.mock('./api', () => ({ apiRequest: jest.fn() }));
@@ -24,6 +24,31 @@ it.each([
 ])('does not take %s for an answer', async (_what, body) => {
   request.mockResolvedValue(body);
   await expect(fetchCallHome('s1')).rejects.toThrow('does not know');
+});
+
+const mentee = { id: 's1', firstName: 'Ada', lastName: 'Ek', className: '7A' };
+
+it('asks for the mentor class and asks the phone to keep no answer; a pupil keeps name and class alone', async () => {
+  request.mockResolvedValue({ pupils: [{ ...mentee, phone: '070-000 00 00' }, { ...mentee, id: 's2', className: null }] });
+  await expect(fetchMentees()).resolves.toEqual([mentee, { ...mentee, id: 's2', className: null }]);
+  expect(request).toHaveBeenCalledWith('/api/v1/call-home/mentees', { noStore: true });
+});
+
+it('hands the signal on, so that a question can be given up', async () => {
+  const { signal } = new AbortController();
+  request.mockResolvedValue({ pupils: [] });
+  await fetchMentees(signal);
+  expect(request.mock.calls).toEqual([['/api/v1/call-home/mentees', { noStore: true, signal }]]);
+});
+
+it.each([
+  ['nothing', null],
+  ['a list', []],
+  ['a pupil with no name', { pupils: [{ id: 's1', className: null }] }],
+  ['a class that is no text', { pupils: [{ ...mentee, className: 7 }] }],
+])('does not take %s for a mentor class', async (_what, body) => {
+  request.mockResolvedValue(body);
+  await expect(fetchMentees()).rejects.toThrow('does not know');
 });
 
 /* web/lib/call-home.test.ts has the same cases. */

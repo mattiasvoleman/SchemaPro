@@ -20,8 +20,9 @@ import { openLessonForAttendance } from '../../services/roster';
 import { fetchNoticeDay } from '../../services/notifications';
 import { fetchSupervisionWeek, passCardsOf, type PassCard } from '../../services/supervisionWeek';
 import { useColumnLayout } from '../../layout/responsive';
-import { reportsOwnAbsence } from '../../services/auth/appGate';
+import { reportsOwnAbsence, seesMentorClass } from '../../services/auth/appGate';
 import { OpenLessonsRow, useOpenLessonCount } from './OpenLessonsRow';
+import { MentorClassRow } from './MentorClassRow';
 import { DayMenu } from '../menu/DayMenu';
 import { useSchoolMenu } from '../menu/useSchoolMenu';
 
@@ -357,6 +358,8 @@ export function ScheduleScreen(): React.JSX.Element {
       </View>
 
       <OpenLessonsRow count={openLessons.count} onRetry={openLessons.reload} gutter={gutter} />
+
+      {seesMentorClass(authState.role, authState.teaches) ? <MentorClassRow gutter={gutter} /> : null}
 
       {error !== null && <Text style={[styles.errorText, { paddingHorizontal: gutter }]}>{error}</Text>}
       {passesFailed && error === null && (

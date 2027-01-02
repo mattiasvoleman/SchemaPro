@@ -68,3 +68,25 @@ export async function fetchCallHome(studentId: string, signal?: AbortSignal): Pr
   const { ofAge, pupilPhone, guardians } = answer;
   return { ofAge, pupilPhone, guardians };
 }
+
+/** A pupil the teacher is mentor of today: a name and a class, and no number. */
+export interface Mentee {
+  readonly id: string;
+  readonly firstName: string;
+  readonly lastName: string;
+  readonly className: string | null;
+}
+
+function isMentee(value: unknown): value is Mentee {
+  if (typeof value !== 'object' || value === null) return false;
+  const pupil = value as Record<string, unknown>;
+  return isText(pupil['id']) && isText(pupil['firstName']) && isText(pupil['lastName']) && (pupil['className'] === null || isText(pupil['className']));
+}
+
+/** The teacher's mentor class today (Min mentorsklass); empty for one who is nobody's mentor. */
+export async function fetchMentees(signal?: AbortSignal): Promise<readonly Mentee[]> {
+  const answer = await apiRequest<unknown>('/api/v1/call-home/mentees', { noStore: true, ...(signal ? { signal } : {}) });
+  const pupils = (answer as { pupils?: unknown } | null)?.pupils;
+  if (!Array.isArray(pupils) || !pupils.every(isMentee)) throw new Error('The mentor class has a form this app does not know.');
+  return pupils.map(({ id, firstName, lastName, className }) => ({ id, firstName, lastName, className }));
+}

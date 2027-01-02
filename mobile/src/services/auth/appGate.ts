@@ -88,6 +88,15 @@ export function seesOpenLessons(role: string | null, teaches: boolean): boolean 
 }
 
 /**
+ * Who has the row to Min mentorsklass, as the web's menu does: a teacher, and
+ * an administrator who teaches. Whether they mentor anybody is the list's to
+ * say.
+ */
+export function seesMentorClass(role: string | null, teaches: boolean): boolean {
+  return role === 'TEACHER' || (role === 'SCHOOL_ADMIN' && teaches === true);
+}
+
+/**
  * Which of the staff shell's role-bound tabs a person has. Vikarie (cover
  * requests) is a teacher's alone: the gateway refuses every route of it to an
  * administrator, marked or not (SP409: an administrator is never in the

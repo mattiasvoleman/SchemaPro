@@ -1,6 +1,6 @@
 /** Öppna lektioner, rendered whole with the list read and the opening of a lesson replaced. Under TZ=UTC. */
 import React from 'react';
-import { RefreshControl } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, RefreshControl } from 'react-native';
 import TestRenderer, { act } from 'react-test-renderer';
 import { translatorFor } from '../../i18n';
 import type { OpenLesson } from '../../services/openLessons';
@@ -146,6 +146,76 @@ it('says so where the list cannot be read, and reads it again on the button', as
 
   expect(hasText(rendered, t('openLessons.loadFailed'))).toBe(false);
   expect(row(rendered)).toBeDefined();
+});
+
+/** A read that fails when the test says so. */
+function held(): { readonly promise: Promise<never>; readonly fail: () => void } {
+  let fail!: () => void;
+  const promise = new Promise<never>((_resolve, reject) => {
+    fail = () => reject(new Error('offline'));
+  });
+  return { promise, fail };
+}
+
+const pressRetry = async (rendered: Tree): Promise<void> => {
+  const retry = rendered.root.findAll(
+    (n) => typeof n.props.onPress === 'function' && n.findAll((c) => (c.type as unknown) === 'Text' && c.props.children === t('openLessons.retry')).length > 0,
+  )[0]!;
+  await act(async () => retry.props.onPress());
+  await settle();
+};
+
+it('shows that the button was pressed where there is no list, and says the same failure anew', async () => {
+  const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => undefined);
+  try {
+    fetchList.mockRejectedValueOnce(new Error('offline'));
+    const rendered = await render();
+    const again = held();
+    fetchList.mockReturnValueOnce(again.promise);
+    await pressRetry(rendered);
+
+    expect(rendered.root.findAllByType(ActivityIndicator).length).toBeGreaterThan(0);
+    expect(hasText(rendered, t('openLessons.loadFailed'))).toBe(false);
+    await act(async () => again.fail());
+    await settle();
+
+    expect(rendered.root.findAllByType(ActivityIndicator)).toHaveLength(0);
+    expect(hasText(rendered, t('openLessons.loadFailed'))).toBe(true);
+    expect(announce.mock.calls).toEqual([[t('openLessons.loadFailed')], [t('openLessons.loadFailed')]]);
+  } finally {
+    announce.mockRestore();
+  }
+});
+
+it('shows the read on the list already there as a pull does, when the button was pressed', async () => {
+  const rendered = await render();
+  fetchList.mockRejectedValueOnce(new Error('offline'));
+  await act(async () => rendered.root.findByType(RefreshControl).props.onRefresh());
+  await settle();
+  const again = held();
+  fetchList.mockReturnValueOnce(again.promise);
+  await pressRetry(rendered);
+
+  expect(rendered.root.findByType(RefreshControl).props.refreshing).toBe(true);
+  expect(pressable(rendered).length).toBeGreaterThan(0);
+  expect(hasText(rendered, t('openLessons.loadFailed'))).toBe(false);
+  await act(async () => again.fail());
+  await settle();
+
+  expect(rendered.root.findByType(RefreshControl).props.refreshing).toBe(false);
+  expect(hasText(rendered, t('openLessons.loadFailed'))).toBe(true);
+});
+
+it('does not say that no lesson is open under a read that failed', async () => {
+  fetchList.mockResolvedValueOnce({ openAfterDays: 2, open: [] });
+  const rendered = await render();
+  expect(hasText(rendered, t('openLessons.emptyTitle'))).toBe(true);
+  fetchList.mockRejectedValueOnce(new Error('offline'));
+  await act(async () => rendered.root.findByType(RefreshControl).props.onRefresh());
+  await settle();
+
+  expect(hasText(rendered, t('openLessons.loadFailed'))).toBe(true);
+  expect(hasText(rendered, t('openLessons.emptyTitle'))).toBe(false);
 });
 
 it.each([

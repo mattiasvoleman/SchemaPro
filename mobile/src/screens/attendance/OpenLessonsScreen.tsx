@@ -73,7 +73,11 @@ export function OpenLessonsScreen(): React.JSX.Element {
       setSaid(null);
       return true;
     } catch {
-      if (read === newest.current) say('openLessons.loadFailed');
+      if (read === newest.current) {
+        // An empty list is dropped: under a failure it would say that no lesson is missing its register.
+        setList((shown) => (shown !== null && shown !== 'UNAVAILABLE' && shown.open.length === 0 ? null : shown));
+        say('openLessons.loadFailed');
+      }
       return false;
     } finally {
       if (read === newest.current) setLoading(false);
@@ -90,6 +94,20 @@ export function OpenLessonsScreen(): React.JSX.Element {
     setRefreshing(true);
     void load().finally(() => setRefreshing(false));
   }, [load]);
+
+  /**
+   * The press is seen: the words go, so that the same failure is said anew, and
+   * the read shows as a pull does on the list, or as the spinner where there is none.
+   */
+  const retry = useCallback((): void => {
+    setSaid(null);
+    if (list === null) {
+      setLoading(true);
+      void load();
+    } else {
+      onRefresh();
+    }
+  }, [list, load, onRefresh]);
 
   const open = useCallback(
     async (lesson: OpenLesson): Promise<void> => {
@@ -145,7 +163,7 @@ export function OpenLessonsScreen(): React.JSX.Element {
       <View accessibilityLiveRegion="polite" collapsable={false} style={{ paddingHorizontal: gutter }}>
         {said !== null ? <Text style={styles.error}>{t(said)}</Text> : null}
         {said === 'openLessons.loadFailed' ? (
-          <TouchableOpacity accessibilityRole="button" style={styles.retry} onPress={() => void load()}>
+          <TouchableOpacity accessibilityRole="button" style={styles.retry} onPress={retry}>
             <Text style={styles.backText}>{t('openLessons.retry')}</Text>
           </TouchableOpacity>
         ) : null}

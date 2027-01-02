@@ -10705,7 +10705,7 @@ The numbers are those of the pupil's active guardians who have one. A guardian w
 
 Each number given out is in the read log (`GUARDIANS` for the pupil and the guardians, `PEOPLE` for whose number it was), once per reader and person within 15 minutes. A refusal or an answer without a number writes none. The answers are `Cache-Control: no-store`, and neither the web nor the app keeps them.
 
-The web has it on the register of a lesson of today, pupil by pupil, and on *Min mentorsklass*; the app on the register of a lesson of today, by a *Ring hem* button under the pupil's name. The administrator's pupil page shows a guardian's number as a link to call from, no number for an ended guardian, and for a guardian with a protected identity the mark instead of the number. A link is given only where there is no doubt where the number starts and ends: it dials the first run of digits that starts with 0 or + (a dash of any kind counts as a hyphen, a parenthesis after the number as other than (0) is left out), with at least 7 digits and, for a national number, at most 10, for a Swedish one written with +46 or 0046 at most 9 after that; any other text is shown without a link.
+The web has it on the register of a lesson of today, pupil by pupil, and on *Min mentorsklass*; the app on the register of a lesson of today, by a *Ring hem* button under the pupil's name, and on *Min mentorsklass*, reached from a row on Schema; the list is asked for when it is opened. The administrator's pupil page shows a guardian's number as a link to call from, no number for an ended guardian, and for a guardian with a protected identity the mark instead of the number. A link is given only where there is no doubt where the number starts and ends: it dials the first run of digits that starts with 0 or + (a dash of any kind counts as a hyphen, a parenthesis after the number as other than (0) is left out), with at least 7 digits and, for a national number, at most 10, for a Swedish one written with +46 or 0046 at most 9 after that; any other text is shown without a link.
 
 ### 91.2 Order and rollback
 
@@ -10713,13 +10713,12 @@ Apply the migration before merging: the API of the merge calls the function. The
 
 ### 91.3 What is not done
 
-- The app has no list of the mentor class.
 - A teacher who had the pupil yesterday, or has them tomorrow, is given no number unless they are the mentor.
 - The numbers are the ones in the school's register: the SS12000 sync brings none.
 
 ### 91.4 Tests
 
-`src/call-home/call-home.service.spec.ts`, `test/call-home.e2e-spec.ts`, `web/components/call-home/call-home-dialog.test.tsx`, `web/lib/call-home.test.ts`, the register's and *Min mentorsklass*'s page tests, and in the app `mobile/src/services/callHome.test.ts`, `CallHomeSheet.test.tsx` and the register's tests. On a real database: section 810 of `scripts/test/rls-policies.sql` and checks rh1–rh7 of `scripts/test/probe-ringa-hem.ts`.
+`src/call-home/call-home.service.spec.ts`, `test/call-home.e2e-spec.ts`, `web/components/call-home/call-home-dialog.test.tsx`, `web/lib/call-home.test.ts`, the register's and *Min mentorsklass*'s page tests, and in the app `mobile/src/services/callHome.test.ts`, `CallHomeSheet.test.tsx`, `MentorClassScreen.test.tsx`, `ScheduleScreen.test.tsx` (the row) and the register's tests. On a real database: section 810 of `scripts/test/rls-policies.sql` and checks rh1–rh7 of `scripts/test/probe-ringa-hem.ts`.
 
 ## 92. A guardian's no to a consent question
 

@@ -97,6 +97,15 @@ export const en: Messages = {
       NOT_FOUND: 'This lesson is no longer on the schedule.',
     },
   },
+  mentorClass: {
+    title: 'My mentor class',
+    back: 'To the schedule',
+    intro: 'The pupils you are mentor of today.',
+    empty: 'You are not the mentor of any pupil today.',
+    offline: 'The list needs a connection.',
+    loadFailed: 'The pupils could not be loaded.',
+    retry: 'Try again',
+  },
   openLessons: {
     row_one: '{count} lesson is missing attendance',
     row_other: '{count} lessons are missing attendance',
