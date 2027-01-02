@@ -44,7 +44,6 @@ export interface AttendanceReportResult {
   movedAway?: number;
 }
 
-/** The pupils of a lesson whose absence was reported before it. */
 /** One lesson of a pupil's day as the school reads it: what the register holds about the pupil, and whether a report covers it. */
 export interface PupilDayLesson {
   lessonId: string;
@@ -65,6 +64,7 @@ export interface PupilDayResult {
   lessons: PupilDayLesson[];
 }
 
+/** The pupils of a lesson whose absence was reported before it. */
 export interface ReportedAbsencesResult {
   studentIds: string[];
 }
@@ -588,16 +588,6 @@ export class AttendanceService {
   }
 
   /**
-   * A class's attendance over a period: every mark of a pupil whose home
-   * class is the group, on a lesson dated from..to (the administrator's
-   * attendance report; read from PostgREST until Läslogg). At most
-   * GROUP_ATTENDANCE_LIMIT marks, as the direct read was. ATTENDANCE in the
-   * läslogg, naming the pupils whose marks were returned. UNKNOWN is no
-   * mark: it is what a pupil's mark on a lesson they were moved off becomes
-   * (Elevens lektion för dagen), and the reports leave it out as the absence
-   * watch, the minutes and SS12000 do.
-   */
-  /**
    * One pupil's lessons of a day with their marks, for the school: the lessons the family's week shows (childLessonsAmong), and
    * those they have a mark on though the lesson is theirs no longer.
    */
@@ -655,6 +645,16 @@ export class AttendanceService {
     });
   }
 
+  /**
+   * A class's attendance over a period: every mark of a pupil whose home
+   * class is the group, on a lesson dated from..to (the administrator's
+   * attendance report; read from PostgREST until Läslogg). At most
+   * GROUP_ATTENDANCE_LIMIT marks, as the direct read was. ATTENDANCE in the
+   * läslogg, naming the pupils whose marks were returned. UNKNOWN is no
+   * mark: it is what a pupil's mark on a lesson they were moved off becomes
+   * (Elevens lektion för dagen), and the reports leave it out as the absence
+   * watch, the minutes and SS12000 do.
+   */
   async groupRecords(
     groupId: string,
     fromDay: string,
