@@ -16,6 +16,9 @@ export interface OnboardingGuardian {
   firstName: string;
   lastName: string;
   email: string | null;
+  /** Null when there is none, and for a guardian with a protected identity. */
+  phone: string | null;
+  protectedIdentity?: true;
   invitedAt: string | null;
   isActive: boolean;
 }

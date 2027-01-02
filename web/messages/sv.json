@@ -84,6 +84,7 @@
       "CALENDAR_LESSON_COMPLETED": "En lektion som redan är genomförd kan inte ändras.",
       "CALENDAR_LESSON_NOT_CANCELLED": "Bara en inställd lektion kan sättas in igen.",
       "CALENDAR_LESSON_NOT_SCHEDULED": "Bara en lektion som är planerad kan ställas in.",
+      "CALL_HOME_NOT_YOURS": "Du når numren för elever i din mentorsklass och för elever på dina lektioner i dag.",
       "CANCELLATION_NOT_FOUND": "Avbokningen finns inte längre. Ladda om sidan.",
       "CAREER_SHARES_ABOVE_WHOLE": "Förstelärar- och lektorsuppdraget ({first} % och {lecturer} %) kan tillsammans vara högst hela tjänsten.",
       "CHANGE_LESSON_CANNOT_MOVE": "Lektionen går inte längre att flytta: den är inte planerad.",
@@ -787,6 +788,7 @@
     "label": "Huvudmeny",
     "dataProtection": "Dataskydd",
     "myLeave": "Ledighet",
+    "myMentorClass": "Min mentorsklass",
     "calendarFeed": "Min kalenderprenumeration",
     "calendarFeeds": "Kalenderprenumeration",
     "classBook": "Klassbok",
@@ -15639,5 +15641,22 @@
     "sameGuardian": "Har samma vårdnadshavare: {names}.",
     "sibling": "{name}, {className} (vårdnadshavare: {guardians})",
     "reportAlso": "Anmäl även {name}"
+  },
+  "callHome": {
+    "action": "Ring hem",
+    "actionFor": "Ring hem för {name}",
+    "note": "Att numren hämtas antecknas i skolans läslogg.",
+    "ofAge": "Eleven är myndig.",
+    "pupil": "{name} (eleven)",
+    "pupilMissing": "Elevens nummer saknas. Kontakta expeditionen.",
+    "none": "Inget nummer att visa här. Kontakta expeditionen.",
+    "offline": "Numren kräver uppkoppling.",
+    "failed": "Numren kunde inte hämtas",
+    "title": "Min mentorsklass",
+    "subtitle": "Eleverna du är mentor för i dag",
+    "empty": "Du är inte mentor för någon elev i dag.",
+    "listTitle": "Elever",
+    "count": "{count, plural, one {# elev} other {# elever}}",
+    "listFailed": "Eleverna kunde inte hämtas"
   }
 }

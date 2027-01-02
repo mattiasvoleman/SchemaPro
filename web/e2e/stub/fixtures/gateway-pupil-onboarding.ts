@@ -22,6 +22,7 @@ function onboarding(context: GatewayContext): PupilOnboarding | Reply {
       firstName: guardian.firstName,
       lastName: guardian.lastName,
       email: guardian.email,
+      phone: null,
       invitedAt: null,
       isActive: true,
     };

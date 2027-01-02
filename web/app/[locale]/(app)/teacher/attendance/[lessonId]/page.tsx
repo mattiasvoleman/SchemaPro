@@ -3,7 +3,7 @@
 import { Suspense, lazy, use, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
-import { ArrowLeftRight, Check, CheckCheck, Loader2, NotebookPen } from "lucide-react";
+import { ArrowLeftRight, Check, CheckCheck, Loader2, NotebookPen, Phone } from "lucide-react";
 import { Link } from "@/i18n/navigation";
 import {
   isNotOnLesson,
@@ -18,7 +18,8 @@ import {
 import { useLessonMoves } from "@/lib/lesson-moves-queries";
 import { ATTENDANCE_STATUS_VARIANT, type StatusVariant } from "@/lib/status-variants";
 import type { AttendanceStatus } from "@/lib/types";
-import { cn } from "@/lib/utils";
+import type { CalledPupil } from "@/components/call-home/call-home-dialog";
+import { cn, toDateString } from "@/lib/utils";
 import { Page } from "@/components/layout/page";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
@@ -39,6 +40,9 @@ const STATUSES: AttendanceStatus[] = ["PRESENT", "LATE", "ABSENT", "EXCUSED"];
 const LessonMovesSection = lazy(() =>
   import("@/components/lesson-moves/lesson-moves-section").then((module) => ({ default: module.LessonMovesSection })),
 );
+
+/* Ring hem: a pupil's numbers in a dialog, fetched on a press (React.lazy, so that the register does not carry it). */
+const CallHomeDialog = lazy(() => import("@/components/call-home/call-home-dialog"));
 
 /*
  * The chosen status is drawn in its status colour as an edge and a tint, with
@@ -67,6 +71,8 @@ export default function LessonAttendancePage({
   const locale = useLocale();
 
   const tMove = useTranslations("lessonMoves");
+  const tCall = useTranslations("callHome");
+  const [calling, setCalling] = useState<CalledPupil | null>(null);
   const [moving, setMoving] = useState(false);
   // The moves of this lesson, read with the page: the list below and the section's chunk wait for there to be one.
   const lessonMoves = useLessonMoves(lessonId);
@@ -128,6 +134,9 @@ export default function LessonAttendancePage({
     () => subjects?.find((candidate) => candidate.id === lesson?.subjectId),
     [subjects, lesson],
   );
+
+  // Ring hem stands on a lesson of today that is not cancelled. Which pupils the teacher reaches is the gateway's rule.
+  const callable = lesson !== undefined && lesson.status !== "CANCELLED" && lesson.date.slice(0, 10) === toDateString(new Date());
 
   const recordedCount = Object.values(statuses).filter(
     (status) => status !== "UNKNOWN",
@@ -279,6 +288,17 @@ export default function LessonAttendancePage({
                   {reportedAbsent.has(student.id) ? (
                     <Badge variant="warning">{t("reportedAbsent")}</Badge>
                   ) : null}
+                  {callable ? (
+                    <Button
+                      variant="ghost"
+                      className="min-h-11"
+                      aria-label={tCall("actionFor", { name: `${student.firstName} ${student.lastName}` })}
+                      onClick={() => setCalling(student)}
+                    >
+                      <Phone aria-hidden="true" />
+                      {tCall("action")}
+                    </Button>
+                  ) : null}
                 </span>
                 {/* One radio group per pupil, named by the pupil: native
                     radios give the arrow keys, the "1 of 4" and the checked
@@ -319,6 +339,12 @@ export default function LessonAttendancePage({
           })}
         </ul>
       </SectionCard>
+
+      {calling ? (
+        <Suspense fallback={null}>
+          <CallHomeDialog pupil={calling} onClose={() => setCalling(null)} />
+        </Suspense>
+      ) : null}
 
       {moving || hasMoves ? (
         <Suspense fallback={null}>

@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { keepFocus, useAccess, useLeaveGuard } from "@/components/onboarding/access";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { FormField } from "@/components/ui/form-field";
@@ -14,6 +15,7 @@ import { SearchField } from "@/components/ui/search-field";
 import { SectionCard } from "@/components/ui/section-card";
 import { Link } from "@/i18n/navigation";
 import { apiErrorText } from "@/lib/api-error-text";
+import { callable } from "@/lib/call-home";
 import { useRegister, useSaved } from "@/lib/pupil-onboarding-queries";
 import { SECTIONS, type PupilOnboarding } from "@/lib/pupil-onboarding";
 import { useCrudMutations, useGuardianLinkActions } from "@/lib/queries";
@@ -23,6 +25,18 @@ import type { Person } from "@/lib/types";
 const EMPTY = { firstName: "", lastName: "", email: "", phone: "" };
 const SHOWN = 8;
 const fullName = (person: { firstName: string; lastName: string }) => `${person.firstName} ${person.lastName}`;
+
+/** A guardian's number: a link to call from where the text holds one (callable), else the text alone. */
+function GuardianPhone({ phone }: { phone: string }) {
+  const dials = callable(phone);
+  return dials === null ? (
+    <span className="block">{phone}</span>
+  ) : (
+    <a className="block w-fit underline underline-offset-4" href={`tel:${dials}`}>
+      {phone}
+    </a>
+  );
+}
 
 /** The person the address already belongs to, and what can be done with that. */
 type Taken = { person: Person; as: "guardian" | "linked" | "ended" | "other" };
@@ -133,6 +147,8 @@ export function GuardiansSection({ data }: { data: PupilOnboarding }) {
                   {guardian.email ?? t("noAddress")}
                   {guardian.isActive ? null : ` · ${t("ended")}`}
                 </span>
+                {guardian.phone ? <GuardianPhone phone={guardian.phone} /> : null}
+                {guardian.protectedIdentity ? <Badge variant="warning">{t("protected")}</Badge> : null}
               </span>
               {writes("PERSONAL") ? (
                 <Button

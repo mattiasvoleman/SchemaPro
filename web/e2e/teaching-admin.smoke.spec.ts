@@ -36,19 +36,20 @@ async function groupsOf(page: Page): Promise<string[]> {
   );
 }
 
-test("the administrator who teaches has the group Min undervisning second, with the seven pages of her own", async ({ page, baseURL }) => {
+test("the administrator who teaches has the group Min undervisning second, with the eight pages of her own", async ({ page, baseURL }) => {
   await open(page, TEACHING_ADMIN, baseURL!);
   const groups = await groupsOf(page);
   expect(groups[0], "the unlabelled group with Översikt is first").toBe("");
   expect(groups[1], "and the group is second").toBe("Min undervisning");
 
   const group = menuOf(page).getByRole("list", { name: "Min undervisning" });
-  await expect(group.getByRole("link")).toHaveText(["Mitt schema", "Larm", "Närvaro", "Min tjänst", "Min frånvaro", "Ledighet", "Min rapportering"]);
+  await expect(group.getByRole("link")).toHaveText(["Mitt schema", "Larm", "Närvaro", "Min mentorsklass", "Min tjänst", "Min frånvaro", "Ledighet", "Min rapportering"]);
   const hrefs = await group.getByRole("link").evaluateAll((links) => links.map((link) => link.getAttribute("href")));
   expect(hrefs).toEqual([
     "/sv/teacher",
     "/sv/teacher/crisis",
     "/sv/teacher/attendance",
+    "/sv/teacher/mentorsklass",
     "/sv/teacher/tjanst",
     "/sv/teacher/franvaro",
     "/sv/teacher/ledighet",
