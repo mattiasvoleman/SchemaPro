@@ -1,9 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { recordRead } from '../access-log/access-log';
-import { requireUserId } from '../common/utils/request-context';
-import { parseDateString } from '../common/utils/time';
+import { STUDENT_NOT_FOUND } from '../common/problems';
+import { requireSchoolId, requireUserId } from '../common/utils/request-context';
+import { parseDateString, todayInZone } from '../common/utils/time';
 import { PrismaService } from '../database/prisma.service';
 import { CLASS_WITH_YEAR, classLabel } from '../users/placement';
 import { markedIds } from '../users/person-protections';
@@ -151,6 +152,14 @@ function clock(value: Date | null): string | null {
   return `${pad(value.getUTCHours())}:${pad(value.getUTCMinutes())}:${pad(value.getUTCSeconds())}`;
 }
 
+export interface DeskPupilView {
+  /** The pupil asked about is of age: the box says so, and no sibling is suggested. */
+  ofAge: boolean;
+  siblings: Array<{ id: string; firstName: string; lastName: string; className: string | null }>;
+}
+
+const SWEDISH = new Intl.Collator('sv');
+
 /**
  * The family's reads (Läslogg): a guardian's children, absence reports, and
  * an administrator's view of a pupil's guardians. The leave requests are
@@ -264,6 +273,62 @@ export class FamilyReadsService {
         await recordRead(tx, 'GUARDIANS', [query.studentId, ...links.map((link) => link.guardianId)], user.channel);
       }
       return links;
+    });
+  }
+
+  /**
+   * GET /api/v1/guardian-links/siblings?studentId: what the school's box for an absence report asks about the pupil it is
+   * about. Whether they are of age, and who else is a pupil here with one of their guardians, so that the call can be
+   * taken for them too. A pupil of age has no suggestions and is none, and one with a protected identity is never named.
+   */
+  async siblings(query: GuardianLinksQueryDto, user: AuthenticatedUser): Promise<DeskPupilView> {
+    const schoolId = requireSchoolId(user);
+    return this.prisma.withRls(user, async (tx) => {
+      const pupil = await tx.user.findFirst({
+        where: { id: query.studentId, schoolId, role: 'STUDENT', isActive: true },
+        select: { adultDate: { select: { adultFrom: true } } },
+      });
+      if (!pupil) throw new NotFoundException({ message: 'Student not found.', code: STUDENT_NOT_FOUND });
+      // The day is Sweden's, as app.pupil_is_of_age counts it.
+      const today = todayInZone('Europe/Stockholm').getTime();
+      const ofAge = (dates: { adultFrom: Date } | null) => dates !== null && dates.adultFrom.getTime() <= today;
+      if (ofAge(pupil.adultDate)) return { ofAge: true, siblings: [] };
+
+      const own = await tx.guardianStudent.findMany({
+        where: { schoolId, studentId: query.studentId, guardian: { isActive: true } },
+        select: { guardianId: true },
+      });
+      const guardianIds = own.map((link) => link.guardianId);
+      if (guardianIds.length === 0) return { ofAge: false, siblings: [] };
+      const shared = await tx.guardianStudent.findMany({
+        where: { schoolId, guardianId: { in: guardianIds }, studentId: { not: query.studentId }, student: { isActive: true, role: 'STUDENT' } },
+        select: {
+          guardianId: true,
+          student: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              adultDate: { select: { adultFrom: true } },
+              studentGroup: { select: { ...CLASS_WITH_YEAR, kind: true } },
+            },
+          },
+        },
+      });
+      const marked = shared.length > 0 ? await markedIds(tx, schoolId) : new Set<string>();
+      const named = shared.filter((link) => !ofAge(link.student.adultDate) && !marked.has(link.student.id));
+      const siblings = [...new Map(named.map((link) => [link.student.id, link.student])).values()]
+        .map(({ id, firstName, lastName, studentGroup }) => ({
+          id,
+          firstName,
+          lastName,
+          className: studentGroup?.kind === 'CLASS' ? classLabel(studentGroup, new Date()) : null,
+        }))
+        .sort((a, b) => SWEDISH.compare(a.firstName, b.firstName) || SWEDISH.compare(a.lastName, b.lastName) || SWEDISH.compare(a.id, b.id));
+      if (siblings.length > 0) {
+        await recordRead(tx, 'GUARDIANS', [query.studentId, ...siblings.map((sibling) => sibling.id), ...named.map((link) => link.guardianId)], user.channel);
+      }
+      return { ofAge: false, siblings };
     });
   }
 

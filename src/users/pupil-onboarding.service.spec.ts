@@ -76,6 +76,7 @@ function setup(stand: Stand = {}) {
   tx['consentList']!['findMany']!.mockResolvedValue(stand.lists ?? []);
   tx['consentEntry']!['findMany']!.mockResolvedValue(stand.entries ?? []);
   tx['consentAsk']!['findMany']!.mockResolvedValue(stand.asks ?? []);
+  tx['personProtection']!['findMany']!.mockResolvedValue([]);
   tx.$queryRaw = jest.fn(async () => stand.status ?? []);
   return { tx, service };
 }
@@ -104,6 +105,14 @@ describe('PupilOnboardingService.read', () => {
     expect(tx['user']!['findMany']).not.toHaveBeenCalled();
     expect(tx['studentGroup']!['findFirst']).not.toHaveBeenCalled();
     expect(tx['consentEntry']!['findMany']).not.toHaveBeenCalled();
+  });
+
+  it('says that a pupil has a protected identity, asked of that pupil alone, and says nothing where they have none', async () => {
+    const { tx, service } = setup();
+    await expect(service.read(PUPIL, admin)).resolves.not.toHaveProperty('pupil.protectedIdentity');
+    tx['personProtection']!['findMany']!.mockResolvedValue([{ userId: PUPIL }]);
+    await expect(service.read(PUPIL, admin)).resolves.toHaveProperty('pupil.protectedIdentity', true);
+    expect(tx['personProtection']!['findMany']).toHaveBeenLastCalledWith({ where: { schoolId: 'school-1', userId: PUPIL }, select: { userId: true } });
   });
 
   it('asks the database for a pupil of the school, and answers 404 for anybody else', async () => {
