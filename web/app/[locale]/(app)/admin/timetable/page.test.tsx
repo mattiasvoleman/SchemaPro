@@ -6207,6 +6207,10 @@ describe("the proposal of Lägg det som går on the boards of a view (E7a)", () 
 });
 
 describe("Ta in of Lägg det som går and the page's own undo history (E7a)", () => {
+  // The dialog is fetched when its button is pressed. The test waits a second for what is in it, and must not also wait for the files behind it to be transformed.
+  beforeAll(async () => {
+    await import("@/components/schedule/fill-dialog");
+  });
   it("forgets the history once the lessons are written, as after a swap or the room optimisation: a step that holds a laid lesson as it stood would put it back with no word of it", async () => {
     blockApi.tray.mockResolvedValue({ academicYearId: "y-1", bricks: [], tally: { lessons: 10, laid: 8, placedByRow: 0, left: 2 }, groups: [{ studentGroupId: "g-51", left: 2 }] });
     blockApi.post.mockImplementation(async (path: string) =>

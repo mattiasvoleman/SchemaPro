@@ -19,6 +19,7 @@ import { SectionCard } from "@/components/ui/section-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DayTable } from "./day-table";
+import { MenuCard } from "./menu-card";
 import { SettingsCard } from "./settings-card";
 import { WeekTable } from "./week-table";
 
@@ -230,6 +231,8 @@ export default function MealsPage() {
           </Notice>
         </>
       )}
+
+      <MenuCard />
 
       <SettingsCard />
     </Page>

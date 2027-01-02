@@ -40,6 +40,9 @@ vi.mock("@/lib/meal-counts-queries", async (importOriginal) => ({ ...(await impo
 const profile = vi.hoisted(() => ({ readOnly: false }));
 vi.mock("@/components/profile-context", () => ({ useReadOnly: () => profile.readOnly }));
 
+// The school's menu card has its own file and its own test (menu-card.test.tsx).
+vi.mock("./menu-card", () => ({ MenuCard: () => null }));
+
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 // The page draws on every click, and a host running a dozen sessions takes seconds over a test that steps through days.
