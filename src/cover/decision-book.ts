@@ -13,6 +13,8 @@ export interface DecisionBook {
   write(args: Parameters<typeof writeDecision>[1]): { absenceId: string; calendarLessonId: string };
   /** The vikarie of a decision changed and nothing else. Answers the pair it wrote. */
   retarget(decisionId: string, substituteId: string): { absenceId: string; calendarLessonId: string };
+  /** The decision taken away (Ångra). */
+  remove(decisionId: string): void;
   flush(tx: PrismaClient): Promise<void>;
 }
 
@@ -34,6 +36,8 @@ export function decisionBook(schoolId: string, rows: readonly DecisionRow[]): De
     return new Date(at);
   };
 
+  const removed = new Set<string>();
+
   const byId = (id: string): DecisionState => {
     const row = decisions.find((candidate) => candidate.id === id);
     if (!row) throw new Error('A write of many decisions writes the decisions it has read.');
@@ -44,7 +48,7 @@ export function decisionBook(schoolId: string, rows: readonly DecisionRow[]): De
     on: (lessonIds) => {
       const wanted = new Set(lessonIds);
       return decisions
-        .filter((row) => wanted.has(row.calendarLessonId))
+        .filter((row) => wanted.has(row.calendarLessonId) && !removed.has(row.id))
         .sort((a, b) => a.decidedAt.getTime() - b.decidedAt.getTime() || (a.id < b.id ? -1 : 1))
         .map((row) => ({ ...row, removedTeachers: [...row.removedTeachers] }));
     },
@@ -80,6 +84,9 @@ export function decisionBook(schoolId: string, rows: readonly DecisionRow[]): De
       row.substituteId = substituteId;
       row.write ??= 'RETARGETED';
       return { absenceId: row.absenceId, calendarLessonId: row.calendarLessonId };
+    },
+    remove: (decisionId) => {
+      removed.add(byId(decisionId).id);
     },
     flush: async (tx) => {
       // Rows in the order of their lesson and then their pair, so that the key locks of the inserts are taken in the same order each time.
@@ -124,6 +131,11 @@ export function decisionBook(schoolId: string, rows: readonly DecisionRow[]): De
             FROM unnest(${retargeted.map((row) => row.id)}::uuid[], ${retargeted.map((row) => row.substituteId)}::uuid[]) AS v("id", "substituteId")
            WHERE c."id" = v."id"`;
         if (count !== retargeted.length) throw gone();
+      }
+      // Last, as one undo: the vikarie of the other decisions is set again before this one goes.
+      if (removed.size > 0) {
+        const { count } = await tx.teacherAbsenceCover.deleteMany({ where: { id: { in: [...removed].sort() } } });
+        if (count !== removed.size) throw gone();
       }
     },
   };

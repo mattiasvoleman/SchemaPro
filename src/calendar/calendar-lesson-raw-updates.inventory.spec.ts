@@ -31,6 +31,7 @@ const SITES: Record<string, number> = {
   'src/calendar/propagate-template.ts': 3, // the rows' new places, 'update' and 'publish' (writeRows), and the rows a move leaves on their days (writeStayed)
   'src/calendar/restore-calendar.ts': 1, // a restore of a version moves the rows (moveRows)
   'src/calendar/restore-halves.ts': 2, // a restore that puts the halves together again gives the second half's dates back to the first, also halves that differ, by the band (E6-2b)
+  'src/cover/undo-store.ts': 1, // a bulk Ångra gives the notes of its lessons back, each its own
   'src/publication/draft-discard.ts': 1, // a discarded draft gives a deleted lesson its published rows back (Kasta utkast)
   'src/publication/draft-publish.ts': 2, // the publication relinks an adopted row to its lesson, and gives it the room that lesson has (adoptedRowsFollowTheirLesson)
   'src/publication/held-passes.ts': 5, // what a pass keeps of its lesson's teachers: written as it stops following it, moved with a write of its teachers, taken off as it follows again, and emptied of a person who is deleted

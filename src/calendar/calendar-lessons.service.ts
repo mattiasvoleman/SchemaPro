@@ -421,10 +421,16 @@ export class CalendarLessonsService {
    * The reinstatement itself, in the caller's transaction (see cancelInTransaction), which holds the lesson's row. It takes the day's lock: the lesson takes its hour and room
    * again, so a move or a room change on that day is judged before it or with it. The caller lets the pass follow its lesson (followReleasedPasses).
    */
-  async reinstateInTransaction(tx: PrismaClient, lesson: LessonForAction): Promise<LessonActionResult> {
+  async reinstateInTransaction(
+    tx: PrismaClient,
+    lesson: LessonForAction,
+    /** The lesson's change is kept and written by the caller, who holds the day's lock (the board's bulk Ångra). */
+    write?: (id: string) => Promise<LessonActionResult>,
+  ): Promise<LessonActionResult> {
     if (lesson.status !== 'CANCELLED') {
       throw new BadRequestException({ message: 'Only cancelled lessons can be reinstated.', code: CALENDAR_LESSON_NOT_CANCELLED });
     }
+    if (write) return write(lesson.id);
     await lockDayMoves(tx, lesson.schoolId, asDay(lesson.date));
     return tx.calendarLesson.update({
       where: { id: lesson.id },
