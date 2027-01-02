@@ -72,13 +72,24 @@ jest.mock('../../services/registerPrefill', () => ({ fetchPrefill: jest.fn() }))
 import { AttendanceScreen } from './AttendanceScreen';
 import { fetchPrefill, type Prefill } from '../../services/registerPrefill';
 import { translatorFor } from '../../i18n';
+import type { AttendanceStatus } from '../../types';
 
 const sv = translatorFor('sv');
 const prefill = jest.mocked(fetchPrefill);
 const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
 const listen = jest.spyOn(BackHandler, 'addEventListener');
 
-const answer = (reported: string[], fill: string[], unread = false): Prefill => ({ reported: new Set(reported), fill, unread });
+const answer = (reported: string[], fill: string[], unread = false): Prefill => ({
+  reported: new Set(reported),
+  fill,
+  stored: new Map(),
+  storedUnread: false,
+  unread,
+});
+/** A register that already holds these marks. */
+const holding = (stored: Record<string, AttendanceStatus>): Prefill => ({ ...answer([], []), stored: new Map(Object.entries(stored)) });
+/** The saved marks could not be read. */
+const unread: Prefill = { ...answer([], [], true), storedUnread: true };
 
 type Tree = TestRenderer.ReactTestRenderer;
 let tree: Tree | null = null;
@@ -106,7 +117,7 @@ const chosen = (): string[] =>
     .map((n) => n.props.accessibilityLabel as string)
     .sort();
 
-const mark = (name: string, status: 'present' | 'excused') => sv('attendance.markA11y', { name, status: sv(`attendance.statusName.${status}`) });
+const mark = (name: string, status: AttendanceStatus) => sv('attendance.markA11y', { name, status: sv(`attendance.statusName.${status}`) });
 
 const hasWords = (words: string): boolean =>
   tree!.root.findAll((n) => (n.type as unknown) === 'Text' && [n.props.children].flat(Infinity).join('') === words).length > 0;
@@ -202,15 +213,98 @@ describe('what the app fills in follows the latest answer', () => {
     expect(chosen()).toEqual([mark('Ada Andersson', 'excused')]);
   });
 
-  it('shows nothing marked once a wholly filled register is saved', async () => {
+  it('shows a wholly filled register as saved once it is, with nothing left to send', async () => {
     prefill.mockResolvedValue(answer(['s1'], ['s1']));
     mockLesson = lessonOf('a', ['s1']);
     await render();
 
     await save();
+    await save();
 
     expect(mockEnqueue.mock.calls).toEqual([['a', 's1', 'excused', 'u1']]);
-    expect(chosen()).toEqual([]);
+    expect(chosen()).toEqual([mark('Ada Andersson', 'excused')]);
+    expect(labelled(sv('attendance.submitA11y')).props.disabled).toBe(true);
+  });
+});
+
+describe('the marks already saved', () => {
+  const disabled = (): boolean => labelled(sv('attendance.submitA11y')).props.disabled as boolean;
+
+  it('stand filled in, and only the one the teacher changes is sent', async () => {
+    prefill.mockResolvedValue(holding({ s1: 'late', s2: 'present' }));
+    await render();
+
+    expect(chosen()).toEqual([mark('Ada Andersson', 'late'), mark('Bo Berg', 'present')]);
+    expect(hasWords(sv('attendance.storedKept'))).toBe(true);
+    expect(hasWords(sv('attendance.recorded', { done: 2, total: 2 }))).toBe(true);
+    expect(disabled()).toBe(true);
+
+    await press(mark('Bo Berg', 'excused'));
+    expect(disabled()).toBe(false);
+    await save();
+
+    expect(mockEnqueue.mock.calls).toEqual([['a', 's2', 'excused', 'u1']]);
+    expect(chosen()).toEqual([mark('Ada Andersson', 'late'), mark('Bo Berg', 'excused')]);
+    expect(disabled()).toBe(true);
+  });
+
+  it('are not sent again by a tap on the one a pupil already has', async () => {
+    prefill.mockResolvedValue(holding({ s1: 'late', s2: 'present' }));
+    await render();
+
+    await press(mark('Ada Andersson', 'late'));
+    await save();
+
+    expect(disabled()).toBe(true);
+    expect(mockEnqueue).not.toHaveBeenCalled();
+    expect(alert).not.toHaveBeenCalled();
+  });
+
+  it('wants the rest of a partly saved register of today’s lesson marked, and sends just those', async () => {
+    prefill.mockResolvedValue(holding({ s1: 'late' }));
+    mockLesson = lessonOf('a', ['s1', 's2'], new Date().toISOString());
+    await render();
+    await save();
+    expect(alert.mock.calls.map((call) => call[0])).toEqual([sv('attendance.incompleteTitle')]);
+
+    await press(mark('Bo Berg', 'present'));
+    await save();
+
+    expect(mockEnqueue.mock.calls).toEqual([['a', 's2', 'present', 'u1']]);
+  });
+
+  it('are said to be unread where they are, without locking the register: the teacher is asked and sends what they marked', async () => {
+    prefill.mockResolvedValue(unread);
+    mockLesson = lessonOf('a', ['s1', 's2'], new Date().toISOString());
+    await render();
+    expect(hasWords(sv('attendance.storedUnread'))).toBe(true);
+    expect(hasWords(sv('attendance.storedKept'))).toBe(false);
+
+    await press(mark('Ada Andersson', 'present'));
+    expect(disabled()).toBe(false);
+    await save();
+
+    expect(alert.mock.calls.at(-1)![1]).toBe(sv('attendance.unmarkedUnreadBody', { count: 1 }));
+    expect(mockEnqueue).not.toHaveBeenCalled();
+
+    const anyway = (alert.mock.calls.at(-1)![2] as { text: string; onPress?: () => void }[])[1]!;
+    await act(async () => anyway.onPress!());
+    await settle();
+
+    expect(mockEnqueue.mock.calls).toEqual([['a', 's1', 'present', 'u1']]);
+  });
+
+  it('are read anew at the next opening, over what this screen saved before it', async () => {
+    prefill.mockResolvedValueOnce(answer([], [])).mockResolvedValue(holding({ s1: 'late' }));
+    mockLesson = lessonOf('a', ['s1']);
+    await render();
+    await press(mark('Ada Andersson', 'present'));
+    await save();
+    expect(chosen()).toEqual([mark('Ada Andersson', 'present')]);
+
+    await open(lessonOf('a', ['s1']));
+
+    expect(chosen()).toEqual([mark('Ada Andersson', 'late')]);
   });
 });
 
