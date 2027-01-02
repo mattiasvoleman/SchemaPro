@@ -14,7 +14,7 @@
  * screen reader is told. Under TZ=UTC, so the instants read as written.
  */
 import React from 'react';
-import { AccessibilityInfo, AppState, Platform, RefreshControl } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, Platform, RefreshControl } from 'react-native';
 import TestRenderer, { act } from 'react-test-renderer';
 import { translatorFor } from '../../i18n';
 import type { AckMine, AckPage, ConfirmOutcome } from '../../services/acknowledgements';
@@ -43,13 +43,14 @@ jest.mock('../../services/acknowledgements', () => ({
   ...jest.requireActual('../../services/acknowledgements'),
   fetchMyAcks: jest.fn(),
   confirmAck: jest.fn(),
+  answerAck: jest.fn(),
 }));
 jest.mock('../../services/coverRequests', () => ({
   ...jest.requireActual('../../services/coverRequests'),
   loadProblem: jest.fn(),
 }));
 
-import { confirmAck, fetchMyAcks } from '../../services/acknowledgements';
+import { answerAck, confirmAck, fetchMyAcks } from '../../services/acknowledgements';
 import { loadProblem } from '../../services/coverRequests';
 import { AcknowledgementsScreen } from './AcknowledgementsScreen';
 
@@ -68,6 +69,10 @@ const ack = (id: string, over: Partial<AckMine> = {}): AckMine => ({
   createdAt: '2026-10-13T07:00:00.000Z',
   children: [{ id: 'c-1', name: 'Alva Elev' }],
   ackedAt: null,
+  consent: false,
+  answer: null,
+  answeredAt: null,
+  closed: false,
   ...over,
 });
 
@@ -166,6 +171,10 @@ beforeEach(() => {
   mockFocusEffect = null;
   read([]);
   jest.mocked(confirmAck).mockResolvedValue(confirmed());
+  jest.mocked(answerAck).mockImplementation(async (_id, yes) =>
+    yes ? confirmed() : { kind: 'DECLINED', declinedAt: '2026-10-13T08:00:00.000Z' },
+  );
+  jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
   jest.mocked(loadProblem).mockResolvedValue('FAILED');
 });
 
@@ -692,7 +701,7 @@ describe('AcknowledgementsScreen', () => {
       tree = await render();
       jest.mocked(confirmAck).mockResolvedValueOnce({ kind: 'OFFLINE' });
       await press(touchable(tree, BUTTON));
-      expect(hasText(tree, 'Det gick inte att bekräfta. Kontrollera nätet och försök igen.')).toBe(true);
+      expect(hasText(tree, 'Bekräftelsen skickades inte. Kontrollera nätet och försök igen.')).toBe(true);
       expect(touchable(tree, BUTTON).props.disabled).toBe(false);
       expect(touchable(tree, BUTTON).props.accessibilityState).toEqual({ disabled: false, busy: false });
       expect(fetchMyAcks).toHaveBeenCalledTimes(1);
@@ -700,7 +709,7 @@ describe('AcknowledgementsScreen', () => {
       await press(touchable(tree, BUTTON));
       expect(confirmAck).toHaveBeenCalledTimes(2);
       expect(hasText(tree, 'Bekräftat tis 13 okt 08:00')).toBe(true);
-      expect(hasText(tree, 'Det gick inte att bekräfta. Kontrollera nätet och försök igen.')).toBe(false);
+      expect(hasText(tree, 'Bekräftelsen skickades inte. Kontrollera nätet och försök igen.')).toBe(false);
     });
 
     it('says a failure, and lets the person try again', async () => {
@@ -802,15 +811,17 @@ describe('AcknowledgementsScreen', () => {
       expect(liveRegionAround(line)).toBe(region);
     });
 
-    it('announces a confirmation on iOS, which has no live regions, and only a confirmation', async () => {
+    it('announces on iOS, which has no live regions, what became of a press: the confirmation, or the note the card shows', async () => {
       read([ack('a1')]);
       tree = await render();
       jest.mocked(confirmAck).mockResolvedValueOnce({ kind: 'OFFLINE' });
       await press(touchable(tree, BUTTON));
-      expect(AccessibilityInfo.announceForAccessibility).not.toHaveBeenCalled();
+      expect(jest.mocked(AccessibilityInfo.announceForAccessibility).mock.calls).toEqual([[sv('acks.offline')]]);
       await press(touchable(tree, BUTTON));
-      expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledTimes(1);
-      expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith('Du har bekräftat meddelandet Utflykten är på torsdag');
+      expect(jest.mocked(AccessibilityInfo.announceForAccessibility).mock.calls).toEqual([
+        [sv('acks.offline')],
+        ['Du har bekräftat meddelandet Utflykten är på torsdag'],
+      ]);
     });
 
     it('does not announce on Android as well: the live region says it, and saying it twice would be noise', async () => {
@@ -818,6 +829,8 @@ describe('AcknowledgementsScreen', () => {
       try {
         read([ack('a1')]);
         tree = await render();
+        jest.mocked(confirmAck).mockResolvedValueOnce({ kind: 'OFFLINE' });
+        await press(touchable(tree, BUTTON));
         await press(touchable(tree, BUTTON));
         expect(hasText(tree, 'Bekräftat tis 13 okt 08:00')).toBe(true);
         expect(AccessibilityInfo.announceForAccessibility).not.toHaveBeenCalled();
@@ -833,6 +846,355 @@ describe('AcknowledgementsScreen', () => {
       await press(touchable(tree, BUTTON));
       const note = tree.root.find((n) => isHostOf(n, 'Text') && textOf(n) === sv('acks.offline'));
       expect(liveRegionAround(note)).not.toBeNull();
+    });
+  });
+
+  describe('a question about a consent', () => {
+    const YES = 'Jag samtycker';
+    const NO = 'Jag samtycker inte';
+    const CHANGE = 'Ändra svaret';
+    const question = (over: Partial<AckMine> = {}): AckMine =>
+      ack('q1', { title: 'Foton på webbplatsen', rule: 'ALL', consent: true, ...over });
+    const said = (answer: 'YES' | 'NO', over: Partial<AckMine> = {}): AckMine =>
+      question({ answer, answeredAt: '2026-10-13T08:00:00.000Z', ackedAt: answer === 'YES' ? '2026-10-13T08:00:00.000Z' : null, ...over });
+    /** The buttons of the last question asked, by their words. */
+    const asked = (): { text: string; style?: string; onPress?: () => void }[] =>
+      jest.mocked(Alert.alert).mock.calls.at(-1)![2] as { text: string; style?: string; onPress?: () => void }[];
+
+    it('asks for a yes or a no and no confirmation, and says that all guardians are asked to answer', async () => {
+      read([question()]);
+      tree = await render();
+      expect(touchables(tree, YES)).toHaveLength(1);
+      expect(touchables(tree, NO)).toHaveLength(1);
+      expect(hasText(tree, BUTTON)).toBe(false);
+      expect(hasText(tree, 'Skolan ber alla vårdnadshavare svara')).toBe(true);
+      expect(hasText(tree, '1 meddelande väntar på dig')).toBe(true);
+      expect(touchable(tree, YES).props.accessibilityLabel).toBe('Jag samtycker: Foton på webbplatsen');
+      expect(touchable(tree, NO).props.accessibilityLabel).toBe('Jag samtycker inte: Foton på webbplatsen');
+    });
+
+    it('sends a yes as an answer that changes nothing, and shows it with the way to change it', async () => {
+      read([question()]);
+      tree = await render();
+      await press(touchable(tree, YES));
+      expect(answerAck).toHaveBeenCalledWith('q1', true, false);
+      expect(confirmAck).not.toHaveBeenCalled();
+      expect(hasText(tree, 'Du samtycker, svarat tis 13 okt 08:00')).toBe(true);
+      expect(touchables(tree, CHANGE)).toHaveLength(1);
+      expect(hasText(tree, NO)).toBe(false);
+      expect(hasText(tree, 'Inget meddelande väntar på dig')).toBe(true);
+      expect(fetchMyAcks).toHaveBeenCalledTimes(1);
+      expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith('Ditt svar är sparat: Foton på webbplatsen');
+    });
+
+    it('sends a no, shows it, and waits for nothing more', async () => {
+      read([question()]);
+      tree = await render();
+      await press(touchable(tree, NO));
+      expect(answerAck).toHaveBeenCalledWith('q1', false, false);
+      expect(hasText(tree, 'Du samtycker inte, svarat tis 13 okt 08:00')).toBe(true);
+      expect(touchables(tree, CHANGE)).toHaveLength(1);
+      expect(hasText(tree, 'Inget meddelande väntar på dig')).toBe(true);
+    });
+
+    it('closes both buttons while the answer is in the air, and spins on the one pressed', async () => {
+      read([question()]);
+      tree = await render();
+      const pending = deferred<ConfirmOutcome>();
+      jest.mocked(answerAck).mockReturnValueOnce(pending.promise);
+      const [yes, no] = buttons(tree);
+      await press(no!);
+      expect(yes!.props.disabled).toBe(true);
+      expect(yes!.props.accessibilityState).toEqual({ disabled: true, busy: false });
+      expect(no!.props.accessibilityState).toEqual({ disabled: true, busy: true });
+      await press(yes!);
+      expect(answerAck).toHaveBeenCalledTimes(1);
+      await act(async () => pending.resolve({ kind: 'DECLINED', declinedAt: '2026-10-13T08:00:00.000Z' }));
+      await settle();
+      expect(hasText(tree, 'Du samtycker inte, svarat tis 13 okt 08:00')).toBe(true);
+    });
+
+    it('asks before a yes becomes a no, and sends it only on the answer', async () => {
+      read([said('YES')]);
+      tree = await render();
+      await press(touchable(tree, CHANGE));
+      expect(Alert.alert).toHaveBeenLastCalledWith('Ändra svaret till nej?', 'Då har du inte längre gett ditt samtycke. Skolan får veta det.', expect.any(Array));
+      expect(asked().map((button) => [button.text, button.style])).toEqual([
+        ['Avbryt', 'cancel'],
+        [NO, 'destructive'],
+      ]);
+      expect(answerAck).not.toHaveBeenCalled();
+      await act(async () => asked()[1]!.onPress!());
+      await settle();
+      expect(answerAck).toHaveBeenCalledWith('q1', false, false);
+      expect(hasText(tree, 'Du samtycker inte, svarat tis 13 okt 08:00')).toBe(true);
+    });
+
+    it('asks before a no becomes a yes, and says that the yes takes it back', async () => {
+      read([said('NO')]);
+      tree = await render();
+      await press(touchable(tree, CHANGE));
+      expect(Alert.alert).toHaveBeenLastCalledWith('Ändra svaret till ja?', 'Då ger du ditt samtycke.', expect.any(Array));
+      expect(asked().map((button) => [button.text, button.style])).toEqual([
+        ['Avbryt', 'cancel'],
+        [YES, 'default'],
+      ]);
+      await act(async () => asked()[1]!.onPress!());
+      await settle();
+      expect(answerAck).toHaveBeenCalledWith('q1', true, true);
+      expect(hasText(tree, 'Du samtycker, svarat tis 13 okt 08:00')).toBe(true);
+    });
+
+    it.each([
+      ['a yes', said('YES', { closed: true }), 'Du samtycker, svarat tis 13 okt 08:00', 'Frågan är avslutad. Kontakta skolan om du vill ta tillbaka ditt samtycke.'],
+      ['a no', said('NO', { closed: true }), 'Du samtycker inte, svarat tis 13 okt 08:00', 'Frågan är avslutad. Kontakta skolan om du vill ändra något.'],
+      ['nothing', question({ closed: true }), 'Du har inte svarat.', 'Frågan är avslutad. Kontakta skolan om du vill ändra något.'],
+    ])('shows an ended question that was answered with %s, and takes no other', async (_name, row, what, how) => {
+      read([row]);
+      tree = await render();
+      expect(hasText(tree, what)).toBe(true);
+      expect(hasText(tree, how)).toBe(true);
+      expect(buttons(tree)).toHaveLength(0);
+      expect(hasText(tree, 'Inget meddelande väntar på dig')).toBe(true);
+    });
+
+    it('lets a read that began after the answer have the last word', async () => {
+      read([question()]);
+      tree = await render();
+      await press(touchable(tree, YES));
+      // Another device has said no since.
+      read([said('NO', { answeredAt: '2026-10-13T09:00:00.000Z' })]);
+      await act(async () => {
+        tree!.root.findByType(RefreshControl).props.onRefresh();
+      });
+      await settle();
+      expect(hasText(tree, 'Du samtycker inte, svarat tis 13 okt 09:00')).toBe(true);
+    });
+
+    it('is not undone by a read that was already on its way', async () => {
+      read([question()]);
+      tree = await render();
+      const slow = deferred<AckPage<AckMine>>();
+      jest.mocked(fetchMyAcks).mockReturnValueOnce(slow.promise);
+      await act(async () => {
+        tree!.root.findByType(RefreshControl).props.onRefresh();
+      });
+      await press(touchable(tree, NO));
+      await act(async () => slow.resolve(page([question()])));
+      await settle();
+      expect(hasText(tree, 'Du samtycker inte, svarat tis 13 okt 08:00')).toBe(true);
+    });
+
+    it('says that the question has moved on, reads the list again and shows it as it is', async () => {
+      read([question()]);
+      tree = await render();
+      jest.mocked(answerAck).mockResolvedValueOnce({ kind: 'MOVED' });
+      read([question({ closed: true })]);
+      await press(touchable(tree, YES));
+      expect(fetchMyAcks).toHaveBeenCalledTimes(2);
+      expect(hasText(tree, 'Frågan har avslutats eller fått ett annat svar. Det du tryckte på sparades inte.')).toBe(true);
+      expect(hasText(tree, 'Du har inte svarat.')).toBe(true);
+      expect(jest.mocked(AccessibilityInfo.announceForAccessibility).mock.calls).toEqual([
+        ['Frågan har avslutats eller fått ett annat svar. Det du tryckte på sparades inte.'],
+      ]);
+    });
+
+    it('gives the two buttons when a confirmation is refused because the message asks for a consent', async () => {
+      read([ack('q1')]);
+      tree = await render();
+      jest.mocked(confirmAck).mockResolvedValueOnce({ kind: 'ASKS_CONSENT' });
+      read([question()]);
+      await press(touchable(tree, BUTTON));
+      expect(hasText(tree, BUTTON)).toBe(false);
+      expect(touchables(tree, YES)).toHaveLength(1);
+      expect(hasText(tree, 'Det här är en fråga om samtycke. Svara Jag samtycker eller Jag samtycker inte.')).toBe(true);
+    });
+
+    it('says an answer that did not go through in its own words, on the card, and keeps the buttons', async () => {
+      read([question()]);
+      tree = await render();
+      jest.mocked(answerAck).mockResolvedValueOnce({ kind: 'OFFLINE' });
+      await press(touchable(tree, YES));
+      expect(hasText(tree, 'Svaret skickades inte. Kontrollera nätet och försök igen.')).toBe(true);
+      expect(touchable(tree, YES).props.disabled).toBe(false);
+      expect(touchable(tree, NO).props.disabled).toBe(false);
+    });
+
+    describe('a press that got no answer', () => {
+      const LOST = 'Vi vet inte om svaret kom fram. Kortet visar det som är sparat nu. Försök igen om det inte stämmer.';
+      const UNREAD = 'Vi vet inte om svaret kom fram. Öppna sidan igen när nätet fungerar.';
+      const noAnswer = () => jest.mocked(answerAck).mockResolvedValueOnce({ kind: 'UNANSWERED' });
+
+      it('counts as saved what the message read again shows, and says so', async () => {
+        read([question()]);
+        tree = await render();
+        noAnswer();
+        read([said('YES')]);
+        await press(touchable(tree, YES));
+        expect(fetchMyAcks).toHaveBeenCalledTimes(2);
+        expect(fetchMyAcks).toHaveBeenLastCalledWith({});
+        expect(hasText(tree, 'Du samtycker, svarat tis 13 okt 08:00')).toBe(true);
+        expect(hasText(tree, LOST)).toBe(false);
+        expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith('Ditt svar är sparat: Foton på webbplatsen');
+      });
+
+      it('says that it is not known, with the card as it is saved, when the message does not show it', async () => {
+        read([question()]);
+        tree = await render();
+        noAnswer();
+        await press(touchable(tree, NO));
+        expect(hasText(tree, LOST)).toBe(true);
+        expect(touchable(tree, YES).props.disabled).toBe(false);
+        expect(touchable(tree, NO).props.disabled).toBe(false);
+        expect(jest.mocked(AccessibilityInfo.announceForAccessibility).mock.calls).toEqual([[LOST]]);
+      });
+
+      it('shows an answer saved elsewhere in the meantime, and still says that this one is not known', async () => {
+        read([question()]);
+        tree = await render();
+        noAnswer();
+        read([said('YES')]);
+        await press(touchable(tree, NO));
+        expect(hasText(tree, 'Du samtycker, svarat tis 13 okt 08:00')).toBe(true);
+        expect(hasText(tree, LOST)).toBe(true);
+      });
+
+      it('says to open the page again when the message cannot be read either', async () => {
+        read([question()]);
+        tree = await render();
+        noAnswer();
+        jest.mocked(fetchMyAcks).mockRejectedValueOnce(new TypeError('Network request failed'));
+        await press(touchable(tree, YES));
+        expect(hasText(tree, UNREAD)).toBe(true);
+        expect(touchable(tree, YES).props.disabled).toBe(false);
+      });
+
+      it('does not hold the buttons for a read that hangs', async () => {
+        read([question()]);
+        tree = await render();
+        noAnswer();
+        jest.mocked(fetchMyAcks).mockReturnValueOnce(new Promise(() => undefined));
+        jest.useFakeTimers();
+        try {
+          await act(async () => {
+            touchable(tree!, YES).props.onPress();
+          });
+          await act(async () => {
+            await jest.advanceTimersByTimeAsync(15_000);
+          });
+          expect(hasText(tree, UNREAD)).toBe(true);
+          expect(buttons(tree)[0]!.props.disabled).toBe(false);
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
+      it('reads the page that held the card at the press, though the list has started over meanwhile', async () => {
+        jest.mocked(fetchMyAcks).mockImplementation(async (query) =>
+          query?.after ? page([said('YES')]) : page([ack('n1', { createdAt: '2026-10-14T07:00:00.000Z' })], 'n1'),
+        );
+        tree = await render();
+        jest.mocked(fetchMyAcks).mockResolvedValueOnce(page([question()]));
+        await press(touchable(tree, 'Visa äldre'));
+        const slow = deferred<{ kind: 'UNANSWERED' }>();
+        jest.mocked(answerAck).mockReturnValueOnce(slow.promise);
+        await act(async () => touchable(tree!, YES).props.onPress());
+        await act(async () => tree!.root.findByType(RefreshControl).props.onRefresh());
+        await settle();
+        await act(async () => slow.resolve({ kind: 'UNANSWERED' }));
+        await settle();
+        await press(touchable(tree, 'Visa äldre'));
+        expect(hasText(tree, 'Du samtycker, svarat tis 13 okt 08:00')).toBe(true);
+        expect(hasText(tree, UNREAD)).toBe(false);
+      });
+
+      it('keeps nothing of a read of a card the list no longer holds: its page is read afresh', async () => {
+        let older = question();
+        jest.mocked(fetchMyAcks).mockImplementation(async (query) =>
+          query?.after ? page([older]) : page([ack('n1', { createdAt: '2026-10-14T07:00:00.000Z' })], 'n1'),
+        );
+        tree = await render();
+        await press(touchable(tree, 'Visa äldre'));
+        const slow = deferred<{ kind: 'UNANSWERED' }>();
+        jest.mocked(answerAck).mockReturnValueOnce(slow.promise);
+        await act(async () => touchable(tree!, YES).props.onPress());
+        await act(async () => tree!.root.findByType(RefreshControl).props.onRefresh());
+        await settle();
+        await act(async () => slow.resolve({ kind: 'UNANSWERED' }));
+        await settle();
+        older = said('YES');
+        await press(touchable(tree, 'Visa äldre'));
+        expect(hasText(tree, 'Du samtycker, svarat tis 13 okt 08:00')).toBe(true);
+      });
+
+      it('does not write its read over a list read after it', async () => {
+        read([question()]);
+        tree = await render();
+        noAnswer();
+        const slow = deferred<AckPage<AckMine>>();
+        jest.mocked(fetchMyAcks).mockReturnValueOnce(slow.promise);
+        await press(touchable(tree, YES));
+        read([said('YES')]);
+        await act(async () => tree!.root.findByType(RefreshControl).props.onRefresh());
+        await settle();
+        await act(async () => slow.resolve(page([question()])));
+        await settle();
+        expect(hasText(tree, 'Du samtycker, svarat tis 13 okt 08:00')).toBe(true);
+      });
+
+      it('closes the card when the message read again has been ended', async () => {
+        read([question()]);
+        tree = await render();
+        noAnswer();
+        read([question({ closed: true })]);
+        await press(touchable(tree, YES));
+        expect(hasText(tree, 'Du har inte svarat.')).toBe(true);
+        expect(hasText(tree, YES)).toBe(false);
+      });
+
+      it('keeps what it read back against a read that was already on its way', async () => {
+        read([question()]);
+        tree = await render();
+        const older = deferred<AckPage<AckMine>>();
+        jest.mocked(fetchMyAcks).mockReturnValueOnce(older.promise);
+        await act(async () => tree!.root.findByType(RefreshControl).props.onRefresh());
+        noAnswer();
+        jest.mocked(fetchMyAcks).mockResolvedValueOnce(page([said('NO')]));
+        await press(touchable(tree, YES));
+        await act(async () => older.resolve(page([question()])));
+        await settle();
+        expect(hasText(tree, 'Du samtycker inte, svarat tis 13 okt 08:00')).toBe(true);
+      });
+
+      it('reads the page that holds an older message, by the message above it', async () => {
+        read([ack('n1', { createdAt: '2026-10-14T07:00:00.000Z' }), question()]);
+        tree = await render();
+        noAnswer();
+        read([said('YES')]);
+        await press(touchable(tree, YES));
+        expect(fetchMyAcks).toHaveBeenLastCalledWith({ after: 'n1' });
+        expect(hasText(tree, 'Du samtycker, svarat tis 13 okt 08:00')).toBe(true);
+        expect(touchables(tree, BUTTON)).toHaveLength(1);
+      });
+
+      it('goes the same way for an ordinary confirmation', async () => {
+        read([ack('a1')]);
+        tree = await render();
+        jest.mocked(confirmAck).mockResolvedValueOnce({ kind: 'UNANSWERED' });
+        read([ack('a1', { ackedAt: '2026-10-13T08:00:00.000Z', answer: 'YES', answeredAt: '2026-10-13T08:00:00.000Z' })]);
+        await press(touchable(tree, BUTTON));
+        expect(hasText(tree, 'Bekräftat tis 13 okt 08:00')).toBe(true);
+        expect(hasText(tree, sv('acks.lost'))).toBe(false);
+      });
+
+      it('says of an ordinary confirmation too that it is not known, and keeps the button', async () => {
+        read([ack('a1')]);
+        tree = await render();
+        jest.mocked(confirmAck).mockResolvedValueOnce({ kind: 'UNANSWERED' });
+        await press(touchable(tree, BUTTON));
+        expect(hasText(tree, 'Vi vet inte om bekräftelsen kom fram. Kortet visar det som är sparat nu. Försök igen om det inte stämmer.')).toBe(true);
+        expect(touchable(tree, BUTTON).props.disabled).toBe(false);
+      });
     });
   });
 });

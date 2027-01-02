@@ -10737,6 +10737,8 @@ After every answer the state of the pupil on the list is worked out again, under
 
 A row is written when the state changes, and an ended list takes no answer. One row more is written for a no when the latest row that counts is not a *Samtycke* and is older than the newest of the list's questions about the pupil, whichever question was answered: *Har tackat nej*, with the answered question and no notice, so a pupil asked again is not shown as waiting when one no is enough. No further row is written until the school asks again. An answer staff write takes the same lock. A consent taken back tells, in the notification list only (`CONSENT_WITHDRAWN`: no e-mail and no push), the one who made the list, if they are an administrator who writes Drift or a teacher who today teaches the pupil or is their mentor; else the pupil's mentors of that day, if the list's class is the pupil's class that day (a mentor reads the lists of their pupils' classes, and a list whose class is deleted has none); else the administrators who write Drift. Nobody is reminded about a pupil whose question is settled: the latest answer of a guardian who may answer, on any of the list's questions about the pupil, is a no; staff have written a withdrawal or a no after the question; or the list is ended. A reminder pass that has nobody to remind only because a no stands writes no outcome, so the other guardian is reminded, once, by a later pass if the no is taken back first. A request's detail says whether it is a question about a consent list (`consent`), and the staff's page then says of a reminder whose time has passed with nothing sent that it waits as long as a no stands.
 
+The web and the app both answer with *Jag samtycker* and *Jag samtycker inte*, and both ask before an answer is changed.
+
 `AckReceipts.declinedAt` holds the time of a no; `ackedAt` still means yes or, for any other message, confirmed. Both new columns are in the school's export and in a person's extract.
 
 ### 92.2 Order and rollback
@@ -10749,11 +10751,10 @@ Rollback: revert the merge. The database may stay. The web and the app read the 
 
 - Known limit: a reminder pass takes at most 200 requests that are due and have no outcome, oldest reminder time first; the limit counts requests and not guardians. A request left as it is because a no stands stays among them until it lapses, 30 days after its reminder time.
 - A custody that is given back does not work the state out again: that is done after an answer, so the state stays as it was until the next one.
-- The app cannot answer a consent question: its one button is refused, and the answer is given on the web. The release that gives the app *Jag samtycker* and *Jag samtycker inte* is to be merged before the app is handed to any guardian.
 
 ### 92.4 Tests
 
-Sections 820 of `scripts/test/rls-policies.sql` and 820o of `scripts/test/rls-owner-checks.sql`, checks `co`, `cp` and `cq` of `scripts/test/probe-checklistor.ts` (`cq` compares the rows, the notices and what the page shows after every step with a model of the rule written in the probe), `src/ack/*.spec.ts`, `src/checklists/consent.service.spec.ts`, `test/ack.e2e-spec.ts`, `test/checklists.e2e-spec.ts`, and the web's tests of the guardian's and the staff's acknowledgements pages and of the consent list.
+Sections 820 of `scripts/test/rls-policies.sql` and 820o of `scripts/test/rls-owner-checks.sql`, checks `co`, `cp` and `cq` of `scripts/test/probe-checklistor.ts` (`cq` compares the rows, the notices and what the page shows after every step with a model of the rule written in the probe), `src/ack/*.spec.ts`, `src/checklists/consent.service.spec.ts`, `test/ack.e2e-spec.ts`, `test/checklists.e2e-spec.ts`, the web's tests of the guardian's and the staff's acknowledgements pages and of the consent list, and the app's tests of the guardian's Meddelanden screen and of `services/acknowledgements.ts`.
 
 ## 93. The pupils who left are ended with their last school day
 

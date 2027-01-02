@@ -11859,7 +11859,7 @@
       "answerLost": "Kortet visar det som är sparat nu. Försök igen om det inte stämmer.",
       "answerLostUnread": "Öppna sidan igen när nätet fungerar.",
       "movedTitle": "Svaret sparades inte",
-      "moved": "Frågan har avslutats eller fått ett annat svar sedan sidan lästes. Listan är uppdaterad."
+      "moved": "Frågan har avslutats eller fått ett annat svar sedan sidan lästes."
     }
   },
   "protectedIdentity": {

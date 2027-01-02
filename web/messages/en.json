@@ -11859,7 +11859,7 @@
       "answerLost": "The card shows what is saved now. Try again if that is not right.",
       "answerLostUnread": "Open the page again when the network works.",
       "movedTitle": "Your answer was not saved",
-      "moved": "The question has been closed or got another answer since the page was read. The list is updated."
+      "moved": "The question has been closed or got another answer since the page was read."
     }
   },
   "protectedIdentity": {
