@@ -898,9 +898,9 @@ describe('CoverService', () => {
         }),
       ];
       tx.teacherAbsenceCover.findMany.mockImplementation(() => Promise.resolve(rows));
-      tx.teacherAbsenceCover.delete.mockImplementation(({ where }: { where: { id: string } }) => {
-        rows = rows.filter((row) => row.id !== where.id);
-        return Promise.resolve({});
+      tx.teacherAbsenceCover.deleteMany.mockImplementation(({ where }: { where: { id: { in: string[] } } }) => {
+        rows = rows.filter((row) => !where.id.in.includes(row.id));
+        return Promise.resolve({ count: where.id.in.length });
       });
 
       await expect(
@@ -915,8 +915,92 @@ describe('CoverService', () => {
           testUser(),
         ),
       ).resolves.toEqual({ done: 2 });
-      expect(tx.teacherAbsenceCover.delete.mock.calls.map(([arg]) => arg.where.id)).toEqual(['dec-b', 'dec-a']);
+      // One undo of a lesson at a time: the second is read after the first is written.
+      expect(tx.teacherAbsenceCover.deleteMany.mock.calls.map(([arg]) => arg.where.id.in)).toEqual([['dec-b'], ['dec-a']]);
       expect(rows).toEqual([]);
+    });
+
+    /** Two lessons at the same hour, each its own row, decided for the one absence. */
+    const twoDecided = (rows: Record<string, Record<string, unknown>>, decisions: Record<string, unknown>[]) => {
+      world({}, decisions);
+      tx.calendarLesson.findMany.mockImplementation(({ where }: { where?: { id?: { in?: string[] } } }) =>
+        Promise.resolve((where?.id?.in ?? []).map((id) => lessonRow({ id, ...rows[id] }))),
+      );
+      tx.attendanceRecord.groupBy.mockResolvedValue([]);
+      tx.teacherAbsenceCover.deleteMany.mockImplementation(({ where }: { where: { id: { in: string[] } } }) => Promise.resolve({ count: where.id.in.length }));
+      tx.calendarLesson.updateMany.mockImplementation(({ where }: { where: { id: { in: string[] } } }) => Promise.resolve({ count: where.id.in.length }));
+    };
+    const undoBoth = (expected: 'CANCELLED' | 'HANDLED') =>
+      cover.bulk(
+        {
+          action: 'UNDO',
+          items: [
+            { lessonId: LESSON, absenceId: ABSENCE, expected },
+            { lessonId: LESSON_B, absenceId: ABSENCE, expected: 'HANDLED' },
+          ],
+        },
+        testUser(),
+      );
+
+    it('UNDO of several lessons writes what it takes back as sets', async () => {
+      twoDecided(
+        {
+          [LESSON]: { status: 'CANCELLED', cancelCause: 'TEACHER_UNAVAILABLE' },
+          [LESSON_B]: { note: SUPERVISED_STUDY_NOTE, teachers: [], startsAt: new Date('2026-10-14T10:00:00.000Z'), endsAt: new Date('2026-10-14T11:00:00.000Z') },
+        },
+        [
+          decision({ id: 'dec-1', decision: 'CANCELLED', substituteId: null, removedTeachers: [] }),
+          decision({ id: 'dec-2', calendarLessonId: LESSON_B, decision: 'SUPERVISED_STUDY', substituteId: null, previousNote: 'Ta med miniräknare' }),
+        ],
+      );
+      tx.user.findMany.mockResolvedValue([{ id: A }]);
+      const raw: Array<{ sql: string; values: unknown[] }> = [];
+      tx.$executeRaw.mockImplementation((sql: { sql?: string; values?: unknown[] }) => {
+        raw.push({ sql: sql.sql ?? '', values: sql.values ?? [] });
+        return Promise.resolve(1);
+      });
+
+      await expect(undoBoth('CANCELLED')).resolves.toEqual({ done: 2 });
+
+      expect(tx.calendarLesson.updateMany.mock.calls.map(([arg]) => arg)).toEqual([{ where: { id: { in: [LESSON] } }, data: { status: 'SCHEDULED', cancelCause: null } }]);
+      const notes = raw.filter((statement) => statement.sql.includes('SET "note"'));
+      expect(notes).toHaveLength(1);
+      expect(notes[0]!.values).toEqual([expect.any(String), [LESSON_B], ['Ta med miniräknare']]);
+      expect(tx.calendarLessonTeacher.createMany.mock.calls.map(([arg]) => arg.data)).toEqual([[{ schoolId: SCHOOL, calendarLessonId: LESSON_B, teacherId: A, role: 'LEAD' }]]);
+      expect(tx.teacherAbsenceCover.deleteMany.mock.calls.map(([arg]) => arg.where.id.in)).toEqual([['dec-1', 'dec-2']]);
+      expect(tx.calendarLesson.update).not.toHaveBeenCalled();
+      expect(tx.teacherAbsenceCover.delete).not.toHaveBeenCalled();
+    });
+
+    it('UNDO judges a row against what the rows before it put back, and a refusal writes nothing', async () => {
+      // The same hour, and the same teacher was taken off both: the second cannot have them back.
+      twoDecided({ [LESSON]: { teachers: [] }, [LESSON_B]: { teachers: [] } }, [
+        decision({ id: 'dec-1', decision: 'SUPERVISED_STUDY', substituteId: null }),
+        decision({ id: 'dec-2', calendarLessonId: LESSON_B, decision: 'SUPERVISED_STUDY', substituteId: null }),
+      ]);
+      tx.user.findMany.mockResolvedValue([{ id: A }]);
+
+      const error = await undoBoth('HANDLED').then(() => null, (e: unknown) => (e as { getResponse: () => { code: string; lessonId?: string } }).getResponse());
+
+      expect(error).toMatchObject({ code: 'COVER_UNDO_CLASH', params: { lessonId: LESSON_B } });
+      expect(tx.calendarLessonTeacher.createMany).not.toHaveBeenCalled();
+      expect(tx.teacherAbsenceCover.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('UNDO that puts a vikarie back on a pass that kept nothing asks what it keeps before the vikarie’s row is written', async () => {
+      // Decided before passes kept their teachers: the vikarie was taken off for självstudier and nothing was kept (held-passes.ts).
+      twoDecided({ [LESSON]: { teachers: [], note: SUPERVISED_STUDY_NOTE } }, [
+        decision({ decision: 'SUPERVISED_STUDY', absentTeacherId: S, removedTeachers: [{ teacherId: S, role: 'SUBSTITUTE' }], substituteId: null }),
+      ]);
+      tx.user.findMany.mockResolvedValue([{ id: S }]);
+
+      await cover.bulk({ action: 'UNDO', items: [{ lessonId: LESSON, absenceId: ABSENCE, expected: 'HANDLED' }] }, testUser());
+
+      const asked = tx.$queryRaw.mock.calls.findIndex(([statement]) => ((statement as { sql?: string }).sql ?? '').includes('app.school_publish_mode'));
+      expect(asked).toBeGreaterThanOrEqual(0);
+      expect(tx.calendarLessonTeacher.createMany).toHaveBeenCalledTimes(1);
+      // The question is of a pass without a vikarie's row: asked after it, no pass would answer.
+      expect(tx.$queryRaw.mock.invocationCallOrder[asked]!).toBeLessThan(tx.calendarLessonTeacher.createMany.mock.invocationCallOrder[0]!);
     });
 
     it('locks every lesson, then every person an UNDO could restore, each in id order, before the first item', async () => {
