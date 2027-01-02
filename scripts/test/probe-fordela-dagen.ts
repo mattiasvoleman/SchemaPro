@@ -2364,6 +2364,26 @@ async function main(): Promise<void> {
         return [{ lessonId, absenceId: absence }];
       });
       await undoneAlike(w, w.items, 'medläraren har slutat');
+      // The same on a lesson with no grundschema, which keeps no teachers: the one who has left is left out there too, and the absent one comes back.
+      let came = { lessonId: '', teacherId: '' };
+      w = await sharedTeachers(async (s) => {
+        const [t, co, v] = s.teachers as [string, string, string];
+        const absence = await s.away(t);
+        const lessonId = await s.lesson([t, co], 9);
+        await s.substitute(lessonId, v);
+        await s.remove(co);
+        came = { lessonId, teacherId: t };
+        return [{ lessonId, absenceId: absence }];
+      });
+      const left = await undoneAlike(w, w.items, 'medläraren har slutat, utan grundschema');
+      assert.ok(!('status' in left), JSON.stringify(left));
+      const after = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, 'probe_fd_a')) });
+      try {
+        const rows = await after.calendarLessonTeacher.findMany({ where: { calendarLessonId: came.lessonId }, select: { teacherId: true, role: true } });
+        assert.deepEqual(rows, [{ teacherId: came.teacherId, role: 'LEAD' }]);
+      } finally {
+        await after.$disconnect();
+      }
       // Two lessons of one teacher, each with a vikarie who is away too and has been replaced, both in one question to colleagues, and both asked: the Ångra of the first
       // withdraws the question, so the Ångra of the second finds none, and who got their lesson back first is not told twice.
       w = await sharedTeachers(async (s) => {
