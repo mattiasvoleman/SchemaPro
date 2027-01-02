@@ -1,5 +1,5 @@
 import { Controller, Get, UseGuards } from '@nestjs/common';
-import { Throttle } from '@nestjs/throttler';
+import { AddressCeiling } from '../common/caller-throttler.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { Role } from '../auth/enums/role.enum';
@@ -16,7 +16,7 @@ import { PER_ADDRESS, PerLoginThrottlerGuard } from './per-login-throttler.guard
  * schools.
  */
 @Controller('api/v1/me')
-@Throttle({ default: PER_ADDRESS })
+@AddressCeiling(PER_ADDRESS)
 @UseGuards(JwtAuthGuard, RolesGuard, PerLoginThrottlerGuard)
 // HUVUDMAN: a member of a huvudman at no school, choosing one (Huvudman,
 // 20261212090000).
