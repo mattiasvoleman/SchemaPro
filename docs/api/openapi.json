@@ -55,6 +55,9 @@
       "name": "CalendarLessons"
     },
     {
+      "name": "CallHome"
+    },
+    {
       "name": "CancellationBatches"
     },
     {
@@ -5448,6 +5451,94 @@
           "limit": 5,
           "ttlSeconds": 60
         }
+      }
+    },
+    "/api/v1/call-home/mentees": {
+      "get": {
+        "tags": [
+          "CallHome"
+        ],
+        "operationId": "CallHomeController_mentees",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SchoolId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-roles": [
+          "TEACHER"
+        ]
+      }
+    },
+    "/api/v1/call-home/students/{studentId}": {
+      "get": {
+        "tags": [
+          "CallHome"
+        ],
+        "operationId": "CallHomeController_contacts",
+        "parameters": [
+          {
+            "name": "studentId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/SchoolId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-roles": [
+          "TEACHER"
+        ]
       }
     },
     "/api/v1/cancellation-batches": {
