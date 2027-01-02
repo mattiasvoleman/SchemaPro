@@ -1,8 +1,11 @@
 import { getAccessToken, getSupabase } from './supabase';
+import { ANSWER_WITHIN_MS } from './answerLimit';
 import { ApiError } from './api';
 import { noNetwork } from './network/deviceOffline';
 import { translatorFor } from '../i18n';
 import {
+  answerAck,
+  savedAs,
   confirmAck,
   fetchMyAcks,
   isStale,
@@ -46,6 +49,10 @@ const ack = (id: string, createdAt: string, over: Partial<AckMine> = {}): AckMin
   createdAt,
   children: [{ id: 'c-1', name: 'Alva Elev' }],
   ackedAt: null,
+  consent: false,
+  answer: null,
+  answeredAt: null,
+  closed: false,
   ...over,
 });
 
@@ -156,12 +163,14 @@ describe('confirmAck', () => {
     expect(init).toEqual({
       method: 'POST',
       headers: { 'X-SchemaPro-Client': 'app', Authorization: 'Bearer jwt-guardian' },
+      // The time limit's.
+      signal: expect.any(AbortSignal),
     });
     expect(getSupabase).not.toHaveBeenCalled();
   });
 
   it('reads an answer without a time as now, which the next read of the list corrects', async () => {
-    jest.useFakeTimers({ now: new Date('2026-11-04T10:00:00.000Z'), doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'setTimeout'] });
+    jest.useFakeTimers({ now: new Date('2026-11-04T10:00:00.000Z'), doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'setTimeout', 'clearTimeout'] });
     try {
       fetchMock.mockResolvedValue(answer(200, {}));
       await expect(confirmAck(REQUEST)).resolves.toEqual({ kind: 'CONFIRMED', ackedAt: '2026-11-04T10:00:00.000Z' });
@@ -188,7 +197,7 @@ describe('confirmAck', () => {
   });
 
   it.each([
-    ['a 500 with no code', answer(500)],
+    ['a 503 saying the database is busy, where nothing was done', answer(503, { code: 'DATABASE_BUSY' })],
     ['a 401', answer(401, { message: 'Unauthorized' })],
     ['a 409 with another code', answer(409, { code: 'SOMETHING_ELSE' })],
     ['a 404 with no code', answer(404, { message: 'Not Found' })],
@@ -203,15 +212,32 @@ describe('confirmAck', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('says OFFLINE for a request that never reached the gateway, and a failure for any other thrown error', async () => {
-    fetchMock.mockRejectedValue(new TypeError('Network request failed'));
-    await expect(confirmAck(REQUEST)).resolves.toEqual({ kind: 'OFFLINE' });
-    const aborted = new Error('Aborted');
-    aborted.name = 'AbortError';
-    fetchMock.mockRejectedValue(aborted);
-    await expect(confirmAck(REQUEST)).resolves.toEqual({ kind: 'OFFLINE' });
-    fetchMock.mockRejectedValue(new Error('boom'));
-    await expect(confirmAck(REQUEST)).resolves.toEqual({ kind: 'FAILED' });
+  const cut = new Error('Aborted');
+  cut.name = 'AbortError';
+  it.each([
+    ['a 500 with no code', () => Promise.resolve(answer(500))],
+    ['a 502 from a server on the way', () => Promise.resolve(answer(502))],
+    ['a request that did not get through', () => Promise.reject(new TypeError('Network request failed'))],
+    ['a request that was cut off', () => Promise.reject(cut)],
+    ['any other thrown error', () => Promise.reject(new Error('boom'))],
+    ['an answer whose body broke off', () => Promise.resolve({ ok: true, status: 200, json: async () => ({}), text: async () => '{"ack' })],
+  ])('says that %s left no answer: what was pressed may be saved', async (_name, response) => {
+    fetchMock.mockImplementation(response);
+    await expect(confirmAck(REQUEST)).resolves.toEqual({ kind: 'UNANSWERED' });
+    await expect(answerAck(REQUEST, false, false)).resolves.toEqual({ kind: 'UNANSWERED' });
+  });
+
+  it('gives up on a request that hangs, so that the buttons are not held', async () => {
+    jest.useFakeTimers();
+    try {
+      fetchMock.mockImplementation(() => new Promise(() => undefined));
+      const sent = confirmAck(REQUEST);
+      await jest.advanceTimersByTimeAsync(ANSWER_WITHIN_MS);
+      await expect(sent).resolves.toEqual({ kind: 'UNANSWERED' });
+      expect((fetchMock.mock.calls[0][1] as { signal: AbortSignal }).signal.aborted).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('tries when the phone only doubts its network: the gateway may well be reachable', async () => {
@@ -219,6 +245,90 @@ describe('confirmAck', () => {
     fetchMock.mockResolvedValue(answer(200, { ackedAt: '2026-11-04T09:30:00.000Z' }));
     await expect(confirmAck(REQUEST)).resolves.toMatchObject({ kind: 'CONFIRMED' });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a question about a consent, in the list', () => {
+  it('reads a row from before the consent fields as an ordinary message, confirmed or not', async () => {
+    const row = (id: string, ackedAt: string | null) => ({
+      id,
+      title: 'Utflykten',
+      body: 'Text',
+      rule: 'ANY',
+      authorName: 'Anna Lind',
+      createdAt: '2026-11-01T08:00:00.000Z',
+      children: [],
+      ackedAt,
+    });
+    fetchMock.mockResolvedValue(answer(200, { items: [row('a', null), row('b', '2026-11-02T08:00:00.000Z')], next: null }));
+    await expect(fetchMyAcks()).resolves.toEqual({
+      items: [
+        { ...row('a', null), consent: false, answer: null, answeredAt: null, closed: false },
+        { ...row('b', '2026-11-02T08:00:00.000Z'), consent: false, answer: 'YES', answeredAt: '2026-11-02T08:00:00.000Z', closed: false },
+      ],
+      next: null,
+    });
+  });
+
+  it('hands on what the gateway says of one', async () => {
+    const row = ack('a', '2026-11-01T08:00:00.000Z', { consent: true, answer: 'NO', answeredAt: '2026-11-02T08:00:00.000Z', closed: true });
+    fetchMock.mockResolvedValue(answer(200, { items: [row], next: null }));
+    await expect(fetchMyAcks()).resolves.toEqual({ items: [row], next: null });
+  });
+});
+
+describe('answerAck', () => {
+  const JSON_HEADERS = { ...HEADERS, 'Content-Type': 'application/json' };
+
+  it.each([
+    [false, '{"consent":true}'],
+    [true, '{"consent":true,"change":true}'],
+  ])('says that a yes is one to a consent question, and with change %s that it takes back a no', async (change, body) => {
+    fetchMock.mockResolvedValue(answer(200, { ackedAt: '2026-11-04T09:30:00.000Z' }));
+    await expect(answerAck(REQUEST, true, change)).resolves.toEqual({ kind: 'CONFIRMED', ackedAt: '2026-11-04T09:30:00.000Z' });
+    expect(fetchMock.mock.calls[0]).toEqual([`${BASE}/${REQUEST}/confirm`, { method: 'POST', headers: JSON_HEADERS, body, signal: expect.any(AbortSignal) }]);
+  });
+
+  it('posts a no to its own route with no body, and hands back the time the gateway answered', async () => {
+    fetchMock.mockResolvedValue(answer(200, { declinedAt: '2026-11-04T09:31:00.000Z' }));
+    await expect(answerAck(REQUEST, false, false)).resolves.toEqual({ kind: 'DECLINED', declinedAt: '2026-11-04T09:31:00.000Z' });
+    expect(fetchMock.mock.calls[0]).toEqual([`${BASE}/${REQUEST}/decline`, { method: 'POST', headers: HEADERS, signal: expect.any(AbortSignal) }]);
+  });
+
+  it.each([
+    [409, 'ACK_CONSENT_LIST_CLOSED', 'MOVED'],
+    [409, 'ACK_ANSWER_CHANGE_NEEDED', 'MOVED'],
+    [400, 'CONSENT_ANSWER_REQUIRED', 'ASKS_CONSENT'],
+    [409, 'ACK_CUSTODY_ENDED', 'ENDED'],
+    [422, 'ACK_NOT_A_CONSENT_ASK', 'FAILED'],
+  ] as const)('reads a %s with the code %s as %s', async (status, code, kind) => {
+    fetchMock.mockResolvedValue(answer(status, { code, message: 'Svenska meningen.' }));
+    await expect(answerAck(REQUEST, true, false)).resolves.toEqual({ kind });
+  });
+
+  it('keeps nothing when the phone is joined to no network', async () => {
+    jest.mocked(noNetwork).mockResolvedValue(true);
+    await expect(answerAck(REQUEST, false, false)).resolves.toEqual({ kind: 'OFFLINE' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('what a message says of a press that got no answer', () => {
+  const at = '2026-11-04T09:30:00.000Z';
+  const yes = ack('a', '2026-11-01T08:00:00.000Z', { answer: 'YES', ackedAt: at, answeredAt: at });
+  const no = ack('a', '2026-11-01T08:00:00.000Z', { consent: true, answer: 'NO', answeredAt: at });
+  const none = ack('a', '2026-11-01T08:00:00.000Z', { consent: true });
+
+  it('is saved when it shows what was pressed', () => {
+    expect(savedAs(yes, true)).toEqual({ kind: 'CONFIRMED', ackedAt: at });
+    expect(savedAs(no, false)).toEqual({ kind: 'DECLINED', declinedAt: at });
+  });
+
+  it('is not saved when it shows the other answer, or none', () => {
+    expect(savedAs(no, true)).toBeNull();
+    expect(savedAs(yes, false)).toBeNull();
+    expect(savedAs(none, true)).toBeNull();
+    expect(savedAs(none, false)).toBeNull();
   });
 });
 
@@ -235,6 +345,16 @@ describe('the list', () => {
       waitingCount([ack('a', '2026-11-01T08:00:00.000Z'), ack('b', '2026-11-02T08:00:00.000Z', { ackedAt: '2026-11-02T09:00:00.000Z' })]),
     ).toBe(1);
   });
+
+  it('counts neither a question answered no nor an ended one', () => {
+    expect(
+      waitingCount([
+        ack('a', '2026-11-01T08:00:00.000Z', { consent: true }),
+        ack('b', '2026-11-02T08:00:00.000Z', { consent: true, answer: 'NO', answeredAt: '2026-11-02T09:00:00.000Z' }),
+        ack('c', '2026-11-03T08:00:00.000Z', { consent: true, closed: true }),
+      ]),
+    ).toBe(1);
+  });
 });
 
 describe('what the screen says of an outcome', () => {
@@ -242,7 +362,19 @@ describe('what the screen says of an outcome', () => {
   const en = translatorFor('en');
 
   it.each([
-    [{ kind: 'OFFLINE' }, 'warning', 'Det gick inte att bekräfta. Kontrollera nätet och försök igen.', 'Could not confirm. Check your connection and try again.'],
+    [{ kind: 'OFFLINE' }, 'warning', 'Bekräftelsen skickades inte. Kontrollera nätet och försök igen.', 'Your confirmation was not sent. Check your connection and try again.'],
+    [
+      { kind: 'LOST' },
+      'warning',
+      'Vi vet inte om bekräftelsen kom fram. Kortet visar det som är sparat nu. Försök igen om det inte stämmer.',
+      'We do not know if your confirmation arrived. The card shows what is saved now. Try again if that is not right.',
+    ],
+    [
+      { kind: 'LOST_UNREAD' },
+      'warning',
+      'Vi vet inte om bekräftelsen kom fram. Öppna sidan igen när nätet fungerar.',
+      'We do not know if your confirmation arrived. Open the page again when the network works.',
+    ],
     [{ kind: 'FAILED' }, 'danger', 'Det gick inte att bekräfta. Försök igen.', 'Could not confirm. Try again.'],
     [{ kind: 'ENDED' }, 'neutral', 'Meddelandet gäller inte längre dig, så du behöver inte bekräfta det.', 'The message no longer concerns you, so you do not need to confirm it.'],
     [{ kind: 'GONE' }, 'neutral', 'Meddelandet finns inte längre.', 'The message no longer exists.'],
@@ -252,14 +384,48 @@ describe('what the screen says of an outcome', () => {
     expect(noteOf(outcome, en)).toEqual({ tone, text: enText });
   });
 
-  it('has no sentence for a confirmation: the card itself turns into one', () => {
+  it.each([
+    [{ kind: 'OFFLINE' }, 'warning', 'Svaret skickades inte. Kontrollera nätet och försök igen.', 'Your answer was not sent. Check your network and try again.'],
+    [
+      { kind: 'LOST' },
+      'warning',
+      'Vi vet inte om svaret kom fram. Kortet visar det som är sparat nu. Försök igen om det inte stämmer.',
+      'We do not know if your answer arrived. The card shows what is saved now. Try again if that is not right.',
+    ],
+    [
+      { kind: 'LOST_UNREAD' },
+      'warning',
+      'Vi vet inte om svaret kom fram. Öppna sidan igen när nätet fungerar.',
+      'We do not know if your answer arrived. Open the page again when the network works.',
+    ],
+    [{ kind: 'FAILED' }, 'danger', 'Svaret sparades inte. Försök igen.', 'Your answer was not saved. Try again.'],
+    [{ kind: 'ENDED' }, 'neutral', 'Meddelandet gäller inte längre dig, så du behöver inte svara.', 'The message no longer applies to you, so you do not need to answer it.'],
+    [{ kind: 'GONE' }, 'neutral', 'Meddelandet finns inte längre.', 'The message no longer exists.'],
+    [{ kind: 'NOT_GUARDIAN' }, 'danger', 'Bara en vårdnadshavare kan svara.', 'Only a guardian can answer.'],
+    [{ kind: 'MOVED' }, 'warning', 'Frågan har avslutats eller fått ett annat svar. Det du tryckte på sparades inte.', 'The question has been closed or got another answer. What you pressed was not saved.'],
+    [
+      { kind: 'ASKS_CONSENT' },
+      'warning',
+      'Det här är en fråga om samtycke. Svara Jag samtycker eller Jag samtycker inte.',
+      'This is a question about your consent. Answer I consent or I do not consent.',
+    ],
+  ] as Array<[ConfirmOutcome, string, string, string]>)('words %j after a yes or a no in both languages', (outcome, tone, svText, enText) => {
+    expect(noteOf(outcome, sv, true)).toEqual({ tone, text: svText });
+    expect(noteOf(outcome, en, true)).toEqual({ tone, text: enText });
+  });
+
+  it('has no sentence for an answer taken: the card itself turns into one', () => {
     expect(noteOf({ kind: 'CONFIRMED', ackedAt: '2026-11-04T09:30:00.000Z' }, sv)).toBeNull();
+    expect(noteOf({ kind: 'DECLINED', declinedAt: '2026-11-04T09:30:00.000Z' }, sv, true)).toBeNull();
   });
 
   it('calls only a refusal about the message itself stale, which is when the list is read again', () => {
     expect(isStale({ kind: 'ENDED' })).toBe(true);
     expect(isStale({ kind: 'GONE' })).toBe(true);
-    for (const kind of ['OFFLINE', 'FAILED', 'NOT_GUARDIAN'] as const) expect(isStale({ kind })).toBe(false);
+    expect(isStale({ kind: 'MOVED' })).toBe(true);
+    expect(isStale({ kind: 'ASKS_CONSENT' })).toBe(true);
+    for (const kind of ['OFFLINE', 'LOST', 'LOST_UNREAD', 'FAILED', 'NOT_GUARDIAN'] as const) expect(isStale({ kind })).toBe(false);
+    expect(isStale({ kind: 'DECLINED', declinedAt: '2026-11-04T09:30:00.000Z' })).toBe(false);
     expect(isStale({ kind: 'CONFIRMED', ackedAt: '2026-11-04T09:30:00.000Z' })).toBe(false);
   });
 });

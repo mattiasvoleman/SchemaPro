@@ -1,7 +1,8 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   AccessibilityInfo,
   ActivityIndicator,
+  Alert,
   FlatList,
   Platform,
   RefreshControl,
@@ -27,13 +28,19 @@ import { noteOf, waitingCount, type AckMine, type ConfirmOutcome } from '../../s
 // newest first, each with one button. After the tap the card says when it was
 // confirmed.
 //
+// A QUESTION ABOUT A CONSENT is answered, not confirmed: "Jag samtycker" or
+// "Jag samtycker inte". The card then says which and when, and until the school
+// ends the list the answer can be changed, after a question of its own. An
+// ended one shows the answer given and takes no other.
+//
 // What the screen never says: whether the OTHER guardian of a child has
 // confirmed. The gateway sends only the signed-in person's own row, and the
 // rule is worded as the school's request, not as a count: "all guardians" or
 // "one of you is enough".
 //
-// A confirmation is sent live and never queued (services/acknowledgements.ts):
-// a phone with no network is told so, and the button stays.
+// A confirmation or an answer is sent live and never queued
+// (services/acknowledgements.ts): a phone with no network is told so, and the
+// buttons stay.
 //
 // The list comes in pages. While the gateway has an older page the summary
 // counts only the messages in hand and says so ("Minst 2 ...", "Fler
@@ -47,19 +54,45 @@ export function AcknowledgementsScreen(): React.JSX.Element {
   const { t, locale } = useI18n();
   const { gutter } = useColumnLayout();
   const state = useAcknowledgements();
-  const { confirm } = state;
+  const { confirm, answer } = state;
 
   const onConfirm = useCallback(
     async (item: AckMine): Promise<void> => {
       const outcome = await confirm(item.id);
       // Android reads the card's live region when its button turns into the
-      // confirmation; iOS has no live regions, so it is told. Not both: a
-      // screen reader would say it twice.
-      if (outcome?.kind === 'CONFIRMED' && Platform.OS === 'ios') {
-        AccessibilityInfo.announceForAccessibility(t('acks.confirmedAnnounce', { title: item.title }));
+      // confirmation, and a note's when one comes; iOS has no live regions, so
+      // it is told, in the words the screen shows. Not both: a screen reader
+      // would say it twice.
+      if (outcome && Platform.OS === 'ios') {
+        const said = outcome.kind === 'CONFIRMED' ? t('acks.confirmedAnnounce', { title: item.title }) : noteOf(outcome, t)?.text;
+        if (said) AccessibilityInfo.announceForAccessibility(said);
       }
     },
     [confirm, t],
+  );
+
+  const onAnswer = useCallback(
+    async (item: AckMine, yes: boolean): Promise<void> => {
+      const outcome = await answer(item.id, yes, yes && item.answer === 'NO');
+      if (outcome && Platform.OS === 'ios') {
+        const taken = outcome.kind === 'CONFIRMED' || outcome.kind === 'DECLINED';
+        const said = taken ? t('acks.answeredAnnounce', { title: item.title }) : noteOf(outcome, t, true)?.text;
+        if (said) AccessibilityInfo.announceForAccessibility(said);
+      }
+    },
+    [answer, t],
+  );
+
+  // A change takes back what was said, so it is asked first.
+  const onChange = useCallback(
+    (item: AckMine): void => {
+      const toYes = item.answer === 'NO';
+      Alert.alert(t(toYes ? 'acks.changeToYesTitle' : 'acks.changeToNoTitle'), t(toYes ? 'acks.changeToYes' : 'acks.changeToNo'), [
+        { text: t('common.cancel'), style: 'cancel' },
+        { text: t(toYes ? 'acks.consentYes' : 'acks.consentNo'), style: toYes ? 'default' : 'destructive', onPress: () => void onAnswer(item, toYes) },
+      ]);
+    },
+    [onAnswer, t],
   );
 
   if (state.isLoading) {
@@ -73,15 +106,17 @@ export function AcknowledgementsScreen(): React.JSX.Element {
   }
 
   const waiting = waitingCount(state.items);
+  // With a consent question among them, what waits is not only confirmations.
+  const asks = state.items.some((item) => item.consent);
   const subtitle = state.hasNextPage
     ? waiting > 0
-      ? t('acks.subtitleWaitingMore', { count: waiting })
-      : t('acks.subtitleNoneMore')
+      ? t(asks ? 'acks.subtitleAnswerWaitingMore' : 'acks.subtitleWaitingMore', { count: waiting })
+      : t(asks ? 'acks.subtitleAnswerNoneMore' : 'acks.subtitleNoneMore')
     : waiting > 0
-      ? t('acks.subtitleWaiting', { count: waiting })
-      : t('acks.subtitleNone');
+      ? t(asks ? 'acks.subtitleAnswerWaiting' : 'acks.subtitleWaiting', { count: waiting })
+      : t(asks ? 'acks.subtitleAnswerNone' : 'acks.subtitleNone');
   const failedFirst = state.problem !== null && !state.hasLoaded;
-  const stale = state.stale ? noteOf(state.stale, t) : null;
+  const stale = state.stale ? noteOf(state.stale.outcome, t, state.stale.answering) : null;
 
   return (
     <SafeAreaView style={styles.container} edges={TAB_SCREEN_EDGES}>
@@ -102,7 +137,7 @@ export function AcknowledgementsScreen(): React.JSX.Element {
         </Text>
       ) : null}
 
-      {/* The message the person tried to confirm has moved on without them.
+      {/* The message the person tried to confirm or answer has moved on without them.
           It is above the list, not on a card: the card may be gone by now. */}
       {stale ? (
         <View style={{ paddingHorizontal: gutter }}>
@@ -129,6 +164,8 @@ export function AcknowledgementsScreen(): React.JSX.Element {
             sending={state.pending.has(item.id)}
             failure={state.failures[item.id]}
             onConfirm={() => void onConfirm(item)}
+            onAnswer={(yes) => void onAnswer(item, yes)}
+            onChange={() => onChange(item)}
           />
         )}
         ListFooterComponent={
@@ -207,17 +244,21 @@ function AckCard({
   sending,
   failure,
   onConfirm,
+  onAnswer,
+  onChange,
 }: {
   readonly item: AckMine;
   readonly locale: Locale;
   readonly sending: boolean;
   readonly failure: ConfirmOutcome | undefined;
   readonly onConfirm: () => void;
+  readonly onAnswer: (yes: boolean) => void;
+  readonly onChange: () => void;
 }): React.JSX.Element {
   const { colors } = useAppTheme();
   const styles = useStyles();
   const { t } = useI18n();
-  const note = failure ? noteOf(failure, t) : null;
+  const note = failure ? noteOf(failure, t, item.consent) : null;
   const sent = formatDateTime(item.createdAt, locale);
   const confirmedWhen = item.ackedAt === null ? null : formatDateTime(item.ackedAt, locale);
 
@@ -234,11 +275,13 @@ function AckCard({
         <Text style={styles.about}>{t('acks.about', { names: item.children.map((child) => child.name).join(', ') })}</Text>
       ) : null}
       {/* The school's request, as the sender made it. Never a word about the other guardian. */}
-      <Text style={styles.rule}>{item.rule === 'ALL' ? t('acks.ruleAll') : t('acks.ruleAny')}</Text>
+      <Text style={styles.rule}>{item.consent ? t('acks.ruleAllAnswer') : item.rule === 'ALL' ? t('acks.ruleAll') : t('acks.ruleAny')}</Text>
       {note ? <Note tone={note.tone} text={note.text} /> : null}
       {/* Always mounted, so a screen reader that follows live regions says what the button turned into. */}
       <View style={styles.action} accessibilityLiveRegion="polite" collapsable={false}>
-        {confirmedWhen !== null ? (
+        {item.consent ? (
+          <ConsentAnswer item={item} locale={locale} sending={sending} onAnswer={onAnswer} onChange={onChange} />
+        ) : confirmedWhen !== null ? (
           <View
             style={styles.confirmed}
             accessible
@@ -263,6 +306,100 @@ function AckCard({
         )}
       </View>
     </View>
+  );
+}
+
+/**
+ * The answer to a question about a consent: the two buttons while it is
+ * unanswered, then what was said and when, with the way to change it until the
+ * question is ended.
+ */
+function ConsentAnswer({
+  item,
+  locale,
+  sending,
+  onAnswer,
+  onChange,
+}: {
+  readonly item: AckMine;
+  readonly locale: Locale;
+  readonly sending: boolean;
+  readonly onAnswer: (yes: boolean) => void;
+  readonly onChange: () => void;
+}): React.JSX.Element {
+  const { colors } = useAppTheme();
+  const styles = useStyles();
+  const { t } = useI18n();
+  // Which of the two buttons the answer in the air came from: that one spins.
+  const [pressed, setPressed] = useState(true);
+  const when = item.answeredAt === null ? null : formatDateTime(item.answeredAt, locale);
+  const yes = item.answer === 'YES';
+
+  const press = (said: boolean): void => {
+    setPressed(said);
+    onAnswer(said);
+  };
+
+  return (
+    <>
+      {item.answer !== null && when !== null ? (
+        <View style={styles.confirmed} accessible accessibilityLabel={t(yes ? 'acks.answeredYesA11y' : 'acks.answeredNoA11y', { title: item.title, when })}>
+          <Text
+            style={[styles.confirmedGlyph, { color: yes ? colors.success : colors.textMuted }]}
+            accessibilityElementsHidden
+            importantForAccessibility="no"
+          >
+            {yes ? '✓' : '✕'}
+          </Text>
+          <Text style={[styles.confirmedText, { color: yes ? colors.success : colors.text }]}>
+            {t(yes ? 'acks.answeredYes' : 'acks.answeredNo', { when })}
+          </Text>
+        </View>
+      ) : item.closed ? (
+        <Text style={styles.unanswered}>{t('acks.unanswered')}</Text>
+      ) : null}
+      {item.closed ? (
+        <Text style={styles.rule}>{t(yes ? 'acks.closedYes' : 'acks.closedOther')}</Text>
+      ) : item.answer !== null ? (
+        <TouchableOpacity
+          style={[styles.outline, sending && styles.disabled]}
+          onPress={onChange}
+          disabled={sending}
+          accessibilityRole="button"
+          accessibilityLabel={t('acks.changeA11y', { title: item.title })}
+          accessibilityState={{ disabled: sending, busy: sending }}
+        >
+          {sending ? <ActivityIndicator color={colors.primary} /> : <Text style={[styles.outlineText, { color: colors.primary }]}>{t('acks.change')}</Text>}
+        </TouchableOpacity>
+      ) : (
+        <View style={styles.choices}>
+          <TouchableOpacity
+            style={[styles.button, sending && styles.disabled]}
+            onPress={() => press(true)}
+            disabled={sending}
+            accessibilityRole="button"
+            accessibilityLabel={t('acks.consentYesA11y', { title: item.title })}
+            accessibilityState={{ disabled: sending, busy: sending && pressed }}
+          >
+            {sending && pressed ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.buttonText}>{t('acks.consentYes')}</Text>}
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.outline, sending && styles.disabled]}
+            onPress={() => press(false)}
+            disabled={sending}
+            accessibilityRole="button"
+            accessibilityLabel={t('acks.consentNoA11y', { title: item.title })}
+            accessibilityState={{ disabled: sending, busy: sending && !pressed }}
+          >
+            {sending && !pressed ? (
+              <ActivityIndicator color={colors.primary} />
+            ) : (
+              <Text style={[styles.outlineText, { color: colors.primary }]}>{t('acks.consentNo')}</Text>
+            )}
+          </TouchableOpacity>
+        </View>
+      )}
+    </>
   );
 }
 
@@ -305,6 +442,21 @@ const useStyles = makeStyles((c) => ({
   confirmed: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 },
   confirmedGlyph: { fontSize: 18, fontWeight: '700' },
   confirmedText: { flexShrink: 1, fontSize: 15, fontWeight: '700' },
+  unanswered: { fontSize: 15, color: c.text },
+  choices: { gap: 8 },
+  outline: {
+    minHeight: 44,
+    backgroundColor: c.surface,
+    borderWidth: 1,
+    borderColor: c.primary,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginTop: 4,
+  },
+  outlineText: { fontWeight: '700', textAlign: 'center' },
   older: { marginBottom: 10 },
   olderButton: {
     minHeight: 44,

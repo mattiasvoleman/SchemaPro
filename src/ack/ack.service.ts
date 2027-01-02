@@ -556,7 +556,7 @@ export class AckService {
         case 'KV412':
           throw new ConflictException({
             code: ACK_ANSWER_CHANGE_NEEDED,
-            message: 'Du har svarat nej. Ändra svaret under Meddelanden på webben.',
+            message: 'Du har svarat nej. Ändra svaret under Meddelanden.',
           });
         case 'KV422':
           throw new UnprocessableEntityException({ code: ACK_NOT_A_CONSENT_ASK, message: 'Det här meddelandet går bara att bekräfta.' });
