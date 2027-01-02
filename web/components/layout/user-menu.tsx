@@ -66,7 +66,7 @@ export function UserMenu({ userName, email, role }: UserMenuProps) {
           </div>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={signOut}>
+        <DropdownMenuItem data-leaves="" onClick={signOut}>
           <LogOut />
           {t("signOut")}
         </DropdownMenuItem>

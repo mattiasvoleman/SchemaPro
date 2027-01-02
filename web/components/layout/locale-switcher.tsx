@@ -34,8 +34,10 @@ export function LocaleSwitcher() {
         {routing.locales.map((candidate) => (
           <DropdownMenuCheckboxItem
             key={candidate}
+            data-leaves=""
             checked={candidate === locale}
-            onCheckedChange={() => router.replace(pathname, { locale: candidate })}
+            // The query goes with the language: what was chosen on the page, a week or a year, is in the address.
+            onCheckedChange={() => router.replace(pathname + window.location.search, { locale: candidate })}
           >
             {LOCALE_LABELS[candidate] ?? candidate}
           </DropdownMenuCheckboxItem>

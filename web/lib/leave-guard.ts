@@ -6,7 +6,9 @@
  * page starts it from an effect and calls what it returns when the half is gone.
  *
  * Closing the tab, reloading and typing another address are the browser's own question (`beforeunload`: it shows its own
- * words, which a page cannot set). A link inside the app is not a page unload, so it is asked here, with `message`.
+ * words, which a page cannot set). A link inside the app is not a page unload, so it is asked here, with `message`, and so
+ * is a control that takes the reader off the page without being one: the language menu's choices, a notice with a page to
+ * go to and Logga ut say that they do with `data-leaves`, which is all the app shell has to do with this.
  * The browser's Back button is not asked at all: a page cannot stop it without rewriting the history, and what is lost is a
  * half that was laid a moment ago and was never saved. That is the decision, and it is written in the handbook.
  */
@@ -18,14 +20,21 @@ export function guardLeaving(message: string): () => void {
   };
   const click = (event: MouseEvent) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    const link = (event.target instanceof Element ? event.target : null)?.closest("a[href]");
-    if (!(link instanceof HTMLAnchorElement) || link.target === "_blank" || link.hasAttribute("download")) return;
-    const to = new URL(link.href, window.location.href);
-    // Another origin is a real unload, and the browser asks; the same address is not leaving.
-    if (to.origin !== window.location.origin || (to.pathname === window.location.pathname && to.search === window.location.search)) return;
+    const target = event.target instanceof Element ? event.target : null;
+    const control = target?.closest("[data-leaves]");
+    if (control) {
+      // The choice already made in a menu, the language shown, leads to where the reader is.
+      if (control.getAttribute("aria-checked") === "true") return;
+    } else {
+      const link = target?.closest("a[href]");
+      if (!(link instanceof HTMLAnchorElement) || link.target === "_blank" || link.hasAttribute("download")) return;
+      const to = new URL(link.href, window.location.href);
+      // Another origin is a real unload, and the browser asks; the same address is not leaving.
+      if (to.origin !== window.location.origin || (to.pathname === window.location.pathname && to.search === window.location.search)) return;
+    }
     if (!window.confirm(message)) {
       event.preventDefault();
-      // The capture phase of the document comes before React's own listener: the link's navigation never starts.
+      // The capture phase of the document comes before React's own listener: what the press would start never does.
       event.stopPropagation();
     }
   };

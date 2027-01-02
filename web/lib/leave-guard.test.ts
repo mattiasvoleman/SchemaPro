@@ -103,6 +103,52 @@ describe("a link inside the app", () => {
   });
 });
 
+describe("a control that leaves the page without being a link", () => {
+  /** A control with `data-leaves`, as the language menu's choices and Logga ut are, pressed on something inside it. */
+  function choose(attrs: Record<string, string> = {}, init: MouseEventInit = {}): { reached: number } {
+    const control = document.createElement("div");
+    control.setAttribute("data-leaves", "");
+    for (const [name, value] of Object.entries(attrs)) control.setAttribute(name, value);
+    const inner = document.createElement("span");
+    control.append(inner);
+    document.body.append(control);
+    const seen = { reached: 0 };
+    const app = () => {
+      seen.reached += 1;
+    };
+    control.addEventListener("click", app);
+    inner.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ...init }));
+    control.remove();
+    return seen;
+  }
+
+  it("asks, with the page's words, and lets the press through on a yes", () => {
+    guard();
+    expect(choose()).toEqual({ reached: 1 });
+    expect(confirm).toHaveBeenCalledWith("Lämna sidan?");
+  });
+
+  it("stops the press on a no, before the control hears of it", () => {
+    confirm.mockReturnValue(false);
+    guard();
+    expect(choose()).toEqual({ reached: 0 });
+  });
+
+  it("does not ask for the choice already made, and asks for another one of the same menu", () => {
+    guard();
+    expect(choose({ "aria-checked": "true" })).toEqual({ reached: 1 });
+    expect(confirm).not.toHaveBeenCalled();
+    choose({ "aria-checked": "false" });
+    expect(confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks nothing once the guard is stopped", () => {
+    guard()();
+    expect(choose()).toEqual({ reached: 1 });
+    expect(confirm).not.toHaveBeenCalled();
+  });
+});
+
 describe("closing, reloading, typing another address", () => {
   it("is the browser's own question: beforeunload is cancelled while the guard stands", () => {
     guard();
