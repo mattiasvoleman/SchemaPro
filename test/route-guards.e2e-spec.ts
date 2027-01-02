@@ -248,11 +248,11 @@ describe('Route guard coverage (e2e)', () => {
   });
 
   // Administratör som lärare (Users.teaches): a person who is an administrator and teaches may use the teacher's
-  // own routes, one by one. The doors are written out, so that a ninth fails here until it is decided; every
+  // own routes, one by one. The doors are written out, so that one more fails here until it is decided; every
   // other route that lists TEACHER (and not SCHOOL_ADMIN) is refused such a person: the class teacher (CT400) and the
   // cover request's colleague side (SP409) are not opened by the mark, in this series or any other. Three doors are
   // the note to the substitute's (PR 2); five are krisläge's three, the reporting rate's own page and a mentor's
-  // "refer" (PR 4, with the database's arms behind them).
+  // "refer" (PR 4, with the database's arms behind them); two are Ring hem's.
   const TEACHING_ADMINISTRATOR_DOORS = [
     'GET LessonLogController.list',
     'GET LessonLogController.handedOver',
@@ -262,9 +262,11 @@ describe('Route guard coverage (e2e)', () => {
     'POST CrisisTeacherController.mark',
     'GET ReportingRateController.mine',
     'PATCH FamilyController.referLeaveRequest',
+    'GET CallHomeController.mentees',
+    'GET CallHomeController.contacts',
   ];
 
-  it("opens exactly eight routes to an administrator who teaches, each one the teacher's own that lists TEACHER", () => {
+  it("opens exactly ten routes to an administrator who teaches, each one the teacher's own that lists TEACHER", () => {
     const doors = routes.filter((route) => route.asTeacher !== undefined);
     expect(doors.map((route) => `${route.verb} ${route.controller}.${route.method}`).sort()).toEqual([...TEACHING_ADMINISTRATOR_DOORS].sort());
     for (const door of doors) {
@@ -287,7 +289,7 @@ describe('Route guard coverage (e2e)', () => {
     }
   });
 
-  it('refuses an administrator who teaches every route that lists TEACHER and not SCHOOL_ADMIN, but the eight doors', async () => {
+  it('refuses an administrator who teaches every route that lists TEACHER and not SCHOOL_ADMIN, but the ten doors', async () => {
     const person = JSON.stringify({
       authId: '11111111-1111-4111-8111-111111111111',
       role: 'SCHOOL_ADMIN',
@@ -320,8 +322,8 @@ describe('Route guard coverage (e2e)', () => {
     }
     expect(wrong).toEqual([]);
     expect(admitted).toBe(TEACHING_ADMINISTRATOR_DOORS.length);
-    // Exactly what is left: the class teacher's eight routes and the cover request's colleague side's four (20 teacher-only
-    // routes, eight of them doors). A route that became a teacher's own without being decided makes this 13 and fails; a
+    // Exactly what is left: the class teacher's eight routes and the cover request's colleague side's four (22 teacher-only
+    // routes, ten of them doors). A route that became a teacher's own without being decided makes this 13 and fails; a
     // door that is closed again makes it 13 too, and the list of doors above fails first.
     expect(refused).toBe(12);
   });

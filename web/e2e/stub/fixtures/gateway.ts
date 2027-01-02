@@ -1,6 +1,7 @@
 import { route, type GatewayRoute } from "../gateway-routes";
 import { absenceStatsRoutes } from "./gateway-absence-stats";
 import { absenceWatchRoutes } from "./gateway-absence-watch";
+import { callHomeRoutes } from "./gateway-call-home";
 import { analysisRoutes } from "./gateway-analysis";
 import { boardTrayRoutes } from "./gateway-board-tray";
 import { boardFillRoutes } from "./gateway-board-fill";
@@ -86,6 +87,7 @@ export const ROUTE_FILES: Array<{ file: string; routes: GatewayRoute[] }> = [
   { file: "gateway-checklists.ts", routes: checklistsRoutes },
   { file: "gateway-analysis.ts", routes: analysisRoutes },
   { file: "gateway-pupil-onboarding.ts", routes: pupilOnboardingRoutes },
+  { file: "gateway-call-home.ts", routes: callHomeRoutes },
 ];
 
 export const gatewayRoutes: GatewayRoute[] = ROUTE_FILES.flatMap((entry) => entry.routes);

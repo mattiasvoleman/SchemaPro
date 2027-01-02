@@ -51,6 +51,9 @@ export const YEAR_KEYS = {
   duties: STAFFING_KEYS.duties,
   staffingLoad: STAFFING_KEYS.load,
   suggestions: STAFFING_KEYS.suggestions,
+  /** The pupils who left school and are not ended (components/people/left-school.tsx): an activation makes them. */
+  leftSchool: ["leftSchool"],
+  leftSchoolCounts: ["leftSchoolCounts"],
 } as const;
 
 /** What a rollover writes: a year, its groups, members, rows, lov, rules, timplan per årskurs, tjänster and uppdrag. */
@@ -84,4 +87,6 @@ export const AFTER_ACTIVATION = [
   YEAR_KEYS.timplanCoverage,
   YEAR_KEYS.rolloverPreview,
   YEAR_KEYS.activationPreview,
+  YEAR_KEYS.leftSchool,
+  YEAR_KEYS.leftSchoolCounts,
 ] as const;

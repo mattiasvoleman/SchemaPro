@@ -922,6 +922,23 @@ describe('Portal and platform surfaces (e2e)', () => {
         delete (harness.tx as Record<string, unknown>)['$queryRaw'];
       });
 
+      it('takes the last day at school with an end, and with an end alone (D5)', async () => {
+        givenRows([pupil(STUDENT_ID)]);
+        harness.tx['school']!['findUnique']!.mockResolvedValueOnce({ timezone: 'Europe/Stockholm' });
+        harness.tx['user']!['findMany']!.mockResolvedValueOnce([{ id: STUDENT_ID, createdAt: new Date('2025-08-01T00:00:00Z') }]);
+        harness.tx['userDeactivation']!['findMany']!.mockResolvedValueOnce([]);
+
+        const done = await post(UPDATE, { ids: [STUDENT_ID], changes: { isActive: false, leftOn: '2026-06-12' }, dryRun: false }).expect(200);
+        expect(done.body).toMatchObject({ applied: true, done: [STUDENT_ID] });
+
+        for (const changes of [{ leftOn: '2026-06-12' }, { isActive: true, leftOn: '2026-06-12' }]) {
+          const refused = await post(UPDATE, { ids: [STUDENT_ID], changes, dryRun: false }).expect(400);
+          expect(refused.body).toMatchObject({ code: 'USER_LEFT_ON_NEEDS_INACTIVE' });
+        }
+        const bad = await post(UPDATE, { ids: [STUDENT_ID], changes: { isActive: false, leftOn: '12 juni' }, dryRun: false }).expect(400);
+        expect(bad.body.errors.body.join(' ')).toContain('leftOn');
+      });
+
       it('answers a dry-run delete 200 with the report and the counts, which it records as reads', async () => {
         givenRows([pupil(STUDENT_ID, { invitedAt: new Date('2026-08-01T00:00:00Z'), ss12000Id: 'ss-1' })], {
           'StudentGroupMembers.studentId': 5,

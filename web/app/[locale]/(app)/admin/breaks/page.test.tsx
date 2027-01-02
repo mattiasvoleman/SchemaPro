@@ -407,8 +407,11 @@ describe("Vad som sägs när lektioner försvinner", () => {
     fillDates("2027-02-22", "2027-02-26");
     await user.click(screen.getByRole("button", { name: "save" }));
 
-    expect(within(notice()).getByText("title(1)")).toBeInTheDocument();
-    expect(within(notice()).getAllByRole("listitem")).toHaveLength(1);
+    const panel = notice().parentElement!;
+    expect(within(panel).getByText("title(1)")).toBeInTheDocument();
+    expect(within(panel).getAllByRole("listitem")).toHaveLength(1);
+    // Beside the region, not in it: the region is atomic, and would read every row.
+    expect(within(notice()).queryByRole("listitem")).toBeNull();
   });
 
   it("says so when a lov removed nothing, rather than going quiet", async () => {
@@ -485,8 +488,9 @@ describe("Vad som sägs när lektioner försvinner", () => {
     fillDates("2027-02-22", "2027-02-26");
     await user.click(screen.getByRole("button", { name: "save" }));
 
-    expect(notice().innerHTML).not.toContain("destructive");
-    expect(notice().className).not.toContain("sr-only");
+    const box = notice().closest("[data-tone]")!.parentElement!;
+    expect(box.innerHTML).not.toContain("destructive");
+    expect(box.className).not.toContain("sr-only");
   });
 
   it("says on the delete confirm what the removal is about", async () => {
@@ -618,6 +622,43 @@ describe("Vad som sägs innan något sparas", () => {
     expect(said).toContain("restored(30)");
     expect(said).toContain("notified(88)");
     expect(said).not.toContain("substitutes");
+  });
+
+  const extra = { date: "2027-02-23", startTime: "08:00", subjectName: "Matematik", groupName: "8A", kind: "EXTRA" };
+
+  it("keeps the rows of lessons out of what is read aloud, and says there that they are listed", async () => {
+    const lists = { removedExtraOrMovedLessons: [extra], removedLoggedLessons: [{ ...extra, kind: "LOG" }] };
+    previewMock.mockResolvedValue({ ...PREVIEW, ...lists });
+    removeMock.mockResolvedValue({ removedCalendarLessons: 2, ...lists });
+    render(<BreaksPage />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "deleteNamed(Höstlov)" }));
+
+    const dialog = await screen.findByRole("dialog");
+    const asked = within(dialog).getByRole("status");
+    await waitFor(() => expect(asked.textContent).toContain("listed(1)"));
+    expect(asked.textContent).toContain("listedLogged(1)");
+    expect(within(asked).queryByRole("listitem")).toBeNull();
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(2);
+
+    await user.click(screen.getByRole("button", { name: "delete" }));
+    const after = screen.getByRole("status");
+    expect(after.textContent).toContain("effects.removedBreak(Höstlov)");
+    expect(after.textContent).not.toContain("listed");
+    expect(within(after).queryByRole("listitem")).toBeNull();
+    expect(within(after.parentElement!).getAllByRole("listitem")).toHaveLength(2);
+  });
+
+  it("describes the confirm view by its sentences and not by its rows", async () => {
+    previewMock.mockResolvedValue({ ...PREVIEW, removedExtraOrMovedLessons: [extra] });
+    render(<BreaksPage />);
+    await fillIn();
+    const dialog = screen.getByRole("dialog");
+    const described = document.getElementById(dialog.getAttribute("aria-describedby")!)!;
+    expect(described.textContent).toContain("removedPreview(12)");
+    expect(described.textContent).toContain("listed(1)");
+    expect(within(described).queryByRole("listitem")).toBeNull();
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(1);
   });
 
   it("holds the delete until the preview has answered, and lets go when there is none", async () => {

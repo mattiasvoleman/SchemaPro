@@ -728,7 +728,7 @@
     <span class="ui">Min undervisning</span> som menyns andra grupp, efter
     Översikt och Min kalenderprenumeration. Menyn byts vid nästa sidladdning
     efter att markeringen satts
-    eller tagits bort. Gruppen har sju sidor, med samma namn som lärarens egna
+    eller tagits bort. Gruppen har åtta sidor, med samma namn som lärarens egna
     utom <span class="ui">Min frånvaro</span>, som heter
     <span class="ui">Vikariepass och frånvaro</span> hos en lärare:
   </p>
@@ -738,6 +738,7 @@
       <tr><td class="k">Mitt schema</td><td>Hens egna lektioner. Öppnar hen en lektion läser och skriver hen anteckningen till vikarien, om hen står på lektionen och har en tjänst för gruppens läsår. Ingen annan administratör läser den (6.11).</td></tr>
       <tr><td class="k">Larm</td><td>Uppropet för hens grupper när skolan startar ett larm, och länken <span class="ui">Ledningens vy</span> till Krisläge (6.14).</td></tr>
       <tr><td class="k">Närvaro</td><td>Närvaroregistrering för hens lektioner (6.6).</td></tr>
+      <tr><td class="k">Min mentorsklass</td><td>Eleverna som hen är mentor för i dag, var och en med <span class="ui">Ring hem</span>. Är hen inte mentor för någon säger sidan det.</td></tr>
       <tr><td class="k">Min tjänst</td><td>Hens egen tjänst, bara att läsa. Siffrorna räknas ur schemautkastet, som en administratör ser; en lärare ser det publicerade schemat. Sidan säger det.</td></tr>
       <tr><td class="k">Min frånvaro</td><td>Hens egna frånvaroanmälningar och de lektioner hen lämnat över. <span class="ui">Anmäl frånvaro</span> finns bara om skolan låter lärare anmäla sin egen frånvaro (6.2). Inga vikariepass och inga vikariefrågor: se <em>Vad markeringen inte ger</em>.</td></tr>
       <tr><td class="k">Ledighet</td><td>Ledighetsansökningar som hen beslutar som mentor (nedan och 6.7). Sidan hämtar skolans 200 senaste ansökningar i varje flik. Under <span class="ui">Väntar</span> visar den dem där hen är mentor, och under <span class="ui">Beviljade</span> och <span class="ui">Avslagna</span> dem hen själv beslutat och där hen är mentor. Har skolan fler än 200 i en flik säger sidan att listan kan vara avskuren.</td></tr>
@@ -989,9 +990,11 @@
     eller <em>Bara helg</em>. Lov som skolan har men filen saknar tas aldrig bort.
     Under tabellen står hur många publicerade lektioner som tas bort ur
     kalendern när lovet sparas, räknat av servern innan något skrivs, och extra,
-    ditflyttade och loggade lektioner bland dem räknas upp. När en rad flyttar
-    ett lov kan du välja att lägga tillbaka lektionerna på de dagar som öppnas,
-    och att skicka ett besked till dem det gäller. Båda rutorna är ibockade.
+    ditflyttade och loggade lektioner bland dem räknas upp. Extra lektioner
+    kommer inte tillbaka. En lektion som flyttats dit läggs tillbaka på sin egen
+    dag när veckan publiceras igen. När en rad flyttar ett lov kan du välja att
+    lägga tillbaka lektionerna på de dagar som öppnas, och att skicka ett besked
+    till dem det gäller. Båda rutorna är ibockade.
   </p>
   <h4>Vad ett lov tar bort ur kalendern</h4>
   <p>
@@ -1008,6 +1011,9 @@
       inställt eller har närvaro registrerad står kvar.</li>
     <li>Också extra lektioner och lektioner flyttade dit: de lades för en vanlig
       skoldag. Du får dem uppräknade.</li>
+    <li>Med en lektion följer det som hör till den: lektionslogg och läxa,
+      anteckningen till vikarien, elever som flyttats dit för dagen och
+      vikariebeslutet med sin bekräftelse.</li>
     <li>En extra lektion eller en flytt som görs till en lovdag efteråt står
       kvar.</li>
   </ul>
@@ -1889,7 +1895,11 @@
     vårdnadshavare erbjuder sidan att koppla den personen i stället för att
     göra en till. Är personen med adressen avslutad kopplas den inte; sidan
     säger det och länkar till Personer. Inget skickas till någon förrän du trycker på
-    <span class="ui">Skicka inbjudan</span>.
+    <span class="ui">Skicka inbjudan</span>. En vårdnadshavares telefonnummer
+    står vid namnet och går att ringa från, om skolan har det; en avslutad
+    vårdnadshavares nummer visas inte, och är vårdnadshavaren märkt med skyddad
+    identitet står märket i stället för numret. Lärarna får
+    numren en elev i taget med <em>Ring hem</em> (se lärarmanualen, 4.12).
   </p>
   <p>
     En klass i det läsår som pågår har eleven i sina listor direkt, och en
@@ -16128,7 +16138,7 @@
       <tr><td class="k">Försommar</td><td>Uppdatera grunddata</td><td>Nya salar, ändrade klasser, personal som slutar eller tillkommer. Tjänster och uppdrag som ändras till det nya läsåret — en nedsättning som upphör, ett nytt mentorskap — ändras på tjänstefördelningssidan.</td></tr>
       <tr><td class="k">Innan sommaren</td><td>Timplan och tillgänglighet</td><td>Fas 2 i sin helhet, för det nya läsåret. Det tidskrävande momentet — planera in det.</td></tr>
       <tr><td class="k">Innan sommaren</td><td>Generera och granska</td><td>Nästa läsårs schema, på de förberäknade klasslistorna (8.2). Iterera: generera, lås det som är bra, generera om.</td></tr>
-      <tr><td class="k">Efter sista skoldagen</td><td>Aktivera det nya läsåret</td><td>Eleverna flyttar till sina nya klasser och nians går ut (8.3).</td></tr>
+      <tr><td class="k">Efter sista skoldagen</td><td>Aktivera det nya läsåret</td><td>Eleverna flyttar till sina nya klasser och nians går ut (8.3). Avsluta sedan dem som gick ut, med sista skoldagen.</td></tr>
       <tr><td class="k">Sensommar</td><td>Granska efter sommarens klassbyten</td><td>Klassbyten och nya elever efter genereringen kan ge krockar; de ritas i grundschemat. Justera, eller generera om med hög <span class="ui">Schemastabilitet</span>.</td></tr>
       <tr><td class="k">Före terminsstart</td><td>Spara version och publicera</td><td>Publicera hela terminen eller läsåret.</td></tr>
       <tr><td class="k">Oktober</td><td>SCB Pedagogisk personal</td><td>Mätdatum 15 oktober. Hämta SCB-filen under <span class="path">Rapporter › Tjänstefördelning</span>, fyll i personnummer och det listan under knappen nämner, och kontrollera den (6.9).</td></tr>
@@ -16406,8 +16416,40 @@
     <em>går ut</em> och vilka som blir <em>utan klass</em> — med namn och skäl,
     till exempel en klass som inte rullades vidare. Aktiveringen gör det nya
     läsåret aktivt och flyttar eleverna i ett enda steg. Elever som går ut
-    behåller aktiva konton utan klass; placera eleverna utan klass under
-    <span class="path">Grunddata › Personer</span>.
+    behåller aktiva konton utan klass tills de avslutas (se nedan); placera
+    eleverna utan klass under <span class="path">Grunddata › Personer</span>.
+  </p>
+  <p>
+    <strong>Avsluta dem som gick ut.</strong> När aktiveringen har flyttat
+    eleverna visar dialogen vilka som gick ut, alla ikryssade, med det gamla
+    läsårets sista dag förifylld som <span class="ui">Sista skoldag</span>.
+    Ändra dagen eller bocka ur dem som ska vara kvar och tryck
+    <span class="ui">Avsluta N elever</span>. Elevernas tid räknas då till och
+    med den dagen, precis som när en elev avslutas med <em>Ett datum</em>.
+    <span class="ui">Inte nu</span> stänger dialogen; under
+    <span class="path">Grunddata › Personer</span> står sedan en knapp för
+    varje avslutat läsår med sådana elever, <em>Gick ut 2026/27 (12)</em>, med
+    samma datumfält och avslut. Listan under Personer läses ur elevernas
+    klasshistorik: den tar med aktiva elever utan klass och utan planerad
+    start vars klass höll till det läsårets sista dag, men inte den som gått om
+    eller tagits ur klassen under året. En elev som lades i en klass först
+    efter sista dagen har ingen sådan dag i historiken och står bara i dialogen
+    efter aktiveringen; stänger ni den avslutas eleven som andra under
+    Personer. Ändras det avslutade läsårets sista dag efteråt stämmer historiken
+    inte längre med den, och de eleverna står då inte i listan.
+  </p>
+  <p>
+    Den som får avsluta är den som sköter Personer (rektor, fullständig
+    administratör eller expeditionen). Aktiverar någon annan läsåret säger
+    dialogen hur många som gick ut och att de avslutas från Personer. En elev
+    som lades till i Rastra efter den valda dagen, eller aktiverades igen
+    efter den, går inte att avsluta med den dagen: eleven står urbockad med
+    skälet. Det gör också den som sedan listan lästes har avslutats, fått en
+    klass eller fått en planerad start, så att två som avslutar samtidigt inte
+    skriver över varandras dag. Medan avslutningen pågår går dialogen inte att
+    stänga. Vårdnadshavarnas konton ändras inte. Elever från elevregistret
+    avslutas på samma sätt; synken aktiverar dem inte igen, och så länge
+    registret har dem kvar står de i synkens lista som avslutade i Rastra.
   </p>
   <p>
     Flytten skrivs i klasshistoriken (4.1, Stadium) i samma steg. Aktiveras

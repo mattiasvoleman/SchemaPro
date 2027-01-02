@@ -228,6 +228,36 @@ export interface PlannedMoves {
   supersededBy: { yearId: string; pupils: number } | null;
 }
 
+/**
+ * The class a pupil of `home` reaches in `yearId` along the successor links,
+ * or the class the chain breaks at.
+ */
+export function followSuccessors<G extends { id: string; academicYearId: string }>(
+  successorOf: ReadonlyMap<string, G>,
+  home: G,
+  yearId: string,
+): G {
+  let at = home;
+  for (let hops = 0; at.academicYearId !== yearId && hops <= MAX_CHAIN_HOPS; hops++) {
+    const next = successorOf.get(at.id);
+    if (!next) break;
+    at = next;
+  }
+  return at;
+}
+
+/** The year after each year of `yearId`'s chain, toward it: whose graduatingGradeLevel labels a break. */
+export function yearsAfter(years: readonly ActivationYear[], yearId: string): Map<string, ActivationYear> {
+  const year = years.find((candidate) => candidate.id === yearId)!;
+  const chain = chainOf(years, yearId);
+  return new Map(chain.map((previous, index) => [previous.id, index === 0 ? year : chain[index - 1]!]));
+}
+
+/** A pupil whose chain breaks left school when the class it broke at was at or above the next year's graduating grade. */
+export function graduatesFrom(gradeLevel: number | null, graduating: number | null): boolean {
+  return gradeLevel !== null && graduating !== null && gradeLevel >= graduating;
+}
+
 export function planMoves(source: ActivationSource): PlannedMoves {
   const yearById = new Map(source.years.map((year) => [year.id, year]));
   const year = yearById.get(source.yearId)!;
@@ -239,11 +269,7 @@ export function planMoves(source: ActivationSource): PlannedMoves {
   for (const group of source.groups) {
     if (group.predecessorId) successorOf.set(group.predecessorId, group);
   }
-  // The year after each chain year, toward `year`: whose G labels a break.
-  const nextYearOf = new Map<string, ActivationYear>();
-  for (const [index, previous] of chain.entries()) {
-    nextYearOf.set(previous.id, index === 0 ? year : chain[index - 1]!);
-  }
+  const nextYearOf = yearsAfter(source.years, year.id);
 
   const writes = new Map<string, ActivationMove>();
   const record = (from: ActivationGroup, to: ActivationGroup | null, studentId: string) => {
@@ -296,14 +322,7 @@ export function planMoves(source: ActivationSource): PlannedMoves {
     if (runsUntil === null || homeYear.endDate > runsUntil.date) {
       runsUntil = { date: homeYear.endDate, name: homeYear.name };
     }
-    let at = home;
-    let hops = 0;
-    while (at.academicYearId !== year.id && hops <= MAX_CHAIN_HOPS) {
-      const next = successorOf.get(at.id);
-      if (!next) break;
-      at = next;
-      hops++;
-    }
+    const at = followSuccessors(successorOf, home, year.id);
     if (at.academicYearId === year.id) {
       if (at.kind === 'CLASS') {
         record(home, at, student.id);
@@ -315,7 +334,7 @@ export function planMoves(source: ActivationSource): PlannedMoves {
     }
     record(home, null, student.id);
     const graduating = nextYearOf.get(at.academicYearId)?.graduatingGradeLevel ?? null;
-    if (at.gradeLevel !== null && graduating !== null && at.gradeLevel >= graduating) {
+    if (graduatesFrom(at.gradeLevel, graduating)) {
       graduates.push(student.id);
     } else {
       unplaced.push({ studentId: student.id, fromGroupId: home.id, reason: 'NO_SUCCESSOR' });

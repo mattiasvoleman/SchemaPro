@@ -1,13 +1,13 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
-import type { PrismaClient, SchoolBreak } from '@prisma/client';
+import type { Prisma, PrismaClient, SchoolBreak } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../database/prisma.service';
 import { CalendarService } from '../calendar/calendar.service';
 import { tellNewMentors } from '../family/leave-notices';
 import { gatheredInto, NotificationsService, type NoticeInput } from '../notifications/notifications.service';
 import { requireSchoolId } from '../common/utils/request-context';
-import { rethrowPrismaError } from '../common/utils/prisma-errors';
-import { enterPublication, type PublishMode } from '../publication/publish-mode';
+import { rethrowPrismaError, writeConflict } from '../common/utils/prisma-errors';
+import { enterPublication, isLockTimeout, type PublishMode } from '../publication/publish-mode';
 import { parseDateString } from '../common/utils/time';
 import { readYearBoundsForShare } from './academic-year-bounds';
 import {
@@ -146,6 +146,18 @@ interface WantedRow {
   endDate: Date;
   minGradeLevel: number | null;
   maxGradeLevel: number | null;
+}
+
+/**
+ * A row somebody else holds (a recipient's, a lesson's) is waited for this long and no longer by a write that holds the publication lock, which every other
+ * grundschema write waits for; the write then answers 409 WRITE_CONFLICT with nothing saved.
+ */
+const boundLockWaits = (tx: Prisma.TransactionClient): Promise<number> => tx.$executeRaw`SELECT set_config('lock_timeout', '5s', true)`;
+
+/** A lock waited out is a write that lost to another: nothing was saved, and it is tried again. */
+function rethrowLovError(error: unknown): never {
+  if (isLockTimeout(error)) throw writeConflict();
+  return rethrowPrismaError(error);
 }
 
 @Injectable()
@@ -287,6 +299,7 @@ export class SchoolBreaksService {
         async (tx) => {
           // First, before anything is read: no publication lays a lesson while this takes them (school-break-closing.ts).
           const mode = await enterPublication(tx, schoolId);
+          await boundLockWaits(tx);
           const year = await readYearBoundsForShare(tx, dto.academicYearId);
           this.assertRangeFitsYear(year, startDate, endDate);
 
@@ -324,7 +337,7 @@ export class SchoolBreaksService {
         notificationsFailed: await this.failedToTell(user, saved.told, saved.settled.notices),
       };
     } catch (error) {
-      rethrowPrismaError(error);
+      rethrowLovError(error);
     }
   }
 
@@ -364,6 +377,7 @@ export class SchoolBreaksService {
       const done = await this.prisma.withRls(user, async (tx) => {
         // A dry run writes nothing and waits for nobody.
         const mode = dryRun ? null : await enterPublication(tx, schoolId);
+        if (!dryRun) await boundLockWaits(tx);
         const year = await this.fitYear(tx, dto.academicYearId, wanted);
 
         // Every lov of the school as it stood before this list: what is closed already is not taken again.
@@ -407,7 +421,7 @@ export class SchoolBreaksService {
       if (dryRun) return done.result;
       return { ...done.result, notificationsFailed: await this.failedToTell(user, done.told, done.notices) };
     } catch (error) {
-      rethrowPrismaError(error);
+      rethrowLovError(error);
     }
   }
 
@@ -425,6 +439,7 @@ export class SchoolBreaksService {
         user,
         async (tx): Promise<never> => {
           const mode = await enterPublication(tx, schoolId);
+          await boundLockWaits(tx);
           const year = await this.fitYear(tx, dto.academicYearId, wanted);
           const before = (await tx.schoolBreak.findMany()) ?? [];
           for (const id of new Set(dto.removeIds ?? [])) {
@@ -441,7 +456,7 @@ export class SchoolBreaksService {
       );
     } catch (error) {
       if (error instanceof Previewed) return { ...error.effects, notificationsFailed: false };
-      rethrowPrismaError(error);
+      rethrowLovError(error);
     }
   }
 
@@ -603,13 +618,8 @@ export class SchoolBreaksService {
   /**
    * A move closes the days it newly covers, and no others: a lov takes what lay
    * on a day when the day was closed, and never what is laid there after
-   * (school-break-closing.ts). A save that moves nothing, a rename, takes
-   * nothing.
-   *
-   * It used to purge the row's whole range on every save, on purpose: a lesson
-   * that had come into the range after the lov was saved would otherwise stay.
-   * But what comes there after is laid on purpose (an extra lesson on a lov
-   * day) and a save of the row, to mend its name, took it. What must not
+   * (school-break-closing.ts), which is laid on purpose (an extra lesson on a
+   * lov day). A save that moves nothing, a rename, takes nothing. What must not
    * happen is a publication laying lessons on the days while they are being
    * closed, and the publication lock settles that.
    *
@@ -633,6 +643,7 @@ export class SchoolBreaksService {
     try {
       const saved = await this.prisma.withRls(user, async (tx) => {
         const mode = await enterPublication(tx, schoolId);
+        await boundLockWaits(tx);
         // The range is checked as it will END UP, not as it arrived: a PATCH
         // carrying only `endDate` still has to be measured against the
         // `startDate` already on the row, or half a lov escapes its läsår
@@ -712,7 +723,7 @@ export class SchoolBreaksService {
         notificationsFailed: await this.failedToTell(user, saved.told, saved.settled.notices),
       };
     } catch (error) {
-      rethrowPrismaError(error);
+      rethrowLovError(error);
     }
   }
 
@@ -727,6 +738,7 @@ export class SchoolBreaksService {
         user,
         async (tx) => {
           const mode = await enterPublication(tx, schoolId);
+          await boundLockWaits(tx);
           const before = (await tx.schoolBreak.findMany()) ?? [];
           await tx.schoolBreak.delete({ where: { id } });
           const settled = await this.settle(tx, user, {
@@ -744,7 +756,7 @@ export class SchoolBreaksService {
       );
       return { ...saved.settled.effects, notificationsFailed: await this.failedToTell(user, saved.told, saved.settled.notices) };
     } catch (error) {
-      rethrowPrismaError(error);
+      rethrowLovError(error);
     }
   }
 

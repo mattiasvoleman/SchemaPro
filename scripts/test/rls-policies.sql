@@ -61471,6 +61471,8 @@ INSERT INTO tl_may VALUES ('F', 'app.coming_pairs_written(p_groups uuid[], p_sub
 -- What a guardian reads of a child's attendance (20270424090000): a lesson nobody marked is "not reported" only when it had a teacher to mark it, and an
 -- administrator who teaches is one.
 INSERT INTO tl_may VALUES ('F', 'app.guardian_child_attendance(p_student uuid, p_from date, p_to date)');
+-- Ring hem (20270513090000): the numbers are a teacher's to ask, and an administrator who teaches is asked the mark (section 810 proves both).
+INSERT INTO tl_may VALUES ('F', 'app.call_home_contacts(p_student uuid)');
 
 CREATE TEMP TABLE tl_have ON COMMIT DROP AS
 SELECT 'P'::text AS kind, tablename::text || '.' || policyname::text AS name,
@@ -75334,5 +75336,113 @@ BEGIN
   PERFORM pg_temp.vo_expect('790 which takes its teacher with it', (SELECT count(*)::text FROM "CalendarLessonTeachers" WHERE "calendarLessonId" = lesson), '0');
 
   RAISE NOTICE 'ut 790: % checks', current_setting('vo.checks');
+END $$;
+ROLLBACK;
+
+-- Section 810: ring hem (20270513090000), app.call_home_contacts.
+--
+-- The numbers behind Ring hem, to a teacher or an administrator who teaches, about an active pupil of their own school.
+-- A pupil not of age: the active guardians who have a number and no protected identity, and not the pupil's own. A pupil
+-- of age: the pupil's own row alone. A pupil with a protected identity, and every other asker: nothing. Which teacher
+-- may ask about which pupil is the gateway's rule. PostgREST's role cannot call it.
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+SELECT set_config('vo.checks', '0', true);
+CREATE FUNCTION pg_temp.e810_person(p_school uuid, p_role "UserRole", p_name text, p_phone text) RETURNS uuid LANGUAGE sql AS $f$
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", phone, "updatedAt")
+  VALUES (p_school, format('e810-%s@example.invalid', lower(p_name)), p_name, 'E810', p_role,
+          CASE WHEN p_role = 'SCHOOL_ADMIN' THEN 'EXPEDITION'::"AdminProfile" END, gen_random_uuid(), true, p_phone, now())
+  RETURNING id;
+$f$;
+CREATE FUNCTION pg_temp.e810_answer(p_sub text, p_pupil uuid) RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE
+  answer text;
+BEGIN
+  PERFORM pg_temp.vo_as(p_sub);
+  SELECT coalesce(string_agg(CASE WHEN c."isPupil" THEN 'pupil ' ELSE '' END || c."firstName" || ' ' || coalesce(c.phone, '-'), ', ' ORDER BY c."firstName"), '(none)')
+    INTO answer FROM app.call_home_contacts(p_pupil) c;
+  RETURN answer;
+END $f$;
+
+DO $$
+DECLARE
+  rektor constant text := '00000000-0000-4000-8000-000000000106';
+  elsewhere constant text := '00000000-0000-4000-8000-000000005010';
+  s uuid;
+  teacher uuid; admin uuid; teaching uuid;
+  pupil uuid; gun uuid; hidden uuid; quiet uuid; gone uuid;
+  teacher_sub text; admin_sub text; teaching_sub text; pupil_sub text; gun_sub text;
+BEGIN
+  PERFORM pg_temp.vo_as(rektor);
+  s := app.current_school_id();
+  teacher := pg_temp.e810_person(s, 'TEACHER', 'Lars', NULL);
+  admin := pg_temp.e810_person(s, 'SCHOOL_ADMIN', 'Expeditionen', NULL);
+  teaching := pg_temp.e810_person(s, 'SCHOOL_ADMIN', 'Undervisande', NULL);
+  pupil := pg_temp.e810_person(s, 'STUDENT', 'Elsa', ' 070-000 00 01 ');
+  gun := pg_temp.e810_person(s, 'GUARDIAN', 'Gun', ' 070-000 00 02 ');
+  hidden := pg_temp.e810_person(s, 'GUARDIAN', 'Dold', '070-000 00 03');
+  quiet := pg_temp.e810_person(s, 'GUARDIAN', 'Tyst', '  ');
+  gone := pg_temp.e810_person(s, 'GUARDIAN', 'Slutat', '070-000 00 04');
+  UPDATE "Users" SET "isActive" = false WHERE id = gone;
+  INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES (s, gun, pupil), (s, hidden, pupil), (s, quiet, pupil), (s, gone, pupil);
+  INSERT INTO "PersonProtections" ("userId", "schoolId", source) VALUES (hidden, s, 'MANUAL');
+  INSERT INTO "TeacherEmployments" ("schoolId", "userId", "academicYearId", "employmentPercent", "updatedAt")
+  SELECT s, teaching, y.id, 40, now() FROM "AcademicYears" y WHERE y."schoolId" = s AND y."isActive";
+  UPDATE "Users" SET "teaches" = true WHERE id = teaching;
+  -- Read while the rector may: an asker does not read the others.
+  SELECT "authId"::text INTO teacher_sub FROM "Users" WHERE id = teacher;
+  SELECT "authId"::text INTO admin_sub FROM "Users" WHERE id = admin;
+  SELECT "authId"::text INTO teaching_sub FROM "Users" WHERE id = teaching;
+  SELECT "authId"::text INTO pupil_sub FROM "Users" WHERE id = pupil;
+  SELECT "authId"::text INTO gun_sub FROM "Users" WHERE id = gun;
+  PERFORM pg_temp.vo_as(elsewhere);
+  PERFORM pg_temp.vo_true('810 the other teacher is of another school', (SELECT "schoolId" <> s AND role = 'TEACHER' FROM "Users" WHERE "authId"::text = elsewhere));
+
+  PERFORM pg_temp.vo_expect('810 a teacher is given the guardian who has a number and no mark', pg_temp.e810_answer(teacher_sub, pupil), 'Gun 070-000 00 02');
+  PERFORM pg_temp.vo_expect('810 an administrator who teaches likewise', pg_temp.e810_answer(teaching_sub, pupil), 'Gun 070-000 00 02');
+  PERFORM pg_temp.vo_expect('810 an administrator who does not teach is answered nothing', pg_temp.e810_answer(admin_sub, pupil), '(none)');
+  PERFORM pg_temp.vo_expect('810 the pupil is answered nothing', pg_temp.e810_answer(pupil_sub, pupil), '(none)');
+  PERFORM pg_temp.vo_expect('810 a guardian is answered nothing', pg_temp.e810_answer(gun_sub, pupil), '(none)');
+  PERFORM pg_temp.vo_expect('810 a teacher of another school is answered nothing', pg_temp.e810_answer(elsewhere, pupil), '(none)');
+  -- With a guardian's link and number to answer with, so that only the role stands between them and an answer.
+  PERFORM pg_temp.vo_as(rektor);
+  INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES (s, gun, admin);
+  PERFORM pg_temp.vo_expect('810 nothing about a person who is no pupil', pg_temp.e810_answer(teacher_sub, admin), '(none)');
+  PERFORM pg_temp.vo_as(rektor);
+  DELETE FROM "GuardianStudents" WHERE "studentId" = admin;
+
+  PERFORM pg_temp.vo_as(rektor);
+  INSERT INTO "PersonProtections" ("userId", "schoolId", source) VALUES (pupil, s, 'MANUAL');
+  PERFORM pg_temp.vo_expect('810 a pupil with a protected identity: nothing', pg_temp.e810_answer(teacher_sub, pupil), '(none)');
+  PERFORM pg_temp.vo_as(rektor);
+  DELETE FROM "PersonProtections" WHERE "userId" = pupil;
+
+  INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") VALUES (pupil, s, DATE '2020-01-01');
+  PERFORM pg_temp.vo_expect('810 a pupil of age: their own number and no guardian', pg_temp.e810_answer(teacher_sub, pupil), 'pupil Elsa 070-000 00 01');
+  PERFORM pg_temp.vo_as(rektor);
+  UPDATE "Users" SET phone = NULL WHERE id = pupil;
+  PERFORM pg_temp.vo_expect('810 a pupil of age with no number is still said to be of age', pg_temp.e810_answer(teacher_sub, pupil), 'pupil Elsa -');
+  PERFORM pg_temp.vo_as(rektor);
+  INSERT INTO "PersonProtections" ("userId", "schoolId", source) VALUES (pupil, s, 'MANUAL');
+  -- The same answer as for a number that is missing, or the answer tells the mark.
+  PERFORM pg_temp.vo_as(rektor);
+  UPDATE "Users" SET phone = '070-000 00 01' WHERE id = pupil;
+  PERFORM pg_temp.vo_expect('810 a pupil of age with a protected identity: said to be of age, no number', pg_temp.e810_answer(teacher_sub, pupil), 'pupil Elsa -');
+  PERFORM pg_temp.vo_as(rektor);
+  DELETE FROM "PersonProtections" WHERE "userId" = pupil;
+  UPDATE "Users" SET "isActive" = false WHERE id = pupil;
+  PERFORM pg_temp.vo_expect('810 a pupil who has ended: nothing', pg_temp.e810_answer(teacher_sub, pupil), '(none)');
+
+  PERFORM pg_temp.vo_expect('810 the API may call it, and PostgREST''s roles may not',
+    concat_ws(' ', has_function_privilege('app_authenticated', 'app.call_home_contacts(uuid)', 'EXECUTE'),
+                   has_function_privilege('authenticated', 'app.call_home_contacts(uuid)', 'EXECUTE'),
+                   has_function_privilege('anon', 'app.call_home_contacts(uuid)', 'EXECUTE')), 't f f');
+
+  PERFORM pg_temp.vo_true('810 the function is definer with a fixed search_path',
+    (SELECT p.prosecdef AND EXISTS (SELECT 1 FROM unnest(p.proconfig) AS c WHERE c LIKE 'search_path=%public%pg_temp%')
+       FROM pg_proc p WHERE p.oid = 'app.call_home_contacts(uuid)'::regprocedure));
+
+  RAISE NOTICE 'ut 810: % checks', current_setting('vo.checks');
 END $$;
 ROLLBACK;

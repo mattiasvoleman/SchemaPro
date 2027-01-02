@@ -154,7 +154,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { BreakChoices, BreakEffects, worthAsking } from "@/components/schedule/break-effects";
+import { BreakChoices, BreakEffects, BreakLists, worthAsking } from "@/components/schedule/break-effects";
 import { ApiError } from "@/lib/api";
 import { apiErrorText } from "@/lib/api-error-text";
 
@@ -579,26 +579,30 @@ export default function BreaksPage() {
         the page's space-y-4 does not draw a second gap around nothing, and
         still in the accessibility tree, which display:none would take it out
         of — and back in WITH its text, the very thing this region exists to
-        avoid. The Notice inside has no role of its own; this region speaks.
+        avoid. The Notice around it has no role of its own; this region speaks.
+
+        The list of lessons is beside it and not in it: an atomic region reads
+        all it holds at once, and a hundred rows are not an announcement. The
+        region says how many; the list is there to be read.
       */}
-      <div
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        className={notice ? undefined : "sr-only"}
-      >
-        {notice ? (
-          <Notice role={null} className="max-w-prose leading-relaxed">
-            {notice.calendar
-              ? t("calendar.savedNotice", { ...notice.calendar, removed: notice.effects.removedCalendarLessons })
-              : notice.deleted
-                ? t("effects.removedBreak", { name: notice.name })
-                : notice.effects.removedCalendarLessons > 0
-                  ? t("removedLessons", { name: notice.name, count: notice.effects.removedCalendarLessons })
-                  : t("removedNone", { name: notice.name })}
-            <BreakEffects effects={notice.effects} />
-          </Notice>
-        ) : null}
+      <div className={notice ? undefined : "sr-only"}>
+        <Notice role={null} className="max-w-prose leading-relaxed">
+          <div role="status" aria-live="polite" aria-atomic="true">
+            {notice ? (
+              <>
+                {notice.calendar
+                  ? t("calendar.savedNotice", { ...notice.calendar, removed: notice.effects.removedCalendarLessons })
+                  : notice.deleted
+                    ? t("effects.removedBreak", { name: notice.name })
+                    : notice.effects.removedCalendarLessons > 0
+                      ? t("removedLessons", { name: notice.name, count: notice.effects.removedCalendarLessons })
+                      : t("removedNone", { name: notice.name })}
+                <BreakEffects effects={notice.effects} />
+              </>
+            ) : null}
+          </div>
+          {notice ? <BreakLists effects={notice.effects} /> : null}
+        </Notice>
       </div>
 
       {refetchFailed ? (
@@ -946,11 +950,15 @@ export default function BreaksPage() {
           </DialogHeader>
           {asking ? (
             <div className="space-y-4">
-              <DialogDescription asChild>
-                <div className="rounded-md bg-muted px-3 py-2 text-sm leading-relaxed text-foreground">
-                  <BreakEffects effects={asking} preview />
-                </div>
-              </DialogDescription>
+              {/* The sentences describe the dialog; the lists are beside them, or they would all be read with it. */}
+              <div className="rounded-md bg-muted px-3 py-2 text-sm leading-relaxed text-foreground">
+                <DialogDescription asChild className="text-foreground">
+                  <div>
+                    <BreakEffects effects={asking} preview />
+                  </div>
+                </DialogDescription>
+                <BreakLists effects={asking} preview />
+              </div>
               <BreakChoices effects={asking} fill={fill} notify={notify} onFill={setFill} onNotify={setNotify} />
             </div>
           ) : (
@@ -1109,19 +1117,24 @@ export default function BreaksPage() {
         confirmDisabled={removal !== null && removal.id === deleting?.id && removal.effects === null}
         onConfirm={confirmDelete}
       >
-        <div role="status" aria-live="polite" className="text-sm leading-relaxed">
-          {removal !== null && removal.id === deleting?.id ? (
-            removal.effects === null ? (
-              <span className="inline-flex items-center gap-2">
-                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                {t("effects.counting")}
-              </span>
-            ) : (
-              <div className="space-y-3">
+        <div className="space-y-3 text-sm leading-relaxed">
+          <div role="status" aria-live="polite" aria-atomic="true">
+            {removal !== null && removal.id === deleting?.id ? (
+              removal.effects === null ? (
+                <span className="inline-flex items-center gap-2">
+                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                  {t("effects.counting")}
+                </span>
+              ) : (
                 <BreakEffects effects={removal.effects} preview />
-                <BreakChoices effects={removal.effects} fill={fill} notify={notify} onFill={setFill} onNotify={setNotify} />
-              </div>
-            )
+              )
+            ) : null}
+          </div>
+          {removal !== null && removal.id === deleting?.id && removal.effects !== null ? (
+            <>
+              <BreakLists effects={removal.effects} preview />
+              <BreakChoices effects={removal.effects} fill={fill} notify={notify} onFill={setFill} onNotify={setNotify} />
+            </>
           ) : null}
         </div>
       </ConfirmDialog>

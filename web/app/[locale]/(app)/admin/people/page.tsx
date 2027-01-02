@@ -91,6 +91,9 @@ const StudentsBulkDialogs = lazy(() =>
 );
 // One pupil's Ta bort, Avsluta and Börja igen: the same chunk, fetched on the first click.
 const PupilDialog = lazy(() => import("./students-bulk-dialogs").then((module) => ({ default: module.PupilDialog })));
+const LeftSchoolSelection = lazy(() =>
+  import("@/components/people/left-school").then((module) => ({ default: module.LeftSchoolSelection })),
+);
 import type { BulkMode, PupilMode } from "./students-bulk-dialogs";
 import { useBulkSelection } from "@/lib/bulk-selection";
 import { BulkSelectionBar, SelectAllCheckbox, SelectRowCheckbox } from "@/components/bulk/bulk-selection";
@@ -1364,6 +1367,11 @@ export default function PeoplePage() {
         <>
           {detailsFailed ? (
             <LoadError variant="inline" title={t("detailsFailed")} hint={t("detailsFailedHint")} />
+          ) : null}
+          {writesPeople ? (
+            <Suspense fallback={null}>
+              <LeftSchoolSelection />
+            </Suspense>
           ) : null}
           <TableCard caption={t("tableCaption")}>
             <TableHeader>

@@ -11,12 +11,12 @@ import { TEACHER_NAV } from "./teacher-nav";
  * It is made from the teacher's menu and not written out again, so that a row
  * of the teacher's whose path or glyph changes changes here with it, and a row
  * the teacher's menu loses is a row this group fails a test for
- * (role-nav.test.tsx lists the seven) and not one that goes missing unseen.
+ * (role-nav.test.tsx lists the eight) and not one that goes missing unseen.
  *
- * The seven are the pages the teacher's own rights opened for her
+ * The eight are the pages the teacher's own rights opened for her
  * (Administratör som lärare, part 2 to 4): her schedule, the alarm's roll call,
- * the register, her tjänst, her absence, the leave she decides as a mentor and
- * her reporting rate. Each shows her own rows: the view narrows, the rights
+ * the register, her mentor class, her tjänst, her absence, the leave she decides
+ * as a mentor and her reporting rate. Each shows her own rows: the view narrows, the rights
  * stay the administrator's. What stays out, and why:
  *   - Klasslärarens schema: the class teacher (CT400) is a teacher's post, and
  *     the database refuses an administrator it.
@@ -37,6 +37,7 @@ export const TEACHING_ADMIN_ROWS = [
   "mySchedule",
   "myCrisis",
   "attendance",
+  "myMentorClass",
   "myStaffing",
   "myCover",
   "myLeave",

@@ -10537,7 +10537,7 @@ Section 740 of `scripts/test/rls-policies.sql`, `src/family/leave.service.spec.t
 
 No migration. An *Ångra* (one lesson, several at once, or an absence withdrawn or shortened with its decisions undone) that takes away two or more of one person's vikariepass in one week writes that person one notice and one e-mail for them: `LESSON_COVER_WITHDRAWN` as before, its four fields those of the first pass, with `meta.lessonCount`, `week` and `lessons`. Passes the same *Ångra* gives back to somebody are gathered the same way, as a booking by week is (`LESSON_SUBSTITUTE` with `cover: true`). One pass in a week is told as before, and the class, its guardians and the lesson's teachers get the same rows as before, one for each lesson. The push already says a number; it counts the lessons.
 
-Notices written after the commit (more than 200 lessons, or a decision that ran long) are cut between people's weeks, never inside one, so a piece holds more than 25 lessons when one person's week does.
+Notices written after the commit (more than 200 lessons, or a decision that ran long) are cut between people's weeks, never inside one. A piece therefore holds more than 25 lessons when one person's week does, and also when lessons that several people are told of chain their weeks together.
 
 A web page or app from before the release shows a week's row as its first pass and does not say how many there are.
 
@@ -10693,13 +10693,66 @@ The migration stays. Revert the code of the merge; the column is then neither wr
 
 `src/calendar/room-writers.inventory.spec.ts` and the marks' specs in web and app. On a real database: section 800 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-ny-sal.ts`.
 
+## 91. Ring hem
+
+Migration `20270513090000_en_larare_far_numret_till_den_som_ska_ringas_upp`.
+
+### 91.1 The rule
+
+A teacher, or an administrator who teaches, gets the telephone numbers of one pupil's home at a press (`GET /api/v1/call-home/students/:studentId`): for a pupil of their mentor class today, or a pupil on a lesson they teach today, as its teacher, second teacher or substitute. A cancelled lesson does not count, and the lesson's list of the day does, so a pupil moved for the day is the pupil of the lesson they were moved to. Anyone else is refused (403 `CALL_HOME_NOT_YOURS`). `GET /api/v1/call-home/mentees` lists the mentor's pupils by name and class, with no number.
+
+The numbers are those of the pupil's active guardians who have one. A guardian with a protected identity is left out without that being said. For a pupil of age no guardian's number is given, only the pupil's own where there is one. Of a pupil with a protected identity no number is given, neither theirs nor a guardian's; one of age is answered as a pupil of age whose number is missing. The database says this itself: `app.call_home_contacts(student)` is granted to the API's role only and answers nothing to anyone but a teacher of the school. Which pupil a teacher may ask about is the API's.
+
+Each number given out is in the read log (`GUARDIANS` for the pupil and the guardians, `PEOPLE` for whose number it was), once per reader and person within 15 minutes. A refusal or an answer without a number writes none. The answers are `Cache-Control: no-store`, and neither the web nor the app keeps them.
+
+The web has it on the register of a lesson of today, pupil by pupil, and on *Min mentorsklass*; the app on the register of a lesson of today, by a *Ring hem* button under the pupil's name. The administrator's pupil page shows a guardian's number as a link to call from, no number for an ended guardian, and for a guardian with a protected identity the mark instead of the number. A link is given only where there is no doubt where the number starts and ends: it dials the first run of digits that starts with 0 or + (a dash of any kind counts as a hyphen, a parenthesis after the number as other than (0) is left out), with at least 7 digits and, for a national number, at most 10, for a Swedish one written with +46 or 0046 at most 9 after that; any other text is shown without a link.
+
+### 91.2 Order and rollback
+
+Apply the migration before merging: the API of the merge calls the function. The running API calls nothing new. The migration creates one function and takes no lock on a table. Rollback: revert the merge; the function can stay.
+
+### 91.3 What is not done
+
+- The app has no list of the mentor class.
+- A teacher who had the pupil yesterday, or has them tomorrow, is given no number unless they are the mentor.
+- The numbers are the ones in the school's register: the SS12000 sync brings none.
+
+### 91.4 Tests
+
+`src/call-home/call-home.service.spec.ts`, `test/call-home.e2e-spec.ts`, `web/components/call-home/call-home-dialog.test.tsx`, `web/lib/call-home.test.ts`, the register's and *Min mentorsklass*'s page tests, and in the app `mobile/src/services/callHome.test.ts`, `CallHomeSheet.test.tsx` and the register's tests. On a real database: section 810 of `scripts/test/rls-policies.sql` and checks rh1–rh7 of `scripts/test/probe-ringa-hem.ts`.
+
+## 93. The pupils who left are ended with their last school day
+
+No migration. The activation is unchanged: its graduates stay active, in no class.
+
+### 93.1 The rule
+
+- **Who is listed.** Nothing records that a pupil graduated, so it is read off the class history (`src/users/left-school.ts`): an active pupil in no class, with no start planned, whose latest segment is in a läsår the active one was rolled from and held to that läsår's last day, in a class from which the successor links do not reach the active läsår and whose grade is at or above the next year's graduating grade. That is the label the activation gives, asked again afterwards. A pupil who goes a year again has a class; one taken out of a class during the year is not listed.
+- **Who may read it.** `GET /api/v1/users/students/left-school` answers ids by läsår (and which of them the elevregister knows), or those of one läsår with `?academicYearId=`, which the web asks for; `…/counts` the numbers alone. Both are the Personal area's, refused in the service: a GET asks no area in the guard. The first records the pupils it answers with as read (ROSTER).
+- **Right after an activation** the web lists the activation's own graduates who are still active, not the history's: a pupil put in a class after the läsår's last day has no day of that class in the history, and the activation removes the segment.
+- **What the history cannot say.** Personer lists from the history alone, so such a pupil is not on its list and is ended like anybody else. A last day changed after the activation no longer matches the segments, and that läsår's pupils leave the list. The other way about: a pupil of a graduating class who was moved after the last day to a class that was not rolled, to go the year again, is on the list, since the history ends in the graduating class. Whoever ends them unticks that pupil.
+- **Ending them.** `POST /api/v1/users/students/bulk-update` takes `leftOn` with `isActive: false`, refused pupil by pupil where `PATCH /users/:id` refuses it (a dry run too), and written for the whole set in one statement. With `onlyStillLeft: true`, which the web sends, anybody who is no longer active, in no class and without a planned start is refused under the row lock (`USER_NO_LONGER_LEFT`), so a list that is minutes old ends nobody who has since been given a class, and two people ending it with a day each write one of them. Nothing is sent to the guardians, whose accounts are not touched.
+- **The elevregister.** The sync makes a pupil active again only where it ended the pupil itself. One ended here is a conflict row (*avslutad i Rastra*) in the sync's list while the register keeps them, which is not a change and does not hold the automatic apply.
+
+### 93.2 Order
+
+The API first, then the web and nothing else: the web of the release before does not send `leftOn` or `onlyStillLeft` and does not read the lists.
+
+### 93.3 Rollback
+
+Revert the code of the merge. A `leftOn` already written stays on the person's deactivation period.
+
+### 93.4 Tests
+
+`src/users/left-school.spec.ts`, the `bulkUpdateStudents` and `leftSchool` groups of `users.service.spec.ts`, `web/components/people/left-school.test.tsx` and the activation steps in `admin/years/page.test.tsx`. On a real database, both run by the adapter probe: `scripts/test/probe-de-som-gar-ut.ts` (gu1–gu3, a real activation) and the sync's night after more pupils are ended than its brake (`ss-o` in `scripts/test/probe-ss12000-sync.ts`).
+
 ## 94. A lov takes what lay on the days it newly closes
 
 No migration.
 
 ### 94.1 The rule
 
-A write of a lov takes what lies on the days and årskurser that it closes and that no lov of the school closed before the write. A rename, a change of kind and a lov over days already closed therefore take nothing, and what is put on a closed day afterwards (an extra lesson, a move) stays. A move or a widening takes only on what it adds. Before this release every save of a lov took everything in its range again.
+A write of a lov takes what lies on the days and årskurser that it closes and that no lov of the school closed before the write. A rename, a change of kind and a lov over days already closed therefore take nothing, and what is put on a closed day afterwards (an extra lesson, a move) stays. A move or a widening takes only on what it adds.
 
 Of what is newly closed, everything not yet begun goes:
 
@@ -10711,7 +10764,7 @@ A booked vikarie is told (`LESSON_COVER_WITHDRAWN`, one notice for the lessons o
 
 ### 94.2 Locks and refusals
 
-A create, an update and a saved calendar take the school's publication lock exclusively as their first statement, so no publication and no other grundschema write lands between what they read and what they delete. A save made while a publication runs waits at most ten seconds and is then answered 409 `PUBLISH_IN_PROGRESS`; a write that arrives while a lov is being saved waits for it, or is answered the same after five. A dry run takes no lock. A delete that takes fewer rows than were read answers 409 `WRITE_CONFLICT`, and nothing is saved.
+A create, an update and a saved calendar take the school's publication lock exclusively as their first statement, so no publication and no other grundschema write lands between what they read and what they delete. A save made while a publication runs waits at most ten seconds and is then answered 409 `PUBLISH_IN_PROGRESS`; a write that arrives while a lov is being saved waits for it, or is answered the same after five. A dry run takes no lock. Once it has the lock, such a write waits at most five seconds for a row somebody else holds (a recipient's, a lesson's) and then answers 409 `WRITE_CONFLICT` with nothing saved. The lessons are locked in id order before they are deleted, and a delete that takes fewer rows than were read answers the same, so a register saved at that moment refuses the write rather than being deleted with its lesson.
 
 ### 94.3 Order and rollback
 
@@ -10719,7 +10772,7 @@ Merge. The web reads the new field where the API gives it. Rollback: revert the 
 
 ### 94.4 Tests
 
-`src/resources/school-break-closing.spec.ts` and `school-breaks.service.spec.ts`, and the web's `components/schedule/removed-lessons.test.tsx` and the specs of Lov & studiedagar. On a real database: `scripts/test/probe-skolans-kalender.ts`, with each profile that may save a lov against the row rules (kh, ki) and a publication at the same time in both orders (kj).
+`src/resources/school-break-closing.spec.ts` and `school-breaks.service.spec.ts`, and the web's `components/schedule/removed-lessons.test.tsx` and the specs of Lov & studiedagar. On a real database: `scripts/test/probe-skolans-kalender.ts`, with each profile that may save a lov against the row rules (kh, ki), a publication at the same time in both orders (kj), a locked recipient (kk) and a register saved at the same moment (kl).
 
 ## 95. A lov removed or narrowed fills its days again, and says so once
 
@@ -10739,7 +10792,7 @@ With `notify`, the pupils, guardians and teachers of the lessons the write took 
 
 ### 95.3 Locks and refusals
 
-The removal takes the publication lock exclusively as its first statement, as the other writes of §94 do. The notices are written in a savepoint that waits at most five seconds for a row: a locked recipient costs the notices and not the save, which writes them again after it has committed, and answers `notificationsFailed` when that fails too. A write has 60 seconds.
+The removal and the preview take the publication lock exclusively as their first statement, as the other writes of §94 do, and wait as long as they do for a row after it. The notices are written in a savepoint that waits at most five seconds for a row: a locked recipient costs the notices and not the save, which writes them again after it has committed, and answers `notificationsFailed` when that fails too. A write has 60 seconds.
 
 `DELETE /school-breaks/:id` answers 200 with the effects; it answered 204.
 
@@ -10749,5 +10802,4 @@ Merge. The web and the app read the new fields and the new text where the API gi
 
 ### 95.5 Tests
 
-`src/resources/school-break-opening.spec.ts`, `school-break-notices.spec.ts` and `school-breaks.service.spec.ts`, the web's specs of Lov & studiedagar and of the notice text, and the app's `notificationText.test.ts`. On a real database: `scripts/test/probe-skolans-kalender.ts`, (kk)–(ko).
-
+`src/resources/school-break-opening.spec.ts`, `school-break-notices.spec.ts` and `school-breaks.service.spec.ts`, the web's specs of Lov & studiedagar and of the notice text, and the app's `notificationText.test.ts`. On a real database: `scripts/test/probe-skolans-kalender.ts`, (km)–(kq).

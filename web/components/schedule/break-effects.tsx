@@ -17,10 +17,16 @@ export function worthAsking(effects: SchoolBreakEffects): boolean {
 /**
  * What a save of a lov does to the calendar, in sentences: said before it (`preview`, in the present) and after it (in
  * the past). The numbers are the gateway's own: the preview walks the same road as the save and rolls it back.
+ *
+ * The lessons it names are in BreakLists, which goes outside the live region these sentences are read from: a region
+ * reads all it holds, and a hundred rows are not an announcement. Before a save the sentences say that a list follows.
  */
 export function BreakEffects({ effects, preview = false }: { effects: SchoolBreakEffects; preview?: boolean }) {
   const t = useTranslations("breaks.effects");
+  const tc = useTranslations("breaks.calendar");
   const locale = useLocale();
+  const extra = effects.removedExtraOrMovedLessons?.length ?? 0;
+  const logged = effects.removedLoggedLessons?.length ?? 0;
   const day = new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "sv-SE", { day: "numeric", month: "short", timeZone: "UTC" });
   const date = (iso: string) => day.format(new Date(`${iso}T00:00:00Z`));
   const period = (from: string, to: string) => (from === to ? date(from) : `${date(from)}–${date(to)}`);
@@ -34,8 +40,8 @@ export function BreakEffects({ effects, preview = false }: { effects: SchoolBrea
       {preview && (effects.lessonsWithSubstitute ?? 0) > 0 ? <p>{t("substitutes", { count: effects.lessonsWithSubstitute! })}</p> : null}
       {preview && (effects.lessonsWithMovedPupils ?? 0) > 0 ? <p>{t("movedPupils", { count: effects.lessonsWithMovedPupils! })}</p> : null}
       {preview && (effects.questionsClosed ?? 0) > 0 ? <p>{t("questions", { count: effects.questionsClosed! })}</p> : null}
-      <RemovedLessons lessons={effects.removedExtraOrMovedLessons ?? []} preview={preview} />
-      <RemovedLessons lessons={effects.removedLoggedLessons ?? []} preview={preview} logged />
+      {preview && extra > 0 ? <p className="sr-only">{tc("listed", { count: extra })}</p> : null}
+      {preview && logged > 0 ? <p className="sr-only">{t("listedLogged", { count: logged })}</p> : null}
       {stays > 0 ? <p>{t(key("kept"), { begun: kept!.begun, registered: kept!.registered, cancelled: kept!.cancelled })}</p> : null}
       {(effects.restoredLessons ?? 0) > 0 ? <p>{t(key("restored"), { count: effects.restoredLessons! })}</p> : null}
       {(effects.restoredCancelled ?? 0) > 0 ? <p>{t(key("restoredCancelled"), { count: effects.restoredCancelled! })}</p> : null}
@@ -45,6 +51,16 @@ export function BreakEffects({ effects, preview = false }: { effects: SchoolBrea
       {!preview && (effects.notified ?? 0) > 0 ? <p>{t("notified", { count: effects.notified! })}</p> : null}
       {effects.notificationsFailed ? <p>{t("notificationsFailed")}</p> : null}
     </div>
+  );
+}
+
+/** The lessons a save takes that someone has to know of: the extra and moved-in ones, and the ones with a log. */
+export function BreakLists({ effects, preview = false }: { effects: SchoolBreakEffects; preview?: boolean }) {
+  return (
+    <>
+      <RemovedLessons lessons={effects.removedExtraOrMovedLessons ?? []} preview={preview} />
+      <RemovedLessons lessons={effects.removedLoggedLessons ?? []} preview={preview} logged />
+    </>
   );
 }
 

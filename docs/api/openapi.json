@@ -55,6 +55,9 @@
       "name": "CalendarLessons"
     },
     {
+      "name": "CallHome"
+    },
+    {
       "name": "CancellationBatches"
     },
     {
@@ -5630,6 +5633,94 @@
           "limit": 5,
           "ttlSeconds": 60
         }
+      }
+    },
+    "/api/v1/call-home/mentees": {
+      "get": {
+        "tags": [
+          "CallHome"
+        ],
+        "operationId": "CallHomeController_mentees",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SchoolId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-roles": [
+          "TEACHER"
+        ]
+      }
+    },
+    "/api/v1/call-home/students/{studentId}": {
+      "get": {
+        "tags": [
+          "CallHome"
+        ],
+        "operationId": "CallHomeController_contacts",
+        "parameters": [
+          {
+            "name": "studentId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/SchoolId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-roles": [
+          "TEACHER"
+        ]
       }
     },
     "/api/v1/cancellation-batches": {
@@ -36956,6 +37047,99 @@
         }
       }
     },
+    "/api/v1/users/students/left-school": {
+      "get": {
+        "tags": [
+          "Users"
+        ],
+        "operationId": "UsersController_leftSchool",
+        "parameters": [
+          {
+            "name": "academicYearId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/SchoolId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-roles": [
+          "SCHOOL_ADMIN"
+        ]
+      }
+    },
+    "/api/v1/users/students/left-school/counts": {
+      "get": {
+        "tags": [
+          "Users"
+        ],
+        "operationId": "UsersController_leftSchoolCounts",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SchoolId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-roles": [
+          "SCHOOL_ADMIN"
+        ]
+      }
+    },
     "/api/v1/users/{id}": {
       "delete": {
         "tags": [
@@ -38929,6 +39113,10 @@
           },
           "isActive": {
             "type": "boolean"
+          },
+          "leftOn": {
+            "type": "string",
+            "nullable": true
           }
         }
       },
@@ -38977,6 +39165,9 @@
         "properties": {
           "changes": {
             "$ref": "#/components/schemas/BulkStudentChangesDto"
+          },
+          "onlyStillLeft": {
+            "type": "boolean"
           },
           "ids": {
             "type": "array",

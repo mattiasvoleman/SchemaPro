@@ -270,3 +270,23 @@ describe("Fyll i och säg till", () => {
     expect(body).not.toHaveProperty("fill");
   });
 });
+
+describe("Vad som läses upp före sparningen", () => {
+  it("says that extra and moved lessons are listed below, and only then", () => {
+    queries.count = { data: { ...COUNTED, removedExtraOrMovedLessons: [{ date: "2027-02-23", startTime: "08:00", subjectName: "Matematik", groupName: "8A", kind: "EXTRA" }] }, isPending: false, isError: false };
+    open();
+    expect(screen.getByRole("status")).toHaveTextContent(/willSave\(\d+\|14\) listed\(1\)/);
+  });
+
+  it("says that lessons with a log are listed too", () => {
+    queries.count = { data: { ...COUNTED, removedLoggedLessons: [{ date: "2027-02-23", startTime: "08:00", subjectName: "Matematik", groupName: "8A", kind: "LOG" }] }, isPending: false, isError: false };
+    open();
+    expect(screen.getByRole("status")).toHaveTextContent(/effects\.listedLogged\(1\)/);
+  });
+
+  it("says nothing of a list that is not there", () => {
+    queries.count = { data: COUNTED, isPending: false, isError: false };
+    open();
+    expect(screen.getByRole("status")).not.toHaveTextContent("listed");
+  });
+});

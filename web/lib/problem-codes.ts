@@ -79,6 +79,7 @@ export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
   CALENDAR_LESSON_COMPLETED: [],
   CALENDAR_LESSON_NOT_CANCELLED: [],
   CALENDAR_LESSON_NOT_SCHEDULED: [],
+  CALL_HOME_NOT_YOURS: [],
   CANCELLATION_NOT_FOUND: [],
   CAREER_SHARES_ABOVE_WHOLE: ["first", "lecturer"],
   CHANGE_LESSON_CANNOT_MOVE: [],

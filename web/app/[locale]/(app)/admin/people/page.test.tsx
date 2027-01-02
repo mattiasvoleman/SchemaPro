@@ -281,6 +281,11 @@ vi.mock("@/components/people/protected-identity", () => ({
 // Kommande ändringar (E3a) has a test of its own (components/people/pupil-changes.test.tsx); here the planning write alone.
 const planChange = vi.hoisted(() => vi.fn());
 const waitingChanges = vi.hoisted(() => ({ rows: [] as unknown[], isError: false }));
+// Who left school and is not ended has a test of its own (components/people/left-school.test.tsx).
+vi.mock("@/components/people/left-school", () => ({
+  LeftSchoolSelection: () => <p data-testid="left-school" />,
+}));
+
 vi.mock("@/components/people/pupil-changes", () => ({
   PupilChanges: ({ studentId }: { studentId: string }) => <p data-testid="pupil-changes">{studentId}</p>,
 }));
