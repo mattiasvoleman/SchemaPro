@@ -199,6 +199,14 @@ describe("I dag on the pupil page", () => {
     expect(screen.queryByText("Ingen lektion den dagen.")).toBeNull();
   });
 
+  it("says nothing of a day without lessons in the week when the register is not read", async () => {
+    state.week = weekOf([]);
+    state.register = [failed()];
+    show();
+    expect(await screen.findByText("Närvaron gick inte att hämta. Ladda om sidan för att försöka igen.")).toBeInTheDocument();
+    expect(screen.queryByText("Ingen lektion den dagen.")).toBeNull();
+  });
+
   it("says that a day holds nothing, and names the day once another is asked about", async () => {
     state.register = [{ lessons: [] }];
     state.week = weekOf([]);
@@ -286,6 +294,7 @@ describe("Gör giltiga", () => {
         "En lektion har nu giltig frånvaro. Registret kunde inte sparas just nu. Kvar som ogiltig frånvaro: 08:10 Matematik.",
       ),
     );
+    expect(post).toHaveBeenCalledTimes(2);
   });
 
   it("claims no authorised absence for a lesson whose write was refused and whose mark was changed meanwhile", async () => {
@@ -334,6 +343,14 @@ describe("Gör giltiga", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(button).toHaveFocus());
     expect(post).not.toHaveBeenCalled();
+  });
+
+  it("offers no change of a late mark, reported or not", async () => {
+    state.register = [{ lessons: [{ ...MATHS, status: "LATE" }] }];
+    state.week = weekOf([planned("l-ma", "Matematik", "08:10", "08:50")]);
+    show();
+    expect((await rows())[0]).toHaveTextContent("Sen");
+    expect(screen.queryByRole("button", { name: "Gör giltiga" })).toBeNull();
   });
 
   it("changes nothing where no report covers the absence", async () => {

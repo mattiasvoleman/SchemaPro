@@ -1461,6 +1461,15 @@ describe('AttendanceService', () => {
       expect(recordedReads(tx)).toEqual([]);
     });
 
+    it('asks for the pupil’s own reports and records none where there is none', async () => {
+      day(tx, [own('mine', '09:00', '09:45')]);
+
+      await service.pupilDay(STUDENT_A, DAY, admin());
+
+      expect(tx['absenceReport']!['findMany']!.mock.calls[0]![0].where).toEqual({ schoolId: SCHOOL_ID, studentId: STUDENT_A, date: new Date(`${DAY}T00:00:00.000Z`) });
+      expect(recordedReads(tx).map((read) => read.kind)).toEqual(['ATTENDANCE']);
+    });
+
     it('says no pupil where the id is none of the school’s', async () => {
       tx['user']!['findFirst']!.mockResolvedValue(null);
 
