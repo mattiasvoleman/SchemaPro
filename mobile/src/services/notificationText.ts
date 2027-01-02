@@ -169,6 +169,9 @@ function sentence(entry: NotificationRow, t: Translate, locale: Locale): string 
       return t('notifications.text.lessonRoomChanged', { subject: str('subjectName'), when: when('startsAt') });
     case 'SCHEDULE_CHANGED': {
       const subject = str('subjectName');
+      // One lesson added for its date, or taken away again (G6): never "moved".
+      if (meta['change'] === 'ADDED') return t('notifications.text.extraLessonAdded', { subject, when: when('startsAt') });
+      if (meta['change'] === 'REMOVED') return t('notifications.text.extraLessonRemoved', { subject, when: when('startsAt') });
       // With a time it is one lesson that was moved for the day, said with both times and never as the weekly
       // schedule. An older notice has no time it was moved from; where the two are the same, its length or room changed.
       if (!meta['startsAt']) return t('notifications.text.scheduleChanged', { subject });

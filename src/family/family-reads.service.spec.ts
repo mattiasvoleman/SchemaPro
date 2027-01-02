@@ -347,6 +347,107 @@ describe('FamilyReadsService', () => {
     });
   });
 
+  describe('siblings', () => {
+    const admin = () => testUser({ role: Role.SCHOOL_ADMIN, userId: ADMIN_ID, schoolId: SCHOOL_ID, channel: 'WEB' });
+    const pupil = (id: string, firstName: string, over: Record<string, unknown> = {}) => ({
+      id, firstName, lastName: 'Ek', adultDate: null, studentGroup: { name: '3B', kind: 'CLASS' }, ...over,
+    });
+    const link = (student: ReturnType<typeof pupil>, guardianId = GUARDIAN_ID) => ({ guardianId, student });
+    const arrange = (own: string[], shared: ReturnType<typeof link>[], marked: string[] = [], adultFrom: string | null = null) => {
+      tx.user.findFirst.mockResolvedValue({ adultDate: adultFrom ? { adultFrom: new Date(`${adultFrom}T00:00:00.000Z`) } : null });
+      const names: Record<string, { firstName: string; lastName: string }> = { [GUARDIAN_ID]: { firstName: 'Petra', lastName: 'Ek' }, [OTHER_GUARDIAN]: { firstName: 'Anna', lastName: 'Ek' } };
+      tx.guardianStudent.findMany.mockResolvedValueOnce(own.map((guardianId) => ({ guardianId, guardian: names[guardianId] }))).mockResolvedValueOnce(shared);
+      tx.personProtection.findMany.mockResolvedValue(marked.map((userId) => ({ userId })));
+    };
+
+    it('names the other active pupils of the pupil’s active guardians, once each, by first name, with the guardians each shares, and records the read as guardians', async () => {
+      const bo = pupil(CHILD_B, 'Bo');
+      arrange([GUARDIAN_ID, OTHER_GUARDIAN], [link(pupil('s-2', 'Örjan', { studentGroup: null })), link(bo), link(bo, OTHER_GUARDIAN)]);
+      await expect(service.siblings({ studentId: CHILD_A }, admin())).resolves.toEqual({
+        siblings: [
+          { id: CHILD_B, firstName: 'Bo', lastName: 'Ek', className: '3B', guardians: ['Anna Ek', 'Petra Ek'] },
+          { id: 's-2', firstName: 'Örjan', lastName: 'Ek', className: null, guardians: ['Petra Ek'] },
+        ],
+      });
+      expect(tx.user.findFirst).toHaveBeenCalledWith({ where: { id: CHILD_A, schoolId: SCHOOL_ID, role: 'STUDENT', isActive: true }, select: { adultDate: { select: { adultFrom: true } } } });
+      const [own, shared] = tx.guardianStudent.findMany.mock.calls.map((call) => (call[0] as { where: unknown }).where);
+      expect(own).toEqual({ schoolId: SCHOOL_ID, studentId: CHILD_A, guardian: { isActive: true } });
+      expect(shared).toEqual({ schoolId: SCHOOL_ID, guardianId: { in: [GUARDIAN_ID, OTHER_GUARDIAN] }, studentId: { not: CHILD_A }, student: { isActive: true, role: 'STUDENT' } });
+      expect(recordedReads(tx)).toEqual([{ kind: 'GUARDIANS', channel: 'WEB', ids: [CHILD_A, CHILD_B, 's-2', GUARDIAN_ID, OTHER_GUARDIAN] }]);
+    });
+
+    it('never names a pupil with a protected identity, nor records one', async () => {
+      arrange([GUARDIAN_ID], [link(pupil(CHILD_B, 'Bo'))], [CHILD_B]);
+      await expect(service.siblings({ studentId: CHILD_A }, admin())).resolves.toEqual({ siblings: [] });
+      expect(tx.personProtection.findMany).toHaveBeenCalledWith({ where: { schoolId: SCHOOL_ID }, select: { userId: true } });
+      expect(recordedReads(tx)).toEqual([]);
+    });
+
+    it('leaves out a sibling of age, from the day itself', async () => {
+      arrange([GUARDIAN_ID], [link(pupil('of-age', 'Ada', { adultDate: { adultFrom: new Date('2026-10-14T00:00:00.000Z') } })), link(pupil('tomorrow', 'Ida', { adultDate: { adultFrom: new Date('2026-10-15T00:00:00.000Z') } }))]);
+      const view = await service.siblings({ studentId: CHILD_A }, admin());
+      expect(view.siblings.map((sibling) => sibling.id)).toEqual(['tomorrow']);
+    });
+
+    it('suggests nobody for a pupil of age', async () => {
+      arrange([GUARDIAN_ID], [link(pupil(CHILD_B, 'Bo'))], [], '2026-10-14');
+      await expect(service.siblings({ studentId: CHILD_A }, admin())).resolves.toEqual({ siblings: [] });
+      expect(tx.guardianStudent.findMany).not.toHaveBeenCalled();
+      expect(recordedReads(tx)).toEqual([]);
+    });
+
+    it('asks nothing further of a pupil with no active guardian', async () => {
+      arrange([], []);
+      await expect(service.siblings({ studentId: CHILD_A }, admin())).resolves.toEqual({ siblings: [] });
+      expect(tx.guardianStudent.findMany).toHaveBeenCalledTimes(1);
+      expect(recordedReads(tx)).toEqual([]);
+    });
+
+    it('suggests nobody through a guardian with a protected identity alone', async () => {
+      arrange([GUARDIAN_ID], [link(pupil(CHILD_B, 'Bo'))], [GUARDIAN_ID]);
+      await expect(service.siblings({ studentId: CHILD_A }, admin())).resolves.toEqual({ siblings: [] });
+      expect(recordedReads(tx)).toEqual([]);
+    });
+
+    it('names for a sibling only the shared guardian who has no protected identity', async () => {
+      const bo = pupil(CHILD_B, 'Bo');
+      arrange([GUARDIAN_ID, OTHER_GUARDIAN], [link(bo), link(bo, OTHER_GUARDIAN)], [GUARDIAN_ID]);
+      const view = await service.siblings({ studentId: CHILD_A }, admin());
+      expect(view.siblings.map((sibling) => sibling.guardians)).toEqual([['Anna Ek']]);
+    });
+
+    it('records no guardian through whom nobody is named', async () => {
+      arrange([GUARDIAN_ID, OTHER_GUARDIAN], [link(pupil(CHILD_B, 'Bo')), link(pupil('hidden', 'Hed'), OTHER_GUARDIAN)], ['hidden']);
+      await service.siblings({ studentId: CHILD_A }, admin());
+      expect(recordedReads(tx)).toEqual([{ kind: 'GUARDIANS', channel: 'WEB', ids: [CHILD_A, CHILD_B, GUARDIAN_ID] }]);
+    });
+
+    it('sorts two of one first name by last name, Å Ä Ö last, and names no group that is no class', async () => {
+      arrange([GUARDIAN_ID], [
+        link(pupil('s-3', 'Älva')),
+        link(pupil('s-2', 'Bo', { lastName: 'Öberg' })),
+        link(pupil('s-1', 'Bo', { lastName: 'Åberg', studentGroup: { name: 'Blå', kind: 'TEACHING_GROUP' } })),
+        link(pupil('s-4', 'Åsa')),
+      ]);
+      const view = await service.siblings({ studentId: CHILD_A }, admin());
+      expect(view.siblings.map((sibling) => sibling.id)).toEqual(['s-1', 's-2', 's-4', 's-3']);
+      expect(view.siblings[0]!.className).toBeNull();
+    });
+
+    it('counts the day of age as Sweden\u2019s, also before midnight in UTC', async () => {
+      jest.setSystemTime(new Date('2026-10-13T22:30:00.000Z'));
+      arrange([GUARDIAN_ID], [link(pupil(CHILD_B, 'Bo'))], [], '2026-10-14');
+      await expect(service.siblings({ studentId: CHILD_A }, admin())).resolves.toEqual({ siblings: [] });
+      expect(tx.guardianStudent.findMany).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 for someone who is no active pupil of the school', async () => {
+      tx.user.findFirst.mockResolvedValue(null);
+      await expect(service.siblings({ studentId: CHILD_A }, admin())).rejects.toMatchObject({ status: 404, response: { code: 'STUDENT_NOT_FOUND' } });
+      expect(tx.guardianStudent.findMany).not.toHaveBeenCalled();
+    });
+  });
+
   describe('guardianExport', () => {
     const link = (guardianId: string, studentId: string, guardianEmail: string, studentEmail: string, phone: string | null = null) => ({
       guardianId,

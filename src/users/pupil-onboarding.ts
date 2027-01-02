@@ -56,6 +56,8 @@ export interface OnboardingFacts {
     adultFrom: string | null;
     /** Null where no day of age is set: the school does not know. */
     ofAge: boolean | null;
+    /** Skyddad identitet, where true. */
+    protectedIdentity?: true;
   };
   /** The class the register holds for the pupil today, whichever läsår the page shows. */
   placement: OnboardingPlacement | null;

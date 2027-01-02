@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Param,
@@ -30,8 +31,10 @@ import {
 } from './dto/lesson-action.dto';
 import { DayMoveService, type DayMovePreview, type DayMoveStanding } from './day-move.service';
 import { DayMoveDto, DayMovePreviewDto, DayMoveStandingDto } from './dto/day-move.dto';
+import { ExtraLessonDto, ExtraLessonPreviewDto } from './dto/extra-lesson.dto';
+import { ExtraLessonService } from './extra-lesson.service';
 import { StandingStopsDto, StandingStopsQueryDto } from './dto/standing-stops.dto';
-import type { DayMoveStop } from './day-move-rules';
+import type { DayMoveStop, DayMoveVerdict } from './day-move-rules';
 import type { LessonStops } from './standing-stops';
 
 /**
@@ -46,7 +49,26 @@ export class CalendarLessonsController {
   constructor(
     private readonly lessons: CalendarLessonsService,
     private readonly dayMoves: DayMoveService,
+    private readonly extras: ExtraLessonService,
   ) {}
+
+  /** What stands against an extra lesson on one date (G6). Writes nothing. */
+  @Post('preview')
+  @HttpCode(200)
+  previewExtra(@Body() dto: ExtraLessonPreviewDto, @CurrentUser() user: AuthenticatedUser): Promise<DayMoveVerdict> {
+    return this.extras.preview(dto, user);
+  }
+
+  @Post()
+  addExtra(@Body() dto: ExtraLessonDto, @CurrentUser() user: AuthenticatedUser): Promise<LessonActionResult> {
+    return this.extras.add(dto, user);
+  }
+
+  /** Ta bort: only a lesson that was added for its day. */
+  @Delete(':id')
+  removeExtra(@Param('id', new ParseUUIDPipe({ version: '4' })) id: string, @CurrentUser() user: AuthenticatedUser): Promise<{ id: string }> {
+    return this.extras.remove(id, user);
+  }
 
   /** The date's moved lessons that something stands against where they are now. */
   @Get('moved-stops')

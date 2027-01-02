@@ -3,6 +3,7 @@ import type { Prisma, StudentGroupKind, UserRole } from '@prisma/client';
 import { recordRead } from '../access-log/access-log';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { requireSchoolId } from '../common/utils/request-context';
+import { todayInZone } from '../common/utils/time';
 import { PrismaService } from '../database/prisma.service';
 import { CLASS_WITH_YEAR, classLabel } from '../users/placement';
 
@@ -23,6 +24,8 @@ export interface SearchedPerson {
   className: string | null;
   /** Skyddad identitet, where true: said with the hit, so that whoever reads a name aloud knows first. */
   protectedIdentity?: true;
+  /** Of age, where true and the search is for pupils alone: said by the box for an absence report. */
+  ofAge?: true;
 }
 
 export interface SearchView {
@@ -101,6 +104,15 @@ export class SearchService {
           ? await tx.personProtection.findMany({ where: { schoolId, userId: { in: answered.map((person) => person.id) } }, select: { userId: true } })
           : [];
       const marked = new Set(marks.map((mark) => mark.userId));
+      // The day is Sweden's, as app.pupil_is_of_age counts it. Asked for pupils alone, where the box for an absence report says it.
+      const adults =
+        pupils && answered.length > 0
+          ? await tx.pupilAdultDate.findMany({
+              where: { schoolId, userId: { in: answered.map((person) => person.id) }, adultFrom: { lte: todayInZone('Europe/Stockholm') } },
+              select: { userId: true },
+            })
+          : [];
+      const grown = new Set(adults.map((row) => row.userId));
       await recordRead(tx, 'PEOPLE', answered.map((person) => person.id), user.channel);
       return {
         groups: groups.slice(0, SEARCH_PLACES),
@@ -111,6 +123,7 @@ export class SearchService {
           classId: studentGroup && studentGroup.academicYearId === year?.id ? studentGroupId : null,
           className: classLabel(studentGroup, new Date()),
           ...(marked.has(person.id) ? { protectedIdentity: true as const } : {}),
+          ...(grown.has(person.id) ? { ofAge: true as const } : {}),
         })),
         more: groups.length > SEARCH_PLACES || rooms.length > SEARCH_PLACES || people.length > left,
       };

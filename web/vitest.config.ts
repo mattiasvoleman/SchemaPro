@@ -55,7 +55,7 @@ export default defineConfig({
     // supabase-js is inlined for utils/supabase/storage-stub.test.ts: a
     // vi.mock reaches only what Vite itself loads, and that test must see the
     // real client built on the stub, as the browser build is.
-    server: { deps: { inline: ["next-intl", "@supabase/supabase-js"] } },
+    server: { deps: { inline: ["next-intl", "@supabase/supabase-js", "@supabase/auth-js"] } },
     include: ["**/*.test.{ts,tsx}"],
     exclude: ["node_modules/**", "e2e/**", ".next/**"],
     coverage: {

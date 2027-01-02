@@ -258,7 +258,9 @@
     vars namn eller klass börjar med orden står först, och den som bara hittas
     på sin e-postadress sist. En träff leder till schemat, för de profiler som
     öppnar grundschemat, till elevens vårdnadshavare och till raden i
-    <span class="ui">Personer</span>. Går du tillbaka från en träff står din
+    <span class="ui">Personer</span>. En elev som inte har slutat har också länken
+    <span class="ui">Anmäl frånvaro</span>, för den som ändrar Drift, och den som
+    har skyddad identitet är märkt. Går du tillbaka från en träff står din
     senaste sökning kvar tills du loggar ut, byter skola eller laddar om
     sidan. Det du söker på står aldrig i adressfältet, och läsloggen antecknar
     de personer som visades.
@@ -1763,7 +1765,9 @@
     kan lämna sidan när som helst. Samma sida nås för en elev som redan finns:
     <span class="ui">Elevsidan</span> på elevens rad, under
     <span class="ui">Fler åtgärder</span> där raden har en sådan. Adressen på sidan gäller
-    den eleven, så du kan skicka den till den som ska göra resten.
+    den eleven, så du kan skicka den till den som ska göra resten. Överst på
+    sidan finns <span class="ui">Anmäl frånvaro</span> för den som ändrar Drift,
+    och en elev med skyddad identitet är märkt vid namnet.
   </p>
   <p>
     Överst står <span class="ui">Kvar att göra</span>. Listan räknas ur det som
@@ -11515,6 +11519,38 @@
     någon senare har lagt en annan lektion eller en bokning på tiden. Reglerna
     som får passeras, ramtid och lunch, står inte där.
   </p>
+  <h4 id="extra-lektion">Lägga till en extra lektion ett datum</h4>
+  <p>
+    <span class="ui">Lägg till lektion</span> lägger en lektion som grundschemat
+    inte har, på ett enstaka datum. Välj ämne, klass eller undervisningsgrupp,
+    lärare (en andra går att lägga till), sal, dag och tid. Det går måndag till
+    fredag inom klassens läsår, och inte på en tid som har passerat. Lektionen
+    gäller direkt och grundschemat ändras inte. Den är en vanlig lektion: den har
+    närvaro, kan få vikarie, flyttas och ställas in. I dagsplaneringen är den
+    märkt <em>Extra</em>.
+  </p>
+  <p>
+    Tiden prövas innan något skrivs, mot samma saker som en flytt, och ramtid och
+    lunch får passeras med <span class="ui">Lägg ändå</span>. Dessutom nekas en
+    dag som inte har något publicerat schema för klassen: en lektion som lades dit
+    skulle vara den enda som hemmen såg den veckan. Publicera veckan först.
+  </p>
+  <p>
+    Klassen, vårdnadshavarna och lektionens lärare får en notis, och e-post går
+    till dem som inte har valt bort <em>Ändringar i schemat</em> under Notiser. En
+    <span class="ui">Anledning</span> är frivillig och står i e-posten: skriv inga
+    namn och inget om någons hälsa.
+  </p>
+  <p>
+    <span class="ui">Ta bort</span> finns på en extra lektion som inte har börjat.
+    Den nekas när lektionen har närvaro, lektionslogg eller anteckning till
+    vikarien, eller en förfrågan om vikarie som väntar på svar; ställ då in den i
+    stället. Alla får besked igen, utom när lektionen redan var inställd. En elev
+    som har bytt till lektionen för dagen flyttas tillbaka till sin egen och får
+    tillbaka den markering den hade där.
+    Lektionen räknas i undervisningstiden mot timplanen när den har hållits, men
+    flyttar inte fram det publicerade spann som timplanens prognos räknar på.
+  </p>
   <h4 id="flytta-elev">Flytta en elev till en parallell lektion för en dag</h4>
   <p>
     Varje lektion i dagsplaneringen har en knapp <span class="ui">Flytta elev</span>.
@@ -12425,6 +12461,12 @@
     <em>Del av dagen</em> har också <em>Kommer senare</em> och <em>Går hem</em>, och <em>Till och med</em> anmäler
     högst fem skoldagar. När eleven är vald säger rutan vad som redan är anmält de dagarna; det hindrar inte en
     ny anmälan. Skriv inget i anteckningen som familjen inte ska läsa.
+    Har eleven syskon på skolan, med samma vårdnadshavare, nämns de efter sparandet, var och en med de
+    vårdnadshavare som är gemensamma, och <span class="ui">Anmäl även</span> fyller i samma dag, tider och typ för
+    nästa barn, utan anteckningen. Nämn inte ett barn som den som ringer inte själv har nämnt. En myndig elev är
+    märkt <em>Myndig</em>, och då föreslås inga syskon. Ett myndigt syskon föreslås aldrig, inte heller ett syskon
+    med skyddad identitet eller ett som bara delar en vårdnadshavare med skyddad identitet.
+    Samma ruta öppnas med <span class="ui">Anmäl frånvaro</span> på elevsidan och på en träff i Sök.
   </p>
   <p>
     Skolan kan anmäla en dag som har passerat; det frågas först, eftersom den anmälan inte kan tas bort. En anmälan

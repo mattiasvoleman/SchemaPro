@@ -59,6 +59,7 @@ const DO_NOT_ASK: Record<string, string> = {
   'src/board-fill/fill-release.service.ts': 'updates only: two flags (isLocked, isGenerated), and no key to a lesson is written',
   'src/calendar/block-card-split.service.ts': "a block's card cut or put together again (E6-5): updates of the lessons here, and the rows are moved as one lesson's cut and one card's move move them, at most BLOCK_SPLIT_CAP lessons",
   'src/calendar/calendar-lessons.service.ts': "one lesson's teacher: one row",
+  'src/calendar/extra-lesson.service.ts': 'an extra lesson on one date, added or taken away: one lesson and its teachers',
   'src/calendar/lesson-audience.ts': "a lesson's extra classes and named pupils: some dozens of rows for one lesson; the mass change renews once for many",
   'src/calendar/lesson-split.service.ts': "one lesson cut or put together again: its forty dated rows are given another lesson by one statement (Dela lektion). A handover's step cuts a card's lessons at once, some hundreds or a thousand rows by one statement, each checked against its new lesson (follow-up: the renewal right before it)",
   'src/calendar/lesson-teacher-rows.ts': "the rows' teachers: a hand edit's are one lesson's, some dozens (the mass change renews once for many); a publication's are written once for all the lessons it moves, and can be thousands (follow-up: the renewal right before them)",

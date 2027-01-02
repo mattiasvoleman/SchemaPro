@@ -38,7 +38,7 @@ export async function dayMoveContextOf(tx: PrismaClient, masters: MasterLessonsS
 /**
  * The move's judge asked about lessons WHERE THEY STAND: a moved lesson that something has come to stand against, and a cancelled one that is, or has just been, reinstated. Only
  * the stops: a ramtid or a lunch is not said of a time the lesson already has, and neither is a changeover or a rule for the year of a lesson that has not been moved for its date
- * (it stood so in the published schedule). A lesson that has ended is not asked about, and one with nothing against it and all its teachers there is not answered.
+ * (it stood so in the published schedule; an extra lesson, G6, never did). A lesson that has ended is not asked about, and one with nothing against it and all its teachers there is not answered.
  *
  * A date's lessons, what the clash rule reads and each year's pupils are read once for all of them: the caller writes nothing between the first and the last.
  */
@@ -68,7 +68,7 @@ export async function standingStopsIn(tx: PrismaClient, masters: MasterLessonsSe
     const context = contexts.get(lesson.academicYearId) ?? (await dayMoveContextOf(tx, masters, lesson.academicYearId));
     contexts.set(lesson.academicYearId, context);
     const { stops, notices } = await judgeDayMove(tx, context, lesson, placeOf(lesson), reads);
-    const said = lesson.movedFrom === null ? stops.filter((stop) => !STOOD_SO.has(stop.kind)) : stops;
+    const said = lesson.movedFrom === null && !lesson.added ? stops.filter((stop) => !STOOD_SO.has(stop.kind)) : stops;
     const open = notices.includes('BECOMES_OPEN');
     if (said.length > 0 || open) found.push({ lessonId: id, status: lesson.status, stops: said, ...(open ? { open: true as const } : {}) });
   }

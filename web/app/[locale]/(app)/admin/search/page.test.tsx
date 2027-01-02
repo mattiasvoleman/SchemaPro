@@ -99,6 +99,35 @@ describe("Sök", () => {
     expect(hrefs("search.people").filter(([label]) => label!.includes("search.timetable"))).toEqual([["search.linkFor(search.timetable|Rut Ek)", "/admin/timetable?view=board&per=teacher&teacher=ad-1"]]);
   });
 
+  it("marks a hit with a protected identity, and no other", async () => {
+    vi.spyOn(api, "post").mockResolvedValue({ groups: [], rooms: [], people: [{ ...ALMA, protectedIdentity: true }, { ...ALMA, id: "st-2", firstName: "Bo" }], more: false });
+    renderPage();
+    await searchFor("berg");
+    const rows = within(await screen.findByRole("region", { name: "search.people" })).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("search.protected");
+    expect(rows[1]).not.toHaveTextContent("search.protected");
+  });
+
+  it.each([
+    ["a profile that writes no Drift", "LASARE", true],
+    ["a pupil who has left", "FULL", false],
+  ])("offers %s no report of absence", async (_case, adminProfile, isActive) => {
+    state.adminProfile = adminProfile;
+    vi.spyOn(api, "post").mockResolvedValue({ groups: [], rooms: [], people: [{ ...ALMA, isActive }], more: false });
+    renderPage();
+    await searchFor("alma");
+    await screen.findByRole("region", { name: "search.people" });
+    expect(hrefs("search.people").filter(([label]) => label!.includes("search.report"))).toEqual([]);
+  });
+
+  it("offers no report of absence about an adult", async () => {
+    vi.spyOn(api, "post").mockResolvedValue({ groups: [], rooms: [], people: [{ ...ALMA, id: "t-2", role: "TEACHER", classId: null, className: null }], more: false });
+    renderPage();
+    await searchFor("alma");
+    await screen.findByRole("region", { name: "search.people" });
+    expect(hrefs("search.people").filter(([label]) => label!.includes("search.report"))).toEqual([]);
+  });
+
   it("asks with the text in the body and none in the address, and links every hit to where it is read", async () => {
     const post = vi.spyOn(api, "post").mockResolvedValue(view);
     renderPage();
@@ -108,6 +137,7 @@ describe("Sök", () => {
     expect(hrefs("search.groups")).toEqual([["search.linkFor(search.timetable|7A)", "/admin/timetable?view=board&group=g-7a"]]);
     expect(hrefs("search.rooms")).toEqual([["search.linkFor(search.timetable|Sal 7A)", "/admin/timetable?view=board&per=room&room=r-1"]]);
     expect(hrefs("search.people")).toEqual([
+      ["search.linkFor(search.report|Alma Berg)", "/admin/people/pupil?id=st-1&anmal=1"],
       ["search.linkFor(search.timetable|Alma Berg)", "/admin/timetable?view=board&group=g-7a"],
       ["search.linkFor(search.guardians|Alma Berg)", "/admin/people?guardians=st-1"],
       ["search.linkFor(search.inPeople|Alma Berg)", "/admin/people?person=st-1"],

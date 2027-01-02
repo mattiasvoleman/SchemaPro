@@ -15,12 +15,14 @@ import { useProfile } from "@/components/profile-context";
 import {
   ArrowLeftRight,
   CalendarClock,
+  CalendarPlus,
   CalendarX2,
   ChevronLeft,
   ChevronRight,
   Loader2,
   MapPin,
   RotateCcw,
+  Trash2,
   UserPlus,
 } from "lucide-react";
 import {
@@ -32,6 +34,7 @@ import {
   useSubjects,
   type DayLessonRow,
 } from "@/lib/queries";
+import type { ExtraLessonTarget } from "@/components/extra-lesson/extra-lesson";
 import type { LessonActionTarget } from "@/components/schedule/lesson-action-dialogs";
 import { DialogLoadBoundary } from "@/components/schedule/dialog-load-boundary";
 import { Page } from "@/components/layout/page";
@@ -76,6 +79,10 @@ let LessonActionDialogs = lazyLessonActionDialogs();
 const MovePupilDialog = lazy(() =>
   import("@/components/lesson-moves/move-pupil-dialog").then((module) => ({ default: module.MovePupilDialog })),
 );
+
+/* Lägg till lektion and Ta bort (G6), fetched on the first click. */
+const lazyExtraLesson = () => lazy(() => import("@/components/extra-lesson/extra-lesson").then((module) => ({ default: module.ExtraLesson })));
+let ExtraLesson = lazyExtraLesson();
 
 /* Flytta lektionen (V1b), fetched on the first click; a chunk that does not arrive is said as the other dialogs' is, and asked for again on the next. */
 /* What stands against a moved lesson where it is: fetched only for a day that has one. */
@@ -122,6 +129,7 @@ export default function DayPlannerPage() {
   const [asking, setAsking] = useState<string | null>(null);
   const [reinstating, setReinstating] = useState<{ lesson: DayLessonRow; stops: DayMoveStop[]; teacherAway: boolean } | null>(null);
   const [dayMoving, setDayMoving] = useState<{ lesson: DayLessonRow; back: boolean } | null>(null);
+  const [extra, setExtra] = useState<ExtraLessonTarget | null>(null);
   const locale = useLocale();
 
   // "Today" on the school's wall clock, not in UTC: before 02:00 in summer,
@@ -318,7 +326,16 @@ export default function DayPlannerPage() {
 
   return (
     <Page>
-      <PageHeader title={t("title")} subtitle={t("subtitle")} />
+      <PageHeader
+        title={t("title")}
+        subtitle={t("subtitle")}
+        actions={
+          <Button onClick={() => setExtra("add")} data-writes="DRIFT">
+            <CalendarPlus />
+            {t("addLesson")}
+          </Button>
+        }
+      />
       <Suspense fallback={null}>
         <DayOfAddress onDate={setDate} onUnreported={setUnreportedOnly} />
       </Suspense>
@@ -422,7 +439,7 @@ export default function DayPlannerPage() {
                   {lesson.movedFromStartsAt ? (
                     <span className="block text-xs text-muted-foreground">{movedFromText(lesson.movedFromStartsAt, lesson.movedFromDate, lesson.date)}</span>
                   ) : null}
-                  {lesson.movedFromStartsAt && lesson.status === "SCHEDULED" ? (
+                  {(lesson.movedFromStartsAt || lesson.addedAt) && lesson.status === "SCHEDULED" ? (
                     // A chunk that does not arrive draws nothing here: the row and its actions stand.
                     <DialogLoadBoundary onError={() => {}}>
                       <Suspense fallback={null}>
@@ -433,6 +450,11 @@ export default function DayPlannerPage() {
                 </TableCell>
                 <TableCell className="font-medium">
                   {subjectById.get(lesson.subjectId) ?? "—"}
+                  {lesson.addedAt ? (
+                    <Badge variant="secondary" className="ml-1.5">
+                      {t("extraBadge")}
+                    </Badge>
+                  ) : null}
                 </TableCell>
                 <TableCell>{groupById.get(lesson.studentGroupId) ?? "—"}</TableCell>
                 <TableCell>
@@ -533,6 +555,19 @@ export default function DayPlannerPage() {
                         {t("reinstateAction")}
                       </Button>
                     ) : null}
+                    {/* Only before it begins: after that it is cancelled, which keeps the row. */}
+                    {lesson.addedAt && new Date(lesson.startsAt) > new Date() ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        aria-label={named(t("removeLesson"), lesson)}
+                        onClick={() => setExtra({ id: lesson.id, name: lessonName(lesson), cancelled: lesson.status === "CANCELLED" })}
+                        data-writes="DRIFT"
+                      >
+                        <Trash2 />
+                        {t("removeLesson")}
+                      </Button>
+                    ) : null}
                   </div>
                 </TableCell>
               </TableRow>
@@ -575,6 +610,22 @@ export default function DayPlannerPage() {
             }}
           />
         </Suspense>
+      ) : null}
+
+      {extra ? (
+        <DialogLoadBoundary
+          key={`extra-${dialogLoad}`}
+          onError={() => {
+            toast.error(t("dialogLoadFailed"));
+            ExtraLesson = lazyExtraLesson();
+            setExtra(null);
+            setDialogLoad((attempt) => attempt + 1);
+          }}
+        >
+          <Suspense fallback={null}>
+            <ExtraLesson target={extra} date={date} onClose={() => setExtra(null)} onAdded={setDate} />
+          </Suspense>
+        </DialogLoadBoundary>
       ) : null}
 
       {dayMoving ? (
