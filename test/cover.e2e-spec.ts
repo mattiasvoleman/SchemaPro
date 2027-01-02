@@ -421,6 +421,8 @@ describe('Vikarieplanering (e2e)', () => {
           decidedAt: new Date(),
         },
       ]);
+      // The teacher the decision took off is still in the school: an undo asks before it makes the row again.
+      harness.tx.user.findMany.mockImplementation((query: { where?: { id?: { in: string[] } } }) => Promise.resolve((query?.where?.id?.in ?? []).map((id) => ({ id }))));
       harness.tx.notification.createMany.mockClear();
       await request(http()).delete(`/api/v1/cover/lessons/${LESSON}/decision?absenceId=${ABSENCE}`).set('x-test-user', admin()).expect(200);
       const written = harness.tx.notification.createMany.mock.calls.flatMap(([arg]) => (arg as { data: { type: string; meta: object }[] }).data);

@@ -105,6 +105,8 @@ describe('CoverService', () => {
     tx.teacherAbsenceCover.findMany.mockResolvedValue(decisions);
     tx.teacherAbsence.findMany.mockResolvedValue(away.map((userId) => ({ id: `abs-${userId}`, userId, startsAt: START, endsAt: END })));
     tx.user.findUnique.mockResolvedValue({ id: S, role: 'TEACHER', isActive: true });
+    // Everybody asked about by id is in the school, unless a test says who is not.
+    tx.user.findMany.mockImplementation(({ where }: { where?: { id?: { in?: string[] } } }) => Promise.resolve((where?.id?.in ?? []).map((id) => ({ id }))));
     tx.calendarLesson.findFirst.mockResolvedValue(null);
     tx.calendarLesson.update.mockResolvedValue({ id: LESSON, status: 'SCHEDULED', note: null });
     // What the notices read of the lessons.
@@ -586,6 +588,14 @@ describe('CoverService', () => {
       expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({ where: { calendarLessonId: LESSON, teacherId: S, role: 'SUBSTITUTE' } });
       expect(putOnTheDay()).toEqual([`${S}:LEAD`]);
       expect(notifications.notifyUsers.mock.calls.map(([, arg]) => (arg as { type: string }).type)).not.toContain('LESSON_COVER_WITHDRAWN');
+    });
+
+    it('leaves out somebody who has left the school since, on a lesson that keeps no teachers', async () => {
+      world({ teachers: [{ teacherId: S, role: 'SUBSTITUTE' }] }, [decision({ removedTeachers: [{ teacherId: A, role: 'LEAD' }, { teacherId: B, role: 'ASSISTANT' }] })]);
+      tx.user.findMany.mockResolvedValue([{ id: A }]);
+      tx.calendarLessonTeacher.createMany.mockClear();
+      await cover.undo(LESSON, ABSENCE, testUser());
+      expect(tx.calendarLessonTeacher.createMany).toHaveBeenCalledWith({ data: [{ schoolId: SCHOOL, calendarLessonId: LESSON, teacherId: A, role: 'LEAD' }] });
     });
 
     it('puts a removed vikarie back as they were, whoever has the lesson now', async () => {
