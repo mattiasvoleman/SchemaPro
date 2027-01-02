@@ -18,7 +18,7 @@ import type { NotificationKind } from './notifications.service';
  * (SUPERVISION_COVER, _WITHDRAWN) says when, and not where: an area's name is
  * the school's own words.
  *
- * TEACHER_ABSENCE_REPORTED has no text here: it is never pushed. A request
+ * TEACHER_ABSENCE_REPORTED and CONSENT_WITHDRAWN have no text here: they are never pushed. A request
  * to cover (COVER_REQUESTED) says when, never which lesson or who is away; the
  * end of one (COVER_REQUEST_CLOSED) is pushed as TAKEN, WITHDRAWN or
  * NOT_NEEDED to the colleagues and as UNANSWERED to the administrator. An
@@ -40,7 +40,8 @@ import type { NotificationKind } from './notifications.service';
  * A request to confirm a message (ACK_REQUESTED, Kvittens) and its one
  * reminder (ACK_REMINDER) say that a message from the school waits, and
  * nothing of the child, the title or the text: the lock screen is read by
- * whoever holds the phone.
+ * whoever holds the phone. Where the message asks for a consent (meta.consent)
+ * the words ask for an answer and not for a confirmation.
  * The reporting rate (Rapporteringsgrad) is told the same way: a reminder
  * (LESSON_REPORT_REMINDER) says that lessons are waiting for their register,
  * not how many, which or when, and the weekly notice to rektor
@@ -65,7 +66,9 @@ export type PushLocale = 'sv' | 'en';
  * avbokning and its reversal.
  */
 export type PushKind =
-  | Exclude<NotificationKind, 'TEACHER_ABSENCE_REPORTED' | 'COVER_REQUEST_CLOSED'>
+  | Exclude<NotificationKind, 'TEACHER_ABSENCE_REPORTED' | 'CONSENT_WITHDRAWN' | 'COVER_REQUEST_CLOSED'>
+  | 'ACK_REQUESTED_CONSENT'
+  | 'ACK_REMINDER_CONSENT'
   | 'LESSON_SUBSTITUTE_COVER'
   | 'CANCELLATION_DIGEST_REVERSED'
   | 'COVER_REQUEST_TAKEN'
@@ -294,6 +297,18 @@ const SV: Record<PushKind, Template> = {
     one: 'Ett meddelande från skolan väntar på din bekräftelse. Öppna appen för att läsa det.',
     bare: 'Ett meddelande från skolan väntar på din bekräftelse. Öppna appen för att läsa det.',
     many: 'Ett meddelande från skolan väntar på din bekräftelse. Öppna appen för att läsa det.',
+  },
+  ACK_REQUESTED_CONSENT: {
+    title: 'Meddelande från skolan',
+    one: 'Skolan ber om ditt samtycke. Svara under Meddelanden.',
+    bare: 'Skolan ber om ditt samtycke. Svara under Meddelanden.',
+    many: 'Skolan ber om ditt samtycke. Svara under Meddelanden.',
+  },
+  ACK_REMINDER_CONSENT: {
+    title: 'Påminnelse från skolan',
+    one: 'En fråga om ditt samtycke väntar på ditt svar. Svara under Meddelanden.',
+    bare: 'En fråga om ditt samtycke väntar på ditt svar. Svara under Meddelanden.',
+    many: 'Frågor om ditt samtycke väntar på ditt svar. Svara under Meddelanden.',
   },
   LEAVE_CONSENT_REQUESTED: {
     title: 'Ledighet',
@@ -546,6 +561,18 @@ const EN: Record<PushKind, Template> = {
     bare: 'A message from the school is waiting for your confirmation. Open the app to read it.',
     many: 'A message from the school is waiting for your confirmation. Open the app to read it.',
   },
+  ACK_REQUESTED_CONSENT: {
+    title: 'Message from the school',
+    one: 'The school asks for your consent. Answer under Messages.',
+    bare: 'The school asks for your consent. Answer under Messages.',
+    many: 'The school asks for your consent. Answer under Messages.',
+  },
+  ACK_REMINDER_CONSENT: {
+    title: 'Reminder from the school',
+    one: 'A question about your consent is waiting for your answer. Answer under Messages.',
+    bare: 'A question about your consent is waiting for your answer. Answer under Messages.',
+    many: 'Questions about your consent are waiting for your answer. Answer under Messages.',
+  },
   LEAVE_CONSENT_REQUESTED: {
     title: 'Leave',
     one: 'A leave request is waiting for your consent. Open the app to answer.',
@@ -603,7 +630,9 @@ export const PUSH_TEMPLATES: Record<PushLocale, Record<PushKind, Template>> = { 
 
 /** The kind a notice is pushed as; null for one that is never pushed. */
 export function pushKindOf(type: NotificationKind, meta: Record<string, unknown>): PushKind | null {
-  if (type === 'TEACHER_ABSENCE_REPORTED') return null;
+  if (type === 'TEACHER_ABSENCE_REPORTED' || type === 'CONSENT_WITHDRAWN') return null;
+  if (type === 'ACK_REQUESTED' && meta['consent'] === true) return 'ACK_REQUESTED_CONSENT';
+  if (type === 'ACK_REMINDER' && meta['consent'] === true) return 'ACK_REMINDER_CONSENT';
   if (type === 'LESSON_SUBSTITUTE' && meta['cover'] === true) return 'LESSON_SUBSTITUTE_COVER';
   if (type === 'CANCELLATION_DIGEST' && meta['reversed'] === true) return 'CANCELLATION_DIGEST_REVERSED';
   if (type === 'CRISIS_ALARM' && meta['mode'] === 'DRILL') return 'CRISIS_ALARM_DRILL';

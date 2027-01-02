@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { InstructionTab } from "./instruction-tab";
 import { LazyPanel, useLazy } from "./lazy-panel";
@@ -10,6 +11,18 @@ export type ChecklistAudience = "admin" | "teacher";
 
 const TABS = ["instructions", "consents"] as const;
 type Tab = (typeof TABS)[number];
+
+/**
+ * `?tab=consents` is where the bell's notice of a consent taken back leads, also when the reader is on the page
+ * already. A component of its own, because useSearchParams needs a Suspense boundary of its own to prerender.
+ */
+function TabOfAddress({ onTab }: { onTab: (tab: Tab) => void }) {
+  const asked = useSearchParams()?.get("tab");
+  useEffect(() => {
+    if (asked === "consents") onTab("consents");
+  }, [asked, onTab]);
+  return null;
+}
 
 /**
  * Checklistor, the same for an administrator (/admin/checklists) and a teacher
@@ -38,9 +51,15 @@ export function Checklists({ audience }: { audience: ChecklistAudience }) {
     import("./consent-tab").then((module) => ({ default: module.ConsentTab })),
   );
 
-  const choose = (next: Tab, focus = false) => {
+  const open = useCallback((next: Tab) => {
     setTab(next);
     setOpened((current) => (current.has(next) ? current : new Set(current).add(next)));
+  }, []);
+
+  const choose = (next: Tab, focus = false) => {
+    open(next);
+    // An address that named a tab follows the choice, so that the bell's link is a change of the address next time.
+    if (window.location.search) window.history.replaceState(null, "", window.location.pathname);
     if (focus) triggers.current[next]?.focus();
   };
 
@@ -61,6 +80,9 @@ export function Checklists({ audience }: { audience: ChecklistAudience }) {
 
   return (
     <div className="space-y-4">
+      <Suspense fallback={null}>
+        <TabOfAddress onTab={open} />
+      </Suspense>
       <div
         role="tablist"
         aria-label={t("tabs.label")}

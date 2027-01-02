@@ -19,6 +19,19 @@ export class AckSettingsDto {
   remindAfterDays?: number | null;
 }
 
+/** A confirmation, or a yes to a consent question. */
+export class ConfirmAckDto {
+  /** The guardian says yes to a consent question, which takes no yes without it. On any other message it means nothing. */
+  @IsOptional()
+  @IsBoolean()
+  consent?: boolean;
+
+  /** The guardian says this changes their own earlier no. Without it a no is never made a yes. */
+  @IsOptional()
+  @IsBoolean()
+  change?: boolean;
+}
+
 /** A message about pupils, and whether one guardian is enough or each must confirm. */
 export class CreateAckRequestDto {
   @Transform(trimmed)

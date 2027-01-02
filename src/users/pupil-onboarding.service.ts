@@ -224,7 +224,7 @@ async function unaskedConsents(tx: PrismaClient, schoolId: string, classId: stri
   if (lists.length === 0) return [];
   const listIds = lists.map((list) => list.id);
   const entries = await tx.consentEntry.findMany({
-    where: { schoolId, studentId, listId: { in: listIds } },
+    where: { schoolId, studentId, listId: { in: listIds }, retractedAt: null },
     select: { id: true, listId: true, kind: true, recordedAt: true },
   });
   const asks = await tx.consentAsk.findMany({ where: { schoolId, listId: { in: listIds } }, select: { ackRequestId: true, listId: true, createdAt: true } });

@@ -132,6 +132,7 @@ const entry = (id: number, kind: ConsentEntryView["kind"], days: number, over: P
   note: null,
   recordedByName: nameOfStaff(TEACHERS.anna),
   recordedAt: at(days + 1, "10:00"),
+  retractedAt: null,
   ...over,
 });
 

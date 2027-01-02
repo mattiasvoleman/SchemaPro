@@ -631,7 +631,7 @@ describe("a pupil's card", () => {
     expect(consents).toHaveLength(3);
     expect(within(consents[0]!).getByText("Samtycke")).toBeInTheDocument();
     expect(within(consents[1]!).getByText("Avslutad")).toBeInTheDocument();
-    expect(within(consents[1]!).getByText("Frågad i appen")).toBeInTheDocument();
+    expect(within(consents[1]!).getByText("Frågad i Rastra")).toBeInTheDocument();
     expect(within(consents[1]!).getByText(/Tidigare: Återkallat/)).toBeInTheDocument();
     expect(within(consents[2]!).getByText("Saknas")).toBeInTheDocument();
   });

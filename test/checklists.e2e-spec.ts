@@ -954,7 +954,7 @@ describe('/api/v1/checklists (e2e)', () => {
           title: 'Samtycke: Fotografering',
           rule: 'ALL',
         });
-        expect(request.body).toMatch(/^Vi får fotografera i skolans kanaler\.\n\nGenom att bekräfta ger du ditt samtycke\./);
+        expect(request.body).toMatch(/^Vi får fotografera i skolans kanaler\.\n\nSvara om du samtycker\. Du kan ändra svaret tills skolan avslutar listan\./);
         expect(tx()['ackReceipt']!['createMany']).toHaveBeenCalledWith({ data: [{ requestId: res.body.requestId, schoolId: SCHOOL, studentId: PUPIL, guardianId: GUARDIAN }] });
         expect(tx()['consentAsk']!['createMany']).toHaveBeenCalledWith({ data: [{ ackRequestId: res.body.requestId, schoolId: SCHOOL, listId: LIST }] });
       });

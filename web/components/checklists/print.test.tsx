@@ -243,12 +243,12 @@ describe("printing a consent list", () => {
     expect(text).toContain("Utskrivet");
     expect(text).toContain("Skolan får fotografera eleven vid skolfotograferingen.");
     // The counts are of the pupils on the paper: Cia (asked) and Fia (missing) are out.
-    expect(text).toContain("Samtycke 2 · Har tackat nej 1 · Återkallat 1 · Frågad i appen 0 · Saknas 1");
+    expect(text).toContain("Samtycke 2 · Har tackat nej 1 · Återkallat 1 · Frågad i Rastra 0 · Saknas 1");
     expect(text).toContain("Ada Berg");
     expect(text).toContain(`Samtycke ${day("2026-10-03")}`);
     expect(text).toContain("Adas mamma");
     expect(text).toContain(`Återkallat ${day("2026-10-04")}`);
-    expect(text).toContain(`Bekräftat i appen ${day("2026-10-06")}`);
+    expect(text).toContain(`Svarat i Rastra ${day("2026-10-06")}`);
     expect(text).toContain("Har tackat nej");
     expect(text).toContain("Gun Ö");
     expect(text).not.toContain("Cia Lund");
@@ -293,7 +293,7 @@ describe("printing a consent list", () => {
     await user.click(screen.getByRole("button", { name: "Print" }));
     await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
     expect(paper!.text).toContain("Class: 7A");
-    expect(paper!.text).toContain("Consent 2 · Has declined 1 · Withdrawn 1 · Asked in the app 0 · Missing 2");
+    expect(paper!.text).toContain("Consent 2 · Has declined 1 · Withdrawn 1 · Asked in Rastra 0 · Missing 2");
     expect(paper!.text).toContain("1 pupil with a protected identity is not on the printout. See the screen.");
   });
 });

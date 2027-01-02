@@ -44,6 +44,8 @@ import {
   waitingFor,
   withConfirmed,
   withConfirmedPages,
+  withDeclined,
+  withDeclinedPages,
   withoutGuardianOf,
   type AckPupilChoice,
 } from "./ack";
@@ -155,6 +157,10 @@ describe("the vocabulary, the bounds and the codes are the gateway's", () => {
       "createdAt",
       "children",
       "ackedAt",
+      "consent",
+      "answer",
+      "answeredAt",
+      "closed",
     ]);
   });
 });
@@ -245,8 +251,8 @@ describe("choosing pupils", () => {
 });
 
 describe("reading a request", () => {
-  const guardian = (state: "CONFIRMED" | "WAITING" | "ENDED") => ({ id: state, name: state, state, ackedAt: null, remindedAt: null });
-  const row = (met: boolean, ...states: Array<"CONFIRMED" | "WAITING" | "ENDED">) => ({
+  const guardian = (state: "CONFIRMED" | "DECLINED" | "WAITING" | "ENDED") => ({ id: state, name: state, state, ackedAt: null, declinedAt: null, remindedAt: null });
+  const row = (met: boolean, ...states: Array<"CONFIRMED" | "DECLINED" | "WAITING" | "ENDED">) => ({
     id: `${met}-${states.join()}`,
     name: "n",
     className: null,
@@ -263,6 +269,9 @@ describe("reading a request", () => {
     expect(pupilStanding(row(true, "CONFIRMED"))).toBe("MET");
     expect(pupilStanding(row(false, "WAITING", "ENDED"))).toBe("WAITING");
     expect(pupilStanding(row(false, "ENDED"))).toBe("NOBODY");
+    // A guardian's no to a consent question settles the pupil, whether or not the other has answered.
+    expect(pupilStanding(row(false, "DECLINED", "WAITING"))).toBe("DECLINED");
+    expect(pupilStanding(row(false, "DECLINED", "CONFIRMED"))).toBe("DECLINED");
     expect(pupilStanding(row(false))).toBe("NOBODY");
   });
 
@@ -327,14 +336,35 @@ describe("the pages of a list", () => {
 
 describe("the guardian's list", () => {
   const mine = [
-    { id: "a", ackedAt: null },
-    { id: "b", ackedAt: "2026-11-05T10:00:00.000Z" },
-    { id: "c", ackedAt: null },
+    mineItem({ id: "a" }),
+    mineItem({ id: "b", ackedAt: "2026-11-05T10:00:00.000Z", answer: "YES", answeredAt: "2026-11-05T10:00:00.000Z" }),
+    mineItem({ id: "c" }),
   ];
 
   it("counts the messages that still wait", () => {
     expect(waitingFor(mine)).toBe(2);
     expect(waitingFor([])).toBe(0);
+  });
+
+  it("does not count a consent question answered no, or one whose list is ended", () => {
+    const questions = [
+      mineItem({ id: "no", consent: true, answer: "NO", answeredAt: "2026-11-05T10:00:00.000Z" }),
+      mineItem({ id: "ended", consent: true, closed: true }),
+      mineItem({ id: "open", consent: true }),
+    ];
+    expect(waitingFor(questions)).toBe(1);
+  });
+
+  it("writes a no into one request, and a yes after it into the same", () => {
+    const declined = withDeclined(mine, "a", "2026-11-06T09:00:00.000Z");
+    expect(declined[0]).toMatchObject({ ackedAt: null, answer: "NO", answeredAt: "2026-11-06T09:00:00.000Z" });
+    expect(declined[1]).toBe(mine[1]);
+    const back = withConfirmed(declined, "a", "2026-11-06T10:00:00.000Z");
+    expect(back[0]).toMatchObject({ ackedAt: "2026-11-06T10:00:00.000Z", answer: "YES", answeredAt: "2026-11-06T10:00:00.000Z" });
+    const data = { pages: [page([mine[0]!]), page([mine[2]!])], pageParams: [undefined, "b"] };
+    const pages = withDeclinedPages(data, "c", "2026-11-06T09:00:00.000Z");
+    expect(pages.pages[1]!.items[0]!.answer).toBe("NO");
+    expect(pages.pages[0]).toBe(data.pages[0]);
   });
 
   it("writes a confirmation into the page that has the request, whichever it is, and leaves the other pages as they were", () => {
@@ -357,7 +387,10 @@ describe("the guardian's list", () => {
   it("writes the gateway's time of a confirmation into one request, and keeps an earlier one", () => {
     const after = withConfirmed(mine, "a", "2026-11-06T09:00:00.000Z");
     expect(after.map((one) => one.ackedAt)).toEqual(["2026-11-06T09:00:00.000Z", "2026-11-05T10:00:00.000Z", null]);
-    expect(withConfirmed(mine, "b", "2026-11-06T09:00:00.000Z")[1]!.ackedAt).toBe("2026-11-05T10:00:00.000Z");
+    // The earlier time is also the time of the answer.
+    expect(withConfirmed(mine, "b", "2026-11-06T09:00:00.000Z")[1]).toMatchObject({ ackedAt: "2026-11-05T10:00:00.000Z", answer: "YES", answeredAt: "2026-11-05T10:00:00.000Z" });
+    // A no written into a yes takes the yes away.
+    expect(withDeclined(mine, "b", "2026-11-06T09:00:00.000Z")[1]).toMatchObject({ ackedAt: null, answer: "NO", answeredAt: "2026-11-06T09:00:00.000Z" });
     // The list it was given is not changed.
     expect(mine[0]!.ackedAt).toBeNull();
   });

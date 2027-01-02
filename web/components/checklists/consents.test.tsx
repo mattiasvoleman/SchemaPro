@@ -83,7 +83,7 @@ describe("the lists", () => {
     // Every state, a zero too, as a word and a number.
     const numbers = within(first).getAllByRole("definition").map((dd) => dd.textContent);
     expect(numbers).toEqual(["2", "1", "1", "1", "2"]);
-    expect(within(first).getAllByRole("term").map((dt) => dt.textContent)).toEqual(["Samtycke", "Har tackat nej", "Återkallat", "Frågad i appen", "Saknas"]);
+    expect(within(first).getAllByRole("term").map((dt) => dt.textContent)).toEqual(["Samtycke", "Har tackat nej", "Återkallat", "Frågad i Rastra", "Saknas"]);
     // A list made by a person who has left names nobody.
     const second = lists.find((item) => within(item).queryByText("Utflykt till Skansen"))!;
     expect(within(second).getByText(instantDay("2026-09-15T08:00:00.000Z"))).toBeInTheDocument();
@@ -156,7 +156,7 @@ describe("a new list", () => {
     await user.selectOptions(screen.getByLabelText("Klass"), "g-7a");
     await user.type(screen.getByLabelText("Rubrik"), " Publicering på webben ");
     await user.type(screen.getByLabelText("Det vårdnadshavarna ombeds samtycka till"), " Vi publicerar bilder. ");
-    expect(screen.getByText(/Genom att bekräfta ger du ditt samtycke/)).toBeInTheDocument();
+    expect(screen.getByText(/Svara om du samtycker\. Du kan ändra svaret tills skolan avslutar listan\./)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Gör listan" }));
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith(`${BASE}/consent-lists`, { classId: "g-7a", title: "Publicering på webben", body: "Vi publicerar bilder." }),
@@ -283,7 +283,7 @@ describe("one list", () => {
     expect(
       within(rowOf(table, "Ada Berg")).getByText(`Skrivet in av Anna Svensson den ${instantDay("2026-10-05T09:12:00.000Z")}, lämnat ${day("2026-10-03")} av Adas mamma`),
     ).toBeInTheDocument();
-    expect(within(rowOf(table, "Eva Nord")).getByText(`Bekräftat i appen ${day("2026-10-06")}`)).toBeInTheDocument();
+    expect(within(rowOf(table, "Eva Nord")).getByText(`Svarat i Rastra ${day("2026-10-06")}`)).toBeInTheDocument();
     // An answer written in by a person who has left, with no one who gave it.
     expect(within(rowOf(table, "Dan Dal")).getByText(/Skrivet in av Anna Svensson den .*, lämnat .*/)).toBeInTheDocument();
   });
@@ -298,6 +298,21 @@ describe("one list", () => {
     const table = await openList(user);
     expect(within(table).getByText("Väntar på 1 av 2 vårdnadshavare")).toBeInTheDocument();
     expect(within(table).getByText(`Tidigare: Återkallat ${day("2026-09-01")}`)).toBeInTheDocument();
+  });
+
+  it("shows a no that was changed to a yes as taken back, and one written in the app as that", async () => {
+    const no = entry({ id: "e-n", kind: "DECLINED", source: "KVITTENS", givenOn: "2026-10-04", givenBy: null, recordedByName: null, retractedAt: "2026-10-05T08:00:00.000Z" });
+    const yes = entry({ id: "e-y", source: "KVITTENS", givenOn: "2026-10-05", givenBy: null, recordedByName: null });
+    state.detail = detail({ rows: [consentRow("p-ada", "Ada Berg", { state: "GRANTED", entry: yes, history: [yes, no] })] });
+    const user = await open();
+    const table = await openList(user);
+
+    await user.click(within(rowOf(table, "Ada Berg")).getByRole("button", { name: "Visa historiken för Ada Berg, 2 svar" }));
+
+    const history = within(table).getAllByRole("listitem");
+    expect(history[0]).toHaveTextContent(`Samtycke ${day("2026-10-05")}`);
+    expect(history[1]).toHaveTextContent(`Nej, återtaget ${day("2026-10-04")}`);
+    expect(history[1]).toHaveTextContent(`Svarat i Rastra ${day("2026-10-04")}`);
   });
 
   it("says a pupil who has left the class has, and shows the answers behind a row, the latest first", async () => {
@@ -390,7 +405,7 @@ describe("choosing pupils", () => {
   it("keeps the answer buttons off until a pupil is chosen", async () => {
     const user = await open();
     const table = await openList(user);
-    for (const name of ["Registrera samtycke", "Registrera nej", "Återkalla samtycke", "Fråga vårdnadshavarna i appen"]) {
+    for (const name of ["Registrera samtycke", "Registrera nej", "Återkalla samtycke", "Fråga vårdnadshavarna i Rastra"]) {
       expect(screen.getByRole("button", { name })).toBeDisabled();
     }
     await user.click(within(table).getByRole("checkbox", { name: "Välj Gun Ö" }));
@@ -421,6 +436,57 @@ describe("writing an answer down", () => {
     // The list was read again, and the choice is cleared.
     await waitFor(() => expect(reads(api).filter((path) => path === `${BASE}/consent-lists/l-1`).length).toBeGreaterThan(1));
     expect(screen.getByText("Välj elever i listan för att skriva in ett svar eller fråga dem.")).toBeInTheDocument();
+  });
+
+  const appNo = (givenOn: string, kind: "DECLINED" | "WITHDRAWN" = "DECLINED") =>
+    entry({ kind, source: "KVITTENS", givenOn, givenBy: null, recordedByName: null });
+
+  it("says before a consent is registered that a guardian has said no in Rastra, and registers it all the same", async () => {
+    state.detail = detail({ rows: [consentRow("p-gun", "Gun Ö", { state: "WITHDRAWN", entry: appNo("2026-10-04", "WITHDRAWN") })] });
+    api.post.mockResolvedValueOnce({ written: 1 });
+    const user = await open();
+    const dialog = await chooseAndOpen(user, "Registrera samtycke");
+    expect(within(dialog).getByText(`En vårdnadshavare har svarat nej i Rastra den ${day("2026-10-04")}. Du kan ändå registrera samtycket.`)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Registrera samtycke" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith(`${BASE}/consent-lists/l-1/entries`, { studentIds: ["p-gun"], kind: "GRANTED" }));
+  });
+
+  it("says for several pupils how many have a no from a guardian, and the day when it is one", async () => {
+    state.detail = detail({
+      rows: [
+        // The no stands while a new question waits.
+        consentRow("p-gun", "Gun Ö", { state: "ASKED", ask: { askedAt: "2026-10-06T07:00:00.000Z", guardiansAsked: 2, guardiansWaiting: 1 }, entry: appNo("2026-10-04") }),
+        consentRow("p-fia", "Fia Ström", { state: "GRANTED", entry: entry({ source: "KVITTENS", givenOn: "2026-10-05" }) }),
+        consentRow("p-dan", "Dan Dal", { state: "DECLINED", entry: appNo("2026-10-03") }),
+      ],
+    });
+    const user = await open();
+    const first = await chooseAndOpen(user, "Registrera samtycke", ["Gun Ö", "Fia Ström"]);
+    expect(
+      within(first).getByText(`För en av de valda eleverna har en vårdnadshavare svarat nej i Rastra, den ${day("2026-10-04")}. Du kan ändå registrera samtycket.`),
+    ).toBeInTheDocument();
+    await user.click(within(first).getByRole("button", { name: "Avbryt" }));
+    await user.click(screen.getByRole("checkbox", { name: "Välj Dan Dal" }));
+    await user.click(screen.getByRole("button", { name: "Registrera samtycke" }));
+    const second = await screen.findByRole("dialog", { name: "Registrera samtycke" });
+    expect(within(second).getByText("För 2 av de valda eleverna har en vårdnadshavare svarat nej i Rastra. Du kan ändå registrera samtycket.")).toBeInTheDocument();
+  });
+
+  it("says nothing of a no that staff have written, nor when a no is what is being written", async () => {
+    state.detail = detail({
+      rows: [
+        consentRow("p-gun", "Gun Ö", { state: "DECLINED", entry: entry({ kind: "DECLINED" }) }),
+        consentRow("p-dan", "Dan Dal", { state: "DECLINED", entry: appNo("2026-10-03") }),
+      ],
+    });
+    const user = await open();
+    const paper = await chooseAndOpen(user, "Registrera samtycke");
+    expect(within(paper).queryByText(/svarat nej i Rastra/)).not.toBeInTheDocument();
+    await user.click(within(paper).getByRole("button", { name: "Avbryt" }));
+    await user.click(screen.getByRole("checkbox", { name: "Välj Dan Dal" }));
+    await user.click(screen.getByRole("button", { name: "Registrera nej" }));
+    const no = await screen.findByRole("dialog", { name: "Registrera nej" });
+    expect(within(no).queryByText(/svarat nej i Rastra/)).not.toBeInTheDocument();
   });
 
   it("keeps the list as it was last read when a read again fails, and says so", async () => {
@@ -522,10 +588,10 @@ describe("asking the guardians in the app", () => {
     const user = await open();
     const table = await openList(user);
     await user.click(within(table).getByRole("checkbox", { name: "Välj Gun Ö" }));
-    await user.click(screen.getByRole("button", { name: "Fråga vårdnadshavarna i appen" }));
-    const dialog = await screen.findByRole("dialog", { name: "Fråga vårdnadshavarna i appen?" });
+    await user.click(screen.getByRole("button", { name: "Fråga vårdnadshavarna i Rastra" }));
+    const dialog = await screen.findByRole("dialog", { name: "Fråga vårdnadshavarna i Rastra?" });
     expect(within(dialog).getByText("1 vald elev.")).toBeInTheDocument();
-    expect(within(dialog).getByText(/bekräftar med ett tryck under Meddelanden/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/svarar ja eller nej under Meddelanden/)).toBeInTheDocument();
     expect(within(dialog).getByText(/går inte att ta tillbaka/)).toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole("button", { name: "Fråga vårdnadshavarna" }));
@@ -540,7 +606,7 @@ describe("asking the guardians in the app", () => {
     const user = await open();
     await openList(user);
     await user.click(screen.getByRole("button", { name: "Fråga alla som saknar svar" }));
-    const dialog = await screen.findByRole("dialog", { name: "Fråga vårdnadshavarna i appen?" });
+    const dialog = await screen.findByRole("dialog", { name: "Fråga vårdnadshavarna i Rastra?" });
     expect(within(dialog).getByText("Alla elever som saknar svar: 1.")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Fråga vårdnadshavarna" }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(`${BASE}/consent-lists/l-1/ask`, {}));
@@ -566,7 +632,7 @@ describe("asking the guardians in the app", () => {
     await openList(user);
     expect(screen.getByText("Skolan har inte slagit på Kvittens")).toBeInTheDocument();
     expect(screen.getByText(/Slå på Kvittens på sidan Kvittens/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Fråga vårdnadshavarna i appen" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Fråga vårdnadshavarna i Rastra" })).not.toBeInTheDocument();
     // Answers from a paper are still written down.
     expect(screen.getByRole("button", { name: "Registrera samtycke" })).toBeInTheDocument();
   });
@@ -579,7 +645,7 @@ describe("asking the guardians in the app", () => {
   });
 
   it.each([
-    ["ACK_DISABLED", 409, "Skolan har inte slagit på Kvittens, så det går inte att fråga vårdnadshavarna i appen."],
+    ["ACK_DISABLED", 409, "Skolan har inte slagit på Kvittens, så det går inte att fråga vårdnadshavarna i Rastra."],
     ["CONSENT_NOBODY_TO_ASK", 422, "Det finns ingen att fråga: ingen av eleverna har en vårdnadshavare, eller så har alla redan svarat."],
     ["ACK_NO_GUARDIANS", 422, "Ingen av eleverna har en vårdnadshavare att fråga."],
     ["ACK_TOO_MANY_REQUESTS", 429, "Du har redan skickat tio frågor den senaste timmen. Vänta en stund och försök igen."],
@@ -590,7 +656,7 @@ describe("asking the guardians in the app", () => {
     const user = await open();
     await openList(user);
     await user.click(screen.getByRole("button", { name: "Fråga alla som saknar svar" }));
-    const dialog = await screen.findByRole("dialog", { name: "Fråga vårdnadshavarna i appen?" });
+    const dialog = await screen.findByRole("dialog", { name: "Fråga vårdnadshavarna i Rastra?" });
     await user.click(within(dialog).getByRole("button", { name: "Fråga vårdnadshavarna" }));
     expect(await within(dialog).findByText(sentence)).toBeInTheDocument();
     expect(within(dialog).getByText("Frågan kunde inte skickas")).toBeInTheDocument();
@@ -625,7 +691,7 @@ describe("ending a list", () => {
     const dialog = await screen.findByRole("dialog", { name: "Avsluta Fotografering HT 2026?" });
     expect(within(dialog).getByText(/tar inga fler svar/)).toBeInTheDocument();
     expect(within(dialog).getByText(/Det som redan är skrivet står kvar/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/En vårdnadshavare som bekräftar en fråga efter att listan har avslutats ger inget svar/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Vårdnadshavarna kan då inte längre svara eller ändra sitt svar i Rastra/)).toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole("button", { name: "Avsluta listan" }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(`${BASE}/consent-lists/l-1/close`));
@@ -679,7 +745,7 @@ describe("ending a list", () => {
     expect(screen.getByText("Listan är avslutad")).toBeInTheDocument();
     expect(screen.getByText(/En avslutad lista tar inga fler svar/)).toBeInTheDocument();
     expect(within(table).queryByRole("checkbox")).not.toBeInTheDocument();
-    for (const name of ["Registrera samtycke", "Avsluta listan", "Fråga vårdnadshavarna i appen"]) {
+    for (const name of ["Registrera samtycke", "Avsluta listan", "Fråga vårdnadshavarna i Rastra"]) {
       expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
     }
   });
@@ -689,7 +755,7 @@ describe("ending a list", () => {
     const user = await open();
     const table = await openList(user);
     expect(within(table).queryByRole("checkbox")).not.toBeInTheDocument();
-    for (const name of ["Registrera samtycke", "Avsluta listan", "Fråga vårdnadshavarna i appen", "Välj alla"]) {
+    for (const name of ["Registrera samtycke", "Avsluta listan", "Fråga vårdnadshavarna i Rastra", "Välj alla"]) {
       expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
     }
   });
@@ -703,7 +769,7 @@ describe("in English", () => {
     await user.click(await screen.findByRole("button", { name: /^Open Fotografering HT 2026/ }));
     const table = await screen.findByRole("table", { name: /The pupils and their answers/ });
     expect(within(table).getByText("Withdrawn")).toBeInTheDocument();
-    expect(within(table).getByText("Asked in the app")).toBeInTheDocument();
+    expect(within(table).getByText("Asked in Rastra")).toBeInTheDocument();
     expect(within(table).getByText("Waiting for 1 of 2 guardians")).toBeInTheDocument();
     expect(counts().pupils).toBe(7);
     expect(GROUPS).toHaveLength(3);

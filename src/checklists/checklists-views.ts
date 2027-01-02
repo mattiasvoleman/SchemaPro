@@ -83,9 +83,11 @@ export interface ConsentEntryView {
   givenOn: string;
   givenBy: string | null;
   note: string | null;
-  /** Null for a confirmation in the app. */
+  /** Null for an answer in the app. */
   recordedByName: string | null;
   recordedAt: string;
+  /** A guardian's no that has been taken back: it decides nothing. */
+  retractedAt: string | null;
 }
 
 export interface ConsentAskView {

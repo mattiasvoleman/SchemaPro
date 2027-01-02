@@ -13787,7 +13787,8 @@
       som fortfarande kan bekräfta väntar. En vårdnadshavare vars vårdnad har upphört kan inte
       bekräfta och håller inte upp någon (det står <em>Vårdnaden har upphört</em>), men en
       bekräftelse hen gjorde innan dess står kvar. Har eleven inga vårdnadshavare kvar står
-      det <em>Ingen kan bekräfta</em>.</li>
+      det <em>Ingen kan bekräfta</em>. På en <a href="#s620">samtyckesfråga</a> kan en vårdnadshavare också
+      svara nej; då står <em>Avböjt</em> med tid, hen väntas inte längre in, och eleven är inte klar.</li>
     <li><strong>Vyn.</strong> Listan visar antal klara elever och antal vårdnadshavare som väntar.
       Öppnar du en förfrågan ser du varje elev och vårdnadshavare: <em>Bekräftade</em> med
       tid, <em>Väntar</em>, eller <em>Vårdnaden har upphört</em>, och när påminnelsen gick.
@@ -14159,27 +14160,42 @@
     <li><strong>Samtyckeslistor.</strong> <span class="ui">Ny samtyckeslista</span>: välj klass, skriv en rubrik och
       texten vårdnadshavarna ska samtycka till, med de ord de kommer att se (högst 1 700 tecken). Det kan finnas en
       öppen lista med samma namn per klass. Listan visar varje elev i klassen och var eleven står:
-      <em>Samtycke</em>, <em>Har tackat nej</em>, <em>Återkallat</em>, <em>Frågad i appen</em> (och hur många
+      <em>Samtycke</em>, <em>Har tackat nej</em>, <em>Återkallat</em>, <em>Frågad i Rastra</em> (och hur många
       vårdnadshavare som väntar) eller <em>Saknas</em>. Ikon och text bär betydelsen, inte bara färgen.</li>
     <li><strong>Skriv in ett svar från papper.</strong> Markera eleverna och välj
       <span class="ui">Registrera samtycke</span>, <span class="ui">Registrera nej</span> eller
       <span class="ui">Återkalla samtycke</span>. Du anger dagen på pappret, vem som lämnade det (fritt, till exempel
       <em>mamma Anna</em>) och en anteckning. Vem som skrev in det och när bestämmer Rastra, inte du. Svaren läggs
       bara till: ett samtycke som tas tillbaka är ett nytt svar, och <em>Återkallat</em> syns i listan direkt. Historiken
-      per elev visar alla svar, det senaste först, och det senaste avgör.</li>
-    <li><strong>Fråga vårdnadshavarna i appen.</strong> Är <a href="#s616">Kvittens</a> påslaget kan du fråga genom den:
-      <span class="ui">Fråga vårdnadshavarna i appen</span> för de markerade eleverna, eller
+      per elev visar alla svar, det senaste först, och det senaste avgör. Skriver du in <em>Samtycke</em> för en elev
+      vars svar nu är ett nej som en vårdnadshavare gett i Rastra säger rutan det, med datum, innan du sparar. Det går
+      ändå att spara.</li>
+    <li><strong>Fråga vårdnadshavarna i Rastra.</strong> Är <a href="#s616">Kvittens</a> påslaget kan du fråga genom den:
+      <span class="ui">Fråga vårdnadshavarna i Rastra</span> för de markerade eleverna, eller
       <span class="ui">Fråga alla som saknar svar</span>. Det går ut som en kvittensförfrågan med regeln <em>Alla
-      vårdnadshavare ska bekräfta</em>, med listans text och meningen att en bekräftelse är samtycket och att det går att ta
-      tillbaka genom att kontakta skolan. Det finns inget annat bekräftelseflöde: vårdnadshavaren bekräftar under
-      Meddelanden, och <strong>när den sista vårdnadshavaren som fick frågan har bekräftat</strong> skriver Rastra in
-      samtycket själv, med dagen. Bekräftar bara en av två står eleven kvar som <em>Frågad i appen</em>. Har någon skrivit in <em>Återkallat</em> eller
-      <em>Har tackat nej</em> efter att förfrågan gick ut räknas inte en sen bekräftelse av just den förfrågan: eleven står kvar
-      som återkallad. Vill du ha samtycket igen, fråga om med en ny förfrågan. En vårdnadshavare
-      vars vårdnad har upphört håller inte upp svaret, men ett samtycke skrivs aldrig in bara för att den andra
-      försvann: ingen har då sagt ja.</li>
+      vårdnadshavare ska bekräfta</em>, med listans text och meningen att vårdnadshavaren svarar om hen samtycker.
+      Vårdnadshavaren svarar under Meddelanden med <span class="ui">Jag samtycker</span> eller
+      <span class="ui">Jag samtycker inte</span> på webben. I appen går det inte att svara på en samtyckesfråga.
+      <strong>När alla vårdnadshavare som har
+      frågats om eleven och får svara har samtyckt</strong> skriver Rastra in samtycket själv, med dagen. Har bara en av två svarat ja står eleven
+      kvar som <em>Frågad i Rastra</em>. En vårdnadshavare vars vårdnad har upphört håller inte upp svaret, men ett
+      samtycke skrivs aldrig in bara för att den andra försvann: ingen har då sagt ja.</li>
+    <li><strong>Ett nej i Rastra</strong> skrivs in direkt: <em>Har tackat nej</em>, eller <em>Återkallat</em> om
+      eleven stod med <em>Samtycke</em>. Ett nej räcker, och så länge det gäller påminns ingen vårdnadshavare om
+      eleven. Har påminnelsens tid passerat utan att något skickats säger förfrågans sida att den väntar. Har du frågat om och därefter får ett nej står eleven som
+      <em>Har tackat nej</em>, även om den andra inte har svarat än. Vårdnadshavaren kan ändra sitt svar tills listan avslutas, och efter varje svar räknar Rastra om var
+      eleven står från det senaste som var och en har svarat på listans frågor. Säger ingen längre nej, och alla har
+      ännu inte samtyckt, räknas nejet inte längre och står i historiken som <em>Nej, återtaget</em>. Tas ett samtycke
+      <strong>tillbaka i Rastra</strong> får den som gjorde listan en notis i Rastra, så att en bild kan tas bort. Har
+      hen inte längre eleven (är inte mentor för eleven och undervisar inte eleven, och är inte administratör som
+      skriver Drift) går notisen i stället till elevens mentorer, om listans klass är elevens klass i dag, och annars till
+      administratörerna som skriver Drift. Notisen kommer bara i klockan, inte som mejl eller push. Har någon skrivit in <em>Återkallat</em> eller <em>Har tackat nej</em> efter att
+      förfrågan gick ut räknas inte ett ja på just den förfrågan. Vill du ha samtycket igen, fråga om med en ny
+      förfrågan.</li>
     <li><strong>Avsluta listan</strong> när den inte ska användas längre (den som gjorde listan, eller en administratör).
-      Inget kan skrivas till en avslutad lista, det som skrivits finns kvar, och klassen kan få en ny lista med samma namn.</li>
+      Inget kan skrivas till en avslutad lista, det som skrivits finns kvar, och klassen kan få en ny lista med samma namn.
+      Vårdnadshavarna kan då inte längre svara eller ändra sitt svar i Rastra; den som vill ta tillbaka ett samtycke
+      kontaktar skolan.</li>
     <li><strong>Skriv ut.</strong> <span class="ui">Skriv ut</span> ger listan eller bocklistan på papper. Skyddad identitet:
       på skärmen står varje elev du får se vid namn, som i registret, men <strong>en elev som skolan har markerat som
       skyddad finns inte med på pappret</strong>, och pappret säger hur många som är utelämnade. Det finns ingen fil att hämta.</li>
@@ -14190,7 +14206,7 @@
     är lärare eller medlärare, med lektionens klasser, undervisningsgrupper och namngivna elever; en parkerad lektion räknas
     inte), och ser också sina mentorselevers bevis. Samtyckeslistor gör och skriver en lärare för klasser hen är mentor för
     (samma mentorsbegrepp som i Kvittens och frånvarobevakningen), och ser svaren för elever hen undervisar eller är mentor för.
-    Vårdnadshavare och elever ser ingenting här: vårdnadshavaren bekräftar i appen eller på webben under Meddelanden.
+    Vårdnadshavare och elever ser ingenting här: vårdnadshavaren svarar på webben under Meddelanden.
     Att du öppnar en lista, en bocklista eller ett elevkort skrivs i läsloggen.
   </p>
   <h4>Dataskydd</h4>
@@ -14204,7 +14220,7 @@
     Pseudonymiseringen tar elevens namn men inte det som personalen har skrivit fritt: namnet på den som lämnade ett svar
     (till exempel en vårdnadshavares) och anteckningarna på bevis och svar står kvar tills raderna gallras, alltså efter
     tiden för <em>Checklistor</em>. Skriv inte mer i dem än det behövs.
-    Förfrågningarna i appen gallras med skolans val för <em>Notiser</em>, men samtycket de gav finns kvar på listan.
+    Förfrågningarna i Rastra gallras med skolans val för <em>Notiser</em>, men samtycket de gav finns kvar på listan.
   </p>
 
   <h3 id="s621"><span class="num">6.21</span>Analys och planering</h3>

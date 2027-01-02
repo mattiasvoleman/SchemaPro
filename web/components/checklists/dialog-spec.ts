@@ -10,7 +10,7 @@ export type DialogSpec =
   /** One pupil's card: every tick, voided ones too, and the consents. */
   | { kind: "card"; studentId: string; name: string }
   /** Write an answer down for the pupils. */
-  | { kind: "entry"; listId: string; entryKind: ConsentKind; studentIds: string[]; onDone: (written: number) => void }
+  | { kind: "entry"; listId: string; entryKind: ConsentKind; studentIds: string[]; appNoes: string[]; onDone: (written: number) => void }
   /** Ask the guardians through Kvittens; `studentIds` null asks every pupil with no answer, `count` of them. */
   | { kind: "ask"; listId: string; studentIds: string[] | null; count: number; onDone: (asked: ConsentAsked) => void }
   /** End the list. */

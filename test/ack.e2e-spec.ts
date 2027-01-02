@@ -222,8 +222,11 @@ describe('/api/v1/acknowledgements (e2e)', () => {
       }
     });
 
+    /** The question whether the message is about a consent finds none; the answer is the time. */
+    const ordinary = (strings: unknown) => Promise.resolve((strings as string[]).join('?').includes('ack_consent_asks') ? [] : [{ at: new Date('2026-11-03T10:00:00Z') }]);
+
     it('confirms, and answers the time', async () => {
-      harness.tx.$queryRaw.mockResolvedValue([{ at: new Date('2026-11-03T10:00:00Z') }]);
+      harness.tx.$queryRaw.mockImplementation(ordinary);
       const res = await http().post(`/api/v1/acknowledgements/${REQ}/confirm`).set('x-test-user', guardian).expect(200);
       expect(res.body).toEqual({ ackedAt: '2026-11-03T10:00:00.000Z' });
     });
@@ -232,12 +235,72 @@ describe('/api/v1/acknowledgements (e2e)', () => {
       ['KV404', 404, 'ACK_NOT_FOUND'],
       ['KV410', 409, 'ACK_CUSTODY_ENDED'],
       ['KV403', 403, 'ACK_NOT_A_GUARDIAN'],
+      ['KV409', 409, 'ACK_CONSENT_LIST_CLOSED'],
+      ['KV412', 409, 'ACK_ANSWER_CHANGE_NEEDED'],
     ])('answers the database’s %s as %i with its code', async (state, status, code) => {
       harness.tx.$queryRaw.mockRejectedValue(
         new Prisma.PrismaClientKnownRequestError('Raw query failed', { code: 'P2010', clientVersion: 'test', meta: { driverAdapterError: { cause: { originalCode: state } } } }),
       );
-      const res = await http().post(`/api/v1/acknowledgements/${REQ}/confirm`).set('x-test-user', guardian).expect(status);
+      const res = await http().post(`/api/v1/acknowledgements/${REQ}/confirm`).set('x-test-user', guardian).send({ consent: true }).expect(status);
       expect(res.body.code).toBe(code);
+    });
+
+    it('takes a no on its own route, from a guardian alone', async () => {
+      harness.tx.$queryRaw.mockResolvedValue([{ at: new Date('2026-11-03T10:00:00Z') }]);
+      for (const role of ['TEACHER', 'STUDENT', 'SCHOOL_ADMIN']) {
+        await http().post(`/api/v1/acknowledgements/${REQ}/decline`).set('x-test-user', asUser({ role: role as never })).expect(403);
+      }
+      await http().post(`/api/v1/acknowledgements/${REQ}/decline`).expect(401);
+      expect(harness.tx.$queryRaw).not.toHaveBeenCalled();
+      const res = await http().post(`/api/v1/acknowledgements/${REQ}/decline`).set('x-test-user', guardian).expect(200);
+      expect(res.body).toEqual({ declinedAt: '2026-11-03T10:00:00.000Z' });
+      await http().post('/api/v1/acknowledgements/nobody/decline').set('x-test-user', guardian).expect(400);
+    });
+
+    it('answers a question that asks for no consent with a 422 to a no', async () => {
+      harness.tx.$queryRaw.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('Raw query failed', { code: 'P2010', clientVersion: 'test', meta: { driverAdapterError: { cause: { originalCode: 'KV422' } } } }),
+      );
+      const res = await http().post(`/api/v1/acknowledgements/${REQ}/decline`).set('x-test-user', guardian).expect(422);
+      expect(res.body.code).toBe('ACK_NOT_A_CONSENT_ASK');
+    });
+
+    it('takes no yes to a consent question that does not say it is one: 400 with its own code, and nothing is written', async () => {
+      const sent: string[] = [];
+      harness.tx.$queryRaw.mockImplementation((strings: unknown) => {
+        const sql = (strings as string[]).join('?');
+        sent.push(sql.includes('ack_consent_asks') ? 'asks' : 'writes');
+        return Promise.resolve(sql.includes('ack_consent_asks') ? [{}] : [{ at: new Date('2026-11-03T10:00:00Z') }]);
+      });
+      const yes = () => http().post(`/api/v1/acknowledgements/${REQ}/confirm`).set('x-test-user', guardian);
+      for (const body of [undefined, {}, { change: true }, { consent: false }]) {
+        const res = await yes().send(body).expect(400);
+        expect(res.body.code).toBe('CONSENT_ANSWER_REQUIRED');
+      }
+      expect(sent).toEqual(['asks', 'asks', 'asks', 'asks']);
+      await yes().send({ consent: true }).expect(200);
+      expect(sent.slice(4)).toEqual(['writes']);
+    });
+
+    // A confirmation of a message that asks for no consent needs no body; a change says so in one.
+    it('takes a yes with no body or an empty one as no change, `change: true` as one, and refuses anything else', async () => {
+      const asked: unknown[][] = [];
+      harness.tx.$queryRaw.mockImplementation((strings: unknown, ...values: unknown[]) => {
+        if ((strings as string[]).join('?').includes('app.ack_confirm')) asked.push(values);
+        return ordinary(strings);
+      });
+      const yes = () => http().post(`/api/v1/acknowledgements/${REQ}/confirm`).set('x-test-user', guardian);
+      await yes().expect(200);
+      await yes().send({}).expect(200);
+      await yes().send({ change: true }).expect(200);
+      await yes().send({ change: 'yes' }).expect(400);
+      await yes().send({ consent: 'yes' }).expect(400);
+      await yes().send({ answer: 'no' }).expect(400);
+      expect(asked).toEqual([
+        [REQ, false],
+        [REQ, false],
+        [REQ, true],
+      ]);
     });
   });
 });

@@ -48,6 +48,7 @@ export const guardian = (id: string, name: string, state: AckGuardianRow["state"
   name,
   state,
   ackedAt: state === "CONFIRMED" ? "2026-11-05T09:12:00.000Z" : null,
+  declinedAt: state === "DECLINED" ? "2026-11-05T09:20:00.000Z" : null,
   remindedAt: null,
   ...over,
 });
@@ -72,6 +73,7 @@ export const detail = (over: Partial<AckDetail> = {}): AckDetail => ({
   reminderSentAt: null,
   reminderMirroredAt: null,
   reminder: "SCHEDULED",
+  consent: false,
   mayStopReminder: false,
   pupils: [
     pupilRow("p-ada", "Ada Berg", [guardian("g-sara", "Sara Berg", "CONFIRMED"), guardian("g-tom", "Tom Berg", "WAITING")]),
@@ -90,6 +92,10 @@ export const mineItem = (over: Partial<AckMine> = {}): AckMine => ({
   createdAt: "2026-11-05T08:30:00.000Z",
   children: [{ id: "p-ada", name: "Ada Berg" }],
   ackedAt: null,
+  consent: false,
+  answer: null,
+  answeredAt: null,
+  closed: false,
   ...over,
 });
 

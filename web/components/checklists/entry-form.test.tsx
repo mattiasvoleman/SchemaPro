@@ -12,7 +12,7 @@ vi.mock("@/components/profile-context", () => ({ useProfile: () => ({ school: sc
 vi.mock("@/lib/checklists-queries", () => ({ useChecklistActions: () => ({ record: { isPending: false, mutateAsync: vi.fn() } }) }));
 vi.mock("./use-checklists-text", () => ({ useChecklistsText: () => ({ t: (key: string) => key, tCommon: (key: string) => key, refusal: () => "" }) }));
 
-const renderForm = () => render(<EntryForm listId="l-1" kind="GRANTED" studentIds={["s-1"]} onDone={() => undefined} onCancel={() => undefined} />);
+const renderForm = () => render(<EntryForm listId="l-1" kind="GRANTED" studentIds={["s-1"]} appNoes={[]} onDone={() => undefined} onCancel={() => undefined} />);
 const dayField = () => screen.getByLabelText(/entry\.dateLabel/) as HTMLInputElement;
 
 afterEach(() => {

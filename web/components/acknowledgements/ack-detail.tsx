@@ -27,8 +27,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { useAckText } from "./use-ack-text";
 
-const STANDING_BADGE = { MET: "success", WAITING: "warning", NOBODY: "secondary" } as const;
-const STANDING_KEY = { MET: "pupilMet", WAITING: "pupilWaiting", NOBODY: "pupilNobody" } as const;
+const STANDING_BADGE = { MET: "success", DECLINED: "secondary", WAITING: "warning", NOBODY: "secondary" } as const;
+const STANDING_KEY = { MET: "pupilMet", DECLINED: "pupilDeclined", WAITING: "pupilWaiting", NOBODY: "pupilNobody" } as const;
 
 /**
  * One request as its sender reads it: the text, the rule and the reminder, and
@@ -62,6 +62,8 @@ export function AckDetailView({
   const query = useAckDetail(id);
   const { stopReminder } = useAckActions();
   const [onlyWaiting, setOnlyWaiting] = useState(false);
+  /** The clock as it was when the view was opened: a reminder's time is compared with it. */
+  const [now] = useState(() => Date.now());
   const [asking, setAsking] = useState(false);
   const [stopped, setStopped] = useState<"STOPPED" | "ALREADY" | null>(null);
   const [problem, setProblem] = useState<"failed" | "stale" | null>(null);
@@ -101,12 +103,19 @@ export function AckDetailView({
     if (guardian.state === "CONFIRMED") {
       return t("detail.guardianConfirmed", { moment: guardian.ackedAt ? moment(guardian.ackedAt) : "" });
     }
+    if (guardian.state === "DECLINED") {
+      return t("detail.guardianDeclined", { moment: guardian.declinedAt ? moment(guardian.declinedAt) : "" });
+    }
     return t(guardian.state === "WAITING" ? "detail.guardianWaiting" : "detail.guardianEnded");
   };
 
   const reminder = (): string => {
     if (!detail) return "";
     const kind = reminderOf(detail);
+    // A consent question whose time has passed with nothing sent waits for a no to be changed; a date in the past is no promise.
+    if (kind === "SCHEDULED" && detail.consent && Date.parse(detail.remindAt!) <= now) {
+      return t("detail.reminderHeld", { moment: moment(detail.remindAt!) });
+    }
     // The moment a reminder went (written to the inboxes, and for SENT also mailed), or the one it is due: the other states have none to say.
     const at = kind === "SENT" || kind === "WRITTEN" ? detail.reminderSentAt : kind === "SCHEDULED" ? detail.remindAt : null;
     return t(`detail.reminderState.${kind}`, { moment: at ? moment(at) : "" });

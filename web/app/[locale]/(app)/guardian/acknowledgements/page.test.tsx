@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
+import { ANSWER_WITHIN_MS } from "@/lib/ack-queries";
+import { NETWORK_FAILURE } from "@/lib/network-failure";
 import { mineItem, page } from "@/lib/__fixtures__/ack";
 import en from "@/messages/en.json";
 import sv from "@/messages/sv.json";
@@ -168,7 +170,7 @@ describe("the guardian's messages", () => {
       await user.click(first.getByRole("button", { name: "Jag har tagit del av detta" }));
 
       await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
-      expect(api.post).toHaveBeenCalledWith("/api/v1/acknowledgements/r-1/confirm");
+      expect(api.post).toHaveBeenCalledWith("/api/v1/acknowledgements/r-1/confirm", undefined, expect.any(AbortSignal));
       const receipt = await first.findByText(`Bekräftat ${momentText("2026-11-06T09:41:00.000Z")}`);
       expect(first.queryByRole("button")).not.toBeInTheDocument();
       expect(receipt).toHaveFocus();
@@ -230,7 +232,7 @@ describe("the guardian's messages", () => {
     it("says any other failure on the card and leaves the button to try again", async () => {
       const user = userEvent.setup();
       state.list = [mineItem({ id: "r-1" })];
-      api.post.mockRejectedValueOnce(new ApiError(500, "boom"));
+      api.post.mockRejectedValueOnce(new ApiError(422, "x", "SOMETHING_ELSE"));
       renderPage();
 
       const card = within(await screen.findByRole("article", { name: "Utflykten på torsdag" }));
@@ -350,7 +352,7 @@ describe("the guardian's messages", () => {
 
       await user.click(third.getByRole("button", { name: "Jag har tagit del av detta" }));
 
-      expect(api.post).toHaveBeenCalledWith("/api/v1/acknowledgements/r-3/confirm");
+      expect(api.post).toHaveBeenCalledWith("/api/v1/acknowledgements/r-3/confirm", undefined, expect.any(AbortSignal));
       expect(await third.findByText(`Bekräftat ${momentText("2026-11-06T09:41:00.000Z")}`)).toBeInTheDocument();
       expect(third.queryByRole("button")).not.toBeInTheDocument();
       expect(screen.getByText("2 meddelanden väntar på din bekräftelse")).toBeInTheDocument();
@@ -376,5 +378,324 @@ describe("the guardian's messages", () => {
 
     expect(await screen.findByText(/The count is of the messages shown\. There are more: show older\./)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Show older" })).toBeInTheDocument();
+  });
+});
+
+/** A question about a consent list: a yes or a no, changeable until the school ends the list. */
+describe("a question about a consent", () => {
+  const AT = "2026-11-06T09:41:00.000Z";
+  const question = (over: Parameters<typeof mineItem>[0] = {}) => mineItem({ consent: true, title: "Fotografering", ...over });
+  const answered = (answer: "YES" | "NO", over: Parameters<typeof mineItem>[0] = {}) =>
+    question({ answer, answeredAt: AT, ackedAt: answer === "YES" ? AT : null, ...over });
+
+  it("is answered with two buttons and no confirmation, and counts as waiting", async () => {
+    state.list = [question()];
+    renderPage();
+
+    const card = (await screen.findByRole("article", { name: "Fotografering" })) as HTMLElement;
+    expect(within(card).getByRole("button", { name: "Jag samtycker" })).toBeEnabled();
+    expect(within(card).getByRole("button", { name: "Jag samtycker inte" })).toBeEnabled();
+    expect(within(card).queryByRole("button", { name: "Jag har tagit del av detta" })).not.toBeInTheDocument();
+    expect(within(card).getByText("Väntar på dig")).toBeInTheDocument();
+    expect(screen.getByText("1 meddelande väntar på dig")).toBeInTheDocument();
+  });
+
+  it("sends a no to its own route and writes the gateway's time in its place, with focus", async () => {
+    state.list = [question()];
+    api.post.mockResolvedValue({ declinedAt: AT });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "Jag samtycker inte" }));
+
+    const receipt = await screen.findByText(`Du samtycker inte, svarat ${momentText(AT)}`);
+    await waitFor(() => expect(receipt).toHaveFocus());
+    expect(api.post.mock.calls).toEqual([["/api/v1/acknowledgements/r-1/decline", undefined, expect.any(AbortSignal)]]);
+    expect(screen.queryByText("Väntar på dig")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ändra svaret" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Jag samtycker" })).not.toBeInTheDocument();
+  });
+
+  it("sends a first yes with no body", async () => {
+    state.list = [question()];
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "Jag samtycker" }));
+
+    expect(await screen.findByText(`Du samtycker, svarat ${momentText(AT)}`)).toBeInTheDocument();
+    expect(api.post.mock.calls).toEqual([["/api/v1/acknowledgements/r-1/confirm", { consent: true }, expect.any(AbortSignal)]]);
+  });
+
+  it("asks before it changes a no to a yes, and then says that it is a change", async () => {
+    state.list = [answered("NO")];
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "Ändra svaret" }));
+    const dialog = await screen.findByRole("dialog", { name: "Ändra svaret till ja?" });
+    expect(within(dialog).getByText("Då ger du ditt samtycke.")).toBeInTheDocument();
+    expect(api.post).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Jag samtycker" }));
+
+    expect(await screen.findByText(`Du samtycker, svarat ${momentText(AT)}`)).toBeInTheDocument();
+    expect(api.post.mock.calls).toEqual([["/api/v1/acknowledgements/r-1/confirm", { consent: true, change: true }, expect.any(AbortSignal)]]);
+  });
+
+  it("asks before it takes a yes back, and sends the no", async () => {
+    state.list = [answered("YES")];
+    api.post.mockResolvedValue({ declinedAt: AT });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "Ändra svaret" }));
+    const dialog = await screen.findByRole("dialog", { name: "Ändra svaret till nej?" });
+    expect(api.post).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Jag samtycker inte" }));
+
+    expect(await screen.findByText(`Du samtycker inte, svarat ${momentText(AT)}`)).toBeInTheDocument();
+    expect(api.post.mock.calls).toEqual([["/api/v1/acknowledgements/r-1/decline", undefined, expect.any(AbortSignal)]]);
+  });
+
+  it("shows what an ended list says to one who said yes, one who said no and one who never answered, with no button", async () => {
+    state.list = [
+      answered("YES", { id: "a", title: "Ja-listan", closed: true }),
+      answered("NO", { id: "b", title: "Nej-listan", closed: true }),
+      question({ id: "c", title: "Tyst lista", closed: true }),
+    ];
+    renderPage();
+
+    const yes = (await screen.findByRole("article", { name: "Ja-listan" })) as HTMLElement;
+    const no = screen.getByRole("article", { name: "Nej-listan" });
+    const silent = screen.getByRole("article", { name: "Tyst lista" });
+    expect(within(yes).getByText("Frågan är avslutad. Kontakta skolan om du vill ta tillbaka ditt samtycke.")).toBeInTheDocument();
+    expect(within(no).getByText("Frågan är avslutad. Kontakta skolan om du vill ändra något.")).toBeInTheDocument();
+    expect(within(silent).getByText("Du har inte svarat.")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByText("Väntar på dig")).not.toBeInTheDocument();
+  });
+
+  it.each(["ACK_CONSENT_LIST_CLOSED", "ACK_ANSWER_CHANGE_NEEDED"])("says that the question has moved on %s, and reads the list again", async (code) => {
+    state.list = [question()];
+    api.post.mockRejectedValue(new ApiError(409, "x", code));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "Jag samtycker" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Frågan har avslutats eller fått ett annat svar sedan sidan lästes.");
+    await waitFor(() => expect(api.get.mock.calls.length).toBeGreaterThan(1));
+  });
+
+  it("leaves the buttons to try again when the answer is refused", async () => {
+    state.list = [question()];
+    api.post.mockRejectedValue(new ApiError(422, "x", "SOMETHING_ELSE"));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "Jag samtycker" }));
+
+    expect(await screen.findByText("Svaret sparades inte")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Jag samtycker" })).toBeEnabled();
+  });
+});
+
+describe("a press that got no answer", () => {
+  const AT = "2026-11-06T09:41:00.000Z";
+  const question = (over: Parameters<typeof mineItem>[0] = {}) => mineItem({ consent: true, title: "Fotografering", ...over });
+  const saidYes = (over: Parameters<typeof mineItem>[0] = {}) => question({ answer: "YES", answeredAt: AT, ackedAt: AT, ...over });
+  const noReply = () => new ApiError(0, "Failed to fetch", NETWORK_FAILURE);
+  /** The press reaches the gateway or not, and `then` is what has happened there when its answer is lost. */
+  const lose = (then: () => void = () => undefined, error: Error = noReply()) =>
+    api.post.mockImplementationOnce(async () => {
+      then();
+      throw error;
+    });
+  const LOST = "Vi vet inte om svaret kom fram";
+  const SHOWS = "Kortet visar det som är sparat nu. Försök igen om det inte stämmer.";
+  const yesButton = () => screen.findByRole("button", { name: "Jag samtycker" });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("counts as saved what the message read again shows", async () => {
+    state.list = [question()];
+    lose(() => (state.list = [saidYes()]));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await yesButton());
+
+    const receipt = await screen.findByText(`Du samtycker, svarat ${momentText(AT)}`);
+    await waitFor(() => expect(receipt).toHaveFocus());
+    expect(screen.queryByText(LOST)).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Ditt svar är sparat: Fotografering");
+    expect(api.get).toHaveBeenLastCalledWith(MINE);
+  });
+
+  it.each([
+    ["the server was not reached", new ApiError(0, "Failed to fetch", NETWORK_FAILURE)],
+    ["a server on the way answered 502", new ApiError(502, "bad gateway")],
+    ["the body broke off", new SyntaxError("Unexpected end of JSON input")],
+  ])("says that it is not known, never that it was not saved, when %s and the message does not show it", async (_name, error) => {
+    state.list = [question()];
+    lose(undefined, error);
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await yesButton());
+
+    expect(await screen.findByText(LOST)).toBeInTheDocument();
+    expect(screen.getByText(SHOWS)).toBeInTheDocument();
+    expect(screen.queryByText("Svaret sparades inte")).not.toBeInTheDocument();
+    expect(await yesButton()).toBeEnabled();
+    // The list and the one read of the message: no read of the whole list after it, which would drop older pages.
+    expect(api.get).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows an answer saved elsewhere in the meantime, and still says that this one is not known", async () => {
+    state.list = [question()];
+    lose(() => (state.list = [saidYes()]));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "Jag samtycker inte" }));
+
+    expect(await screen.findByText(`Du samtycker, svarat ${momentText(AT)}`)).toBeInTheDocument();
+    expect(screen.getByText(LOST)).toBeInTheDocument();
+  });
+
+  it("says to open the page again when the message cannot be read either", async () => {
+    state.list = [question()];
+    lose(() => (state.listError = true));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await yesButton());
+
+    expect(await screen.findByText("Öppna sidan igen när nätet fungerar.")).toBeInTheDocument();
+    expect(screen.getByText(LOST)).toBeInTheDocument();
+    expect(await yesButton()).toBeEnabled();
+  });
+
+  it("gives up on a press that hangs, so that the buttons are not held", async () => {
+    state.list = [question()];
+    api.post.mockImplementationOnce(() => new Promise(() => undefined));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderPage();
+
+    await user.click(await yesButton());
+    expect(screen.getByRole("button", { name: "Sparar svaret…" })).toBeDisabled();
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_WITHIN_MS));
+
+    expect(await screen.findByText(LOST)).toBeInTheDocument();
+    expect((api.post.mock.calls[0]![2] as AbortSignal).aborted).toBe(true);
+    expect(await yesButton()).toBeEnabled();
+  });
+
+  it.each([
+    ["Jag samtycker", "Jag samtycker inte"],
+    ["Jag samtycker inte", "Jag samtycker"],
+  ])("says that it saves on the button that was pressed (%s), and the other keeps its words", async (pressed, other) => {
+    state.list = [question()];
+    api.post.mockImplementationOnce(() => new Promise(() => undefined));
+    const user = userEvent.setup();
+    renderPage();
+
+    const button = await screen.findByRole("button", { name: pressed });
+    await user.click(button);
+
+    expect(button).toHaveTextContent(/^Sparar svaret…$/);
+    expect(button).toBeDisabled();
+    expect(screen.getByRole("button", { name: other })).toBeDisabled();
+  });
+
+  it.each([
+    ["Jag samtycker", "answeredYes"],
+    ["Jag samtycker inte", "answeredNo"],
+  ])("tells a screen reader that the answer is saved (%s)", async (pressed) => {
+    const asked = question();
+    state.list = [asked];
+    api.post.mockResolvedValueOnce({ ackedAt: AT, declinedAt: AT });
+    const user = userEvent.setup();
+    renderPage();
+    const button = await screen.findByRole("button", { name: pressed });
+    const said = screen.getAllByRole("status").find((region) => region.classList.contains("sr-only"))!;
+    expect(said).toHaveTextContent("");
+
+    await user.click(button);
+
+    await waitFor(() => expect(said).toHaveTextContent(`Ditt svar är sparat: ${asked.title}`));
+  });
+
+  it("does not hold the buttons for a read that hangs", async () => {
+    state.list = [question()];
+    lose(() => api.get.mockImplementation(() => new Promise(() => undefined)));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderPage();
+
+    await user.click(await yesButton());
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_WITHIN_MS));
+
+    expect(await screen.findByText("Öppna sidan igen när nätet fungerar.")).toBeInTheDocument();
+    expect(await yesButton()).toBeEnabled();
+  });
+
+  it.each([
+    ["an answer", question(), "Jag samtycker", "Svaret skickades inte"],
+    ["a confirmation", mineItem({ id: "r-1" }), "Jag har tagit del av detta", "Bekräftelsen skickades inte"],
+  ])("sends nothing of %s from a browser with no network, says so, and holds nothing back for later", async (_name, item, press, said) => {
+    state.list = [item];
+    const user = userEvent.setup();
+    renderPage();
+    const button = await screen.findByRole("button", { name: press });
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    // react-query is told too, and would hold a press back until the network returned.
+    act(() => void window.dispatchEvent(new Event("offline")));
+
+    await user.click(button);
+
+    expect(await screen.findByText(said)).toBeInTheDocument();
+    expect(screen.getByText("Kontrollera nätet och försök igen.")).toBeInTheDocument();
+    expect(api.post).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: press })).toBeEnabled();
+    act(() => void window.dispatchEvent(new Event("online")));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it("reads the page that holds an older message, by the message above it, and keeps the pages loaded", async () => {
+    state.pageSize = 1;
+    state.list = [mineItem({ id: "ny", title: "Nyast" }), question({ id: "q" })];
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Visa äldre" }));
+    lose(() => (state.list = [mineItem({ id: "ny", title: "Nyast" }), saidYes({ id: "q" })]));
+
+    await user.click(await yesButton());
+
+    expect(await screen.findByText(`Du samtycker, svarat ${momentText(AT)}`)).toBeInTheDocument();
+    expect(api.get).toHaveBeenLastCalledWith(`${MINE}?after=ny`);
+    expect(screen.getByRole("article", { name: "Nyast" })).toBeInTheDocument();
+  });
+
+  it("goes the same way for an ordinary confirmation", async () => {
+    state.list = [mineItem({ id: "r-1" })];
+    lose();
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await confirmButton());
+    expect(await screen.findByText("Vi vet inte om bekräftelsen kom fram")).toBeInTheDocument();
+    expect(screen.getByText(SHOWS)).toBeInTheDocument();
+
+    lose(() => (state.list = [mineItem({ id: "r-1", ackedAt: AT, answer: "YES", answeredAt: AT })]));
+    await user.click(await confirmButton());
+    expect(await screen.findByText(`Bekräftat ${momentText(AT)}`)).toBeInTheDocument();
+    expect(screen.queryByText("Vi vet inte om bekräftelsen kom fram")).not.toBeInTheDocument();
   });
 });

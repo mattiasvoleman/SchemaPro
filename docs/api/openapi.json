@@ -2581,6 +2581,74 @@
             "$ref": "#/components/parameters/SchoolId"
           }
         ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmAckDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-roles": [
+          "GUARDIAN"
+        ]
+      }
+    },
+    "/api/v1/acknowledgements/{id}/decline": {
+      "post": {
+        "tags": [
+          "Ack"
+        ],
+        "operationId": "AckController_decline",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/SchoolId"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -39288,6 +39356,17 @@
           "selfPublish"
         ]
       },
+      "ConfirmAckDto": {
+        "type": "object",
+        "properties": {
+          "consent": {
+            "type": "boolean"
+          },
+          "change": {
+            "type": "boolean"
+          }
+        }
+      },
       "ConfirmedNewTeachingDto": {
         "type": "object",
         "properties": {
@@ -44542,6 +44621,7 @@
                 "ACK_REQUESTED",
                 "CANCELLATION_DIGEST",
                 "COMING_DIGEST",
+                "CONSENT_WITHDRAWN",
                 "COVER_REQUESTED",
                 "COVER_REQUEST_ACCEPTED",
                 "COVER_REQUEST_CLOSED",

@@ -1,4 +1,5 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { ApiBody } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { Area } from '../auth/decorators/area.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -11,6 +12,7 @@ import { AckService } from './ack.service';
 import type {
   AckConfirmed,
   AckCreated,
+  AckDeclined,
   AckDetail,
   AckListItem,
   AckMine,
@@ -20,7 +22,7 @@ import type {
   AckSettingsView,
   AckUsage,
 } from './ack-views';
-import { AckPageQueryDto, AckSettingsDto, CreateAckRequestDto } from './dto/ack.dto';
+import { AckPageQueryDto, AckSettingsDto, ConfirmAckDto, CreateAckRequestDto } from './dto/ack.dto';
 
 /**
  * Kvittens: personnel ask the guardians of their pupils to confirm a message
@@ -98,10 +100,25 @@ export class AckController {
     return this.ack.stopReminder(id, user);
   }
 
+  // The body is optional for a message that asks to be confirmed. A yes to a consent question says `consent: true`, and one that
+  // takes back a no `change: true` too.
+  @ApiBody({ type: ConfirmAckDto, required: false })
   @Post(':id/confirm')
   @Roles(Role.GUARDIAN)
   @HttpCode(HttpStatus.OK)
-  confirm(@Param('id', new ParseUUIDPipe({ version: '4' })) id: string, @CurrentUser() user: AuthenticatedUser): Promise<AckConfirmed> {
-    return this.ack.confirm(id, user);
+  confirm(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() dto: ConfirmAckDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<AckConfirmed> {
+    return this.ack.confirm(id, user, dto.change === true, dto.consent === true);
+  }
+
+  /** A no to a consent question. */
+  @Post(':id/decline')
+  @Roles(Role.GUARDIAN)
+  @HttpCode(HttpStatus.OK)
+  decline(@Param('id', new ParseUUIDPipe({ version: '4' })) id: string, @CurrentUser() user: AuthenticatedUser): Promise<AckDeclined> {
+    return this.ack.decline(id, user);
   }
 }

@@ -14,6 +14,13 @@ describe('Kvittens notices', () => {
     expect(email.body).toContain('Log in to Rastra timetable');
   });
 
+  it('asks for an answer and not for a confirmation about a consent', () => {
+    const { meta, email } = requestedEntries('request-1', 'Fotografering', true);
+    expect(meta).toEqual({ requestId: 'request-1', title: 'Fotografering', consent: true });
+    expect(email.body).toContain('Skolan ber om ditt samtycke.');
+    expect(email.body).not.toMatch(/bekräfta|confirm|Fotografering/i);
+  });
+
   describe('reminderEntries', () => {
     const row = (overrides: Partial<ReminderRow> = {}): ReminderRow => ({
       notification_id: 'n-1',
@@ -48,6 +55,17 @@ describe('Kvittens notices', () => {
       expect(entry!.recipients).toHaveLength(2);
       expect(entry!.email!.body).not.toContain('Utflykt');
       expect(entry!.meta).toEqual({});
+    });
+
+    it('keeps the reminders of consent questions apart, with their own words', () => {
+      const entries = reminderEntries([
+        row({ meta: { requestId: 'request-1', title: 'Fotografering', consent: true } }),
+        row({ notification_id: 'n-2', user_id: 'g-2', email: 'g2@example.invalid' }),
+      ]);
+      expect(entries.map((entry) => entry.meta)).toEqual([{ consent: true }, {}]);
+      expect(entries[0]!.email!.body).toContain('väntar på ditt svar');
+      expect(entries[0]!.email!.body).not.toMatch(/bekräfta|confirm|Fotografering/i);
+      expect(entries[1]!.email!.body).toContain('bekräftelse');
     });
 
     it('is nothing for no reminders', () => {

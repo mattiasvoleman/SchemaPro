@@ -56,16 +56,19 @@ export function EntryForm({
   listId,
   kind,
   studentIds,
+  appNoes,
   onDone,
   onCancel,
 }: {
   listId: string;
   kind: ConsentKind;
   studentIds: readonly string[];
+  /** The days of the noes that a guardian has given in Rastra and that stand for the chosen pupils (appNoDates). */
+  appNoes: readonly string[];
   onDone: (written: number) => void;
   onCancel: () => void;
 }) {
-  const { t, tCommon, refusal } = useChecklistsText();
+  const { t, tCommon, day, refusal } = useChecklistsText();
   const { record } = useChecklistActions();
   const { school } = useProfile();
   const [today] = useState(() => schoolDay(school?.timezone));
@@ -128,6 +131,13 @@ export function EntryForm({
         <Textarea rows={2} value={form.note} onChange={(event) => set("note", event.target.value)} disabled={pending} />
       </FormField>
       {kind === "WITHDRAWN" ? <Notice tone="neutral">{t("entry.withdrawnStays")}</Notice> : null}
+      {kind === "GRANTED" && appNoes.length > 0 ? (
+        <Notice tone="warning" title={t("entry.saidNo.title")}>
+          {studentIds.length === 1
+            ? t("entry.saidNo.one", { date: day(appNoes[0]!) })
+            : t("entry.saidNo.several", { count: appNoes.length, date: day(appNoes[0]!) })}
+        </Notice>
+      ) : null}
       {problem ? (
         <Notice tone="destructive" title={t("entry.failed")}>
           {problem}

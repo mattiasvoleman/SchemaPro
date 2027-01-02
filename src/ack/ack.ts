@@ -35,6 +35,14 @@ export const ACK_DISABLED = 'ACK_DISABLED';
 export const ACK_NOT_FOUND = 'ACK_NOT_FOUND';
 export const ACK_NOT_A_GUARDIAN = 'ACK_NOT_A_GUARDIAN';
 export const ACK_CUSTODY_ENDED = 'ACK_CUSTODY_ENDED';
+/** A consent question whose list is closed takes no answer and no change (KV409). */
+export const ACK_CONSENT_LIST_CLOSED = 'ACK_CONSENT_LIST_CLOSED';
+/** A no becomes a yes only when the caller says it changes the answer (KV412): an app that knows of no "no" shows it as unanswered. */
+export const ACK_ANSWER_CHANGE_NEEDED = 'ACK_ANSWER_CHANGE_NEEDED';
+/** A no to a request that asks for no consent (KV422). */
+export const ACK_NOT_A_CONSENT_ASK = 'ACK_NOT_A_CONSENT_ASK';
+/** A yes to a consent question says that it is one (`consent`): a confirmation that says nothing about consent gives none. */
+export const CONSENT_ANSWER_REQUIRED = 'CONSENT_ANSWER_REQUIRED';
 export const ACK_UNKNOWN_PUPIL = 'ACK_UNKNOWN_PUPIL';
 export const ACK_NOT_YOUR_PUPIL = 'ACK_NOT_YOUR_PUPIL';
 export const ACK_NO_GUARDIANS = 'ACK_NO_GUARDIANS';

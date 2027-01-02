@@ -20,10 +20,24 @@ const requestedBody =
 const reminderBody =
   'A message from the school is waiting for your confirmation. Log in to Rastra timetable to read it and confirm.\n\n' +
   'Ett meddelande från skolan väntar på din bekräftelse. Logga in i Rastra Schema för att läsa det och bekräfta.';
+// A question about a consent is answered yes or no, and asks for nothing to be confirmed (meta.consent).
+const askedBody =
+  'The school asks for your consent. Log in to Rastra timetable to read the message and answer.\n\n' +
+  'Skolan ber om ditt samtycke. Logga in i Rastra Schema för att läsa meddelandet och svara.';
+const askedReminderBody =
+  'A question from the school about your consent is waiting for your answer. Log in to Rastra timetable to read it and answer.\n\n' +
+  'En fråga från skolan om ditt samtycke väntar på ditt svar. Logga in i Rastra Schema för att läsa den och svara.';
 
-/** The inbox row's meta and the e-mail of a new request. */
-export function requestedEntries(requestId: string, title: string): { meta: Record<string, unknown>; email: { subject: string; body: string } } {
-  return { meta: { requestId, title }, email: { subject: EMAIL_SUBJECT, body: requestedBody } };
+/** The inbox row's meta and the e-mail of a new request; `consent` is a question about a consent. */
+export function requestedEntries(
+  requestId: string,
+  title: string,
+  consent = false,
+): { meta: Record<string, unknown>; email: { subject: string; body: string } } {
+  return {
+    meta: consent ? { requestId, title, consent: true } : { requestId, title },
+    email: { subject: EMAIL_SUBJECT, body: consent ? askedBody : requestedBody },
+  };
 }
 
 /** A row of app.ack_remind_request. */
@@ -35,18 +49,27 @@ export interface ReminderRow {
   meta: Record<string, unknown>;
 }
 
-/** The delivery's entries for reminders the database wrote: one per school, since an entry has one school. */
+/**
+ * The delivery's entries for reminders the database wrote: one per school, since an entry has one school, and one for the
+ * reminders of consent questions, which say something else.
+ */
 export function reminderEntries(rows: readonly ReminderRow[]): OutboxEntry[] {
-  const bySchool = new Map<string, ReminderRow[]>();
-  for (const row of rows) bySchool.set(row.school_id, [...(bySchool.get(row.school_id) ?? []), row]);
-  return [...bySchool].map(([schoolId, told]) => ({
+  const groups = new Map<string, { schoolId: string; consent: boolean; told: ReminderRow[] }>();
+  for (const row of rows) {
+    const consent = row.meta['consent'] === true;
+    const key = `${row.school_id}|${consent}`;
+    const group = groups.get(key) ?? { schoolId: row.school_id, consent, told: [] };
+    group.told.push(row);
+    groups.set(key, group);
+  }
+  return [...groups.values()].map(({ schoolId, consent, told }) => ({
     schoolId,
     type: 'ACK_REMINDER',
-    meta: {},
+    meta: consent ? { consent: true } : {},
     recipients: told.map((row) => ({ userId: row.user_id, notificationId: row.notification_id })),
     email: {
       subject: 'Reminder / Påminnelse från skolan',
-      body: reminderBody,
+      body: consent ? askedReminderBody : reminderBody,
       recipients: told.flatMap((row) => (row.email ? [{ userId: row.user_id, email: row.email }] : [])),
     },
   }));

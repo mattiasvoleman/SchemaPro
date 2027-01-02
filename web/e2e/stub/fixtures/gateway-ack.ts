@@ -56,7 +56,7 @@ function guardianRow(
   ackedAt: string | null = null,
   remindedAt: string | null = null,
 ): AckGuardianRow {
-  return { id: guardian.id, name: guardianName(guardian), state, ackedAt, remindedAt };
+  return { id: guardian.id, name: guardianName(guardian), state, ackedAt, declinedAt: null, remindedAt };
 }
 
 function pupilRow(pupil: (typeof STUDENT_LIST)[number], guardians: AckGuardianRow[]): AckPupilRow {
@@ -85,6 +85,7 @@ const DETAILS: AckDetail[] = [
     reminderMirroredAt: null,
     reminder: "SCHEDULED",
     mayStopReminder: false,
+    consent: false,
     pupils: [
       pupilRow(STUDENTS.ella, [guardianRow(GUARDIANS.sara, "CONFIRMED", at(0, "08:12"))]),
       pupilRow(STUDENTS.ines, [guardianRow(GUARDIANS.tom, "WAITING")]),
@@ -102,6 +103,7 @@ const DETAILS: AckDetail[] = [
     reminderMirroredAt: null,
     reminder: "SCHEDULED",
     mayStopReminder: false,
+    consent: false,
     pupils: [
       pupilRow(STUDENTS.ella, [guardianRow(GUARDIANS.sara, "WAITING")]),
       pupilRow(STUDENTS.hugo, [guardianRow(GUARDIANS.sara, "WAITING")]),
@@ -120,6 +122,7 @@ const DETAILS: AckDetail[] = [
     reminderMirroredAt: at(-6, "13:02"),
     reminder: "SENT",
     mayStopReminder: false,
+    consent: false,
     pupils: [
       pupilRow(STUDENTS.ella, [guardianRow(GUARDIANS.sara, "CONFIRMED", at(-6, "17:40"), at(-6, "13:01"))]),
       pupilRow(STUDENTS.hugo, [guardianRow(GUARDIANS.sara, "CONFIRMED", at(-6, "17:40"), at(-6, "13:01"))]),
@@ -223,6 +226,10 @@ function mineOf(context: GatewayContext): AckMine[] {
         createdAt: one.createdAt,
         children: own.map((pupil) => ({ id: pupil.id, name: pupil.name })),
         ackedAt: times.every((time) => time !== null) ? times.map((time) => time!).sort()[0]! : null,
+        consent: false,
+        answer: times.every((time) => time !== null) ? ("YES" as const) : null,
+        answeredAt: times.every((time) => time !== null) ? times.map((time) => time!).sort()[0]! : null,
+        closed: false,
       },
     ];
   });

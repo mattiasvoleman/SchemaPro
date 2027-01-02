@@ -206,4 +206,16 @@ describe('push messages', () => {
     ];
     for (const type of all) expect(KINDS).toContain(pushKindOf(type, {}));
   });
+
+  it('asks for an answer and not for a confirmation about a consent, and never pushes one taken back', () => {
+    expect(pushKindOf('ACK_REQUESTED', { consent: true })).toBe('ACK_REQUESTED_CONSENT');
+    expect(pushKindOf('ACK_REMINDER', { consent: true })).toBe('ACK_REMINDER_CONSENT');
+    expect(pushKindOf('ACK_REQUESTED', {})).toBe('ACK_REQUESTED');
+    expect(pushKindOf('CONSENT_WITHDRAWN', {})).toBeNull();
+    for (const locale of ['sv', 'en'] as const) {
+      for (const kind of ['ACK_REQUESTED_CONSENT', 'ACK_REMINDER_CONSENT'] as const) {
+        expect(pushText(kind, { consent: true, title: 'Fotografering' }, locale, 'Europe/Stockholm').body).not.toMatch(/bekräfta|confirm|Fotografering/i);
+      }
+    }
+  });
 });

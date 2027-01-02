@@ -354,6 +354,29 @@ describe("the notice that the schedule has changed", () => {
   });
 });
 
+describe("a question about a consent, and a consent taken back", () => {
+  it("asks for an answer and not for a confirmation when the notice is about a consent", () => {
+    const asked = row("ACK_REQUESTED", { title: "Fotografering", consent: true });
+    const reminded = row("ACK_REMINDER", { title: "Fotografering", consent: true });
+    expect(say("sv", asked)).toBe("Skolan ber om ditt samtycke: Fotografering");
+    expect(say("sv", reminded)).toBe("Påminnelse: skolan väntar på ditt svar om samtycke: Fotografering");
+    expect(say("en", asked)).not.toMatch(/confirm/i);
+    expect(say("sv", row("ACK_REQUESTED", { title: "Utflykten" }))).toBe("Skolan ber dig bekräfta: Utflykten");
+  });
+
+  const withdrawn = row("CONSENT_WITHDRAWN", { listId: "l-1", listTitle: "Fotografering", children: [{ id: "p-ada", name: "Ada Berg" }] });
+
+  it("says whose consent was taken back, and the list", () => {
+    expect(say("sv", withdrawn)).toBe("Ada Berg: Samtycket har tagits tillbaka i Rastra: Fotografering");
+    expect(say("en", withdrawn)).toBe("Ada Berg: The consent was taken back in Rastra: Fotografering");
+  });
+
+  it("leads to the reader's consent lists", () => {
+    expect(noticeHref(withdrawn, "TEACHER")).toBe("/teacher/checklists?tab=consents");
+    expect(noticeHref(withdrawn, "SCHOOL_ADMIN", true)).toBe("/admin/checklists?tab=consents");
+  });
+});
+
 describe("the notice of a week's substitute lessons told as one (G5c)", () => {
   const week = { subjectName: "Matematik", startsAt: "2027-01-11T07:00:00.000Z", groupName: "7A", roomName: "B204", lessonCount: 5, week: 2, lessons: [{}, {}] };
   const when = new Date(week.startsAt).toLocaleString();

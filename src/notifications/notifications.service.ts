@@ -53,7 +53,8 @@ export type NotificationKind =
   | 'LEAVE_CONSENT_REMINDER'
   | 'LEAVE_CONSENT_REFUSED'
   | 'FIXED_CLEANINGS_PAUSE'
-  | 'COMING_DIGEST';
+  | 'COMING_DIGEST'
+  | 'CONSENT_WITHDRAWN';
 
 
 /** Pupils asked for their guardians in one statement: a bind parameter each, and Postgres takes 32 767. */

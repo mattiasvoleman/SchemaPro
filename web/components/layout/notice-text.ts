@@ -45,7 +45,8 @@ export interface NotificationRow {
     | "LESSON_REPORT_REMINDER"
     | "REPORTING_RATE_DIGEST"
     | "FIXED_CLEANINGS_PAUSE"
-    | "COMING_DIGEST";
+    | "COMING_DIGEST"
+    | "CONSENT_WITHDRAWN";
   meta: Record<string, unknown> | null;
   readAt: string | null;
   createdAt: string;
@@ -156,8 +157,12 @@ function sentence(entry: NotificationRow, meta: Record<string, unknown>, t: Noti
     case "ACK_REQUESTED":
     case "ACK_REMINDER":
       // Kvittens: the message's title, which is behind the login (the push and the e-mail say
-      // only that a message waits), and never the child. One key per type under "ack", for the bundle.
-      return t(`ack.${entry.type}`, { title: str("title") });
+      // only that a message waits), and never the child. One key per type under "ack", for the bundle;
+      // a question about a consent asks for an answer, not a confirmation.
+      return t(`ack.${entry.type}${meta.consent === true ? "_CONSENT" : ""}`, { title: str("title") });
+    case "CONSENT_WITHDRAWN":
+      // A guardian took a consent back in the app: the list's title, with the pupil named before it (meta.children).
+      return t(`ack.${entry.type}`, { title: str("listTitle") });
     case "EXTERNAL_BOOKING_CLASH":
       // Lokal: how many days clash, never the hirer (the list is on the page).
       return t("externalBookingClash", { days: Number(meta.days ?? 0) });
@@ -329,6 +334,8 @@ export function noticeHref(entry: NotificationRow, role?: UserRole, teaches?: bo
     return role === "SCHOOL_ADMIN" && teaches !== true ? CRISIS_HREF.SCHOOL_ADMIN : CRISIS_HREF.TEACHER;
   }
   if (entry.type === "LEAVE_CONSENT_REFUSED" && role) return LEAVE_REFUSED_HREF[role];
+  // The consent lists are the second tab of Checklistor, which the address opens.
+  if (entry.type === "CONSENT_WITHDRAWN") return `/${role === "TEACHER" ? "teacher" : "admin"}/checklists?tab=consents`;
   // A changed schedule leads one who teaches to their own week, the one the notice names (the day the change first shows,
   // the new time of a lesson moved for its date, or the day a handover of lessons begins). A family's notice has no page
   // of its own.

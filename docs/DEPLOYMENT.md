@@ -3280,7 +3280,7 @@ Walk the full product loop once, in order:
   branch in the database. **Check `md5(prosrc)` before this migration: it must be D7's.**) `gallring_pseudonymise`
   (`6f18f62fc354bde849aa2e8b01eeceda`) is not touched, on purpose (see the decision below).
   **Nothing changes for a school until someone uses it**: the pages are `/admin/checklists` and
-  `/teacher/checklists`, and asking the guardians in the app needs Kvittens (F4) to be on for the school.
+  `/teacher/checklists`, and asking the guardians in Rastra needs Kvittens (F4) to be on for the school.
   **What is decided, for a conversation with the school:**
   - *A proof is the pupil's, not the class's.* `InstructionProofs` carries a pupil and a template, never a class
     or a group, so it follows the pupil through a change of class and the year rollover (the rollover moves
@@ -10720,6 +10720,40 @@ Apply the migration before merging: the API of the merge calls the function. The
 ### 91.4 Tests
 
 `src/call-home/call-home.service.spec.ts`, `test/call-home.e2e-spec.ts`, `web/components/call-home/call-home-dialog.test.tsx`, `web/lib/call-home.test.ts`, the register's and *Min mentorsklass*'s page tests, and in the app `mobile/src/services/callHome.test.ts`, `CallHomeSheet.test.tsx` and the register's tests. On a real database: section 810 of `scripts/test/rls-policies.sql` and checks rh1–rh7 of `scripts/test/probe-ringa-hem.ts`.
+
+## 92. A guardian's no to a consent question
+
+Migrations `20270514090000_ett_tillbakataget_samtycke_har_en_notistyp` (the notification type `CONSENT_WITHDRAWN`, a value of an enum, on its own since a value cannot be used in the transaction that adds it) and `20270514091000_en_vardnadshavare_svarar_nej_pa_en_samtyckesfraga`.
+
+### 92.1 The rule
+
+A question about a consent list is answered yes or no (`POST /api/v1/acknowledgements/:id/confirm` and `POST /api/v1/acknowledgements/:id/decline`, guardians only), and the answer can be changed until the list is ended. A yes to a consent question says that it is one (`{"consent": true}`), else 400 `CONSENT_ANSWER_REQUIRED` and nothing is written; a message that asks for no consent is confirmed without it. A no becomes a yes only when the request says so (`{"change": true}` as well), else 409 `ACK_ANSWER_CHANGE_NEEDED`. A no to any other message is 422 `ACK_NOT_A_CONSENT_ASK`, an answer to an ended list 409 `ACK_CONSENT_LIST_CLOSED`.
+
+After every answer the state of the pupil on the list is worked out again, under the list's lock, from the latest answer of each guardian across all of the list's questions (`app.consent_from_kvittens`):
+
+1. *No*, if the answer just written is a no, or if the latest answer of a guardian who may answer today is a no later than the last *Samtycke* staff have written. It reads *Återkallat* after a yes and *Har tackat nej* otherwise. One no is enough.
+2. Otherwise *yes*, if everyone who may answer today and has been asked about the pupil on any of the list's questions gave yes as their latest answer, each of them to a question made after staff's last withdrawal or no. A list's text never changes, so a yes to one of its questions is a yes to the same thing as a yes to another.
+3. Otherwise undecided: when no guardian's latest answer is a no any more, counting also one who may no longer answer, the rows the noes wrote are taken back (`ConsentEntries.retractedAt`) and no longer count; the latest row that does counts.
+
+A row is written when the state changes, and an ended list takes no answer. One row more is written for a no when the latest row that counts is not a *Samtycke* and is older than the newest of the list's questions about the pupil, whichever question was answered: *Har tackat nej*, with the answered question and no notice, so a pupil asked again is not shown as waiting when one no is enough. No further row is written until the school asks again. An answer staff write takes the same lock. A consent taken back tells, in the notification list only (`CONSENT_WITHDRAWN`: no e-mail and no push), the one who made the list, if they are an administrator who writes Drift or a teacher who today teaches the pupil or is their mentor; else the pupil's mentors of that day, if the list's class is the pupil's class that day (a mentor reads the lists of their pupils' classes, and a list whose class is deleted has none); else the administrators who write Drift. Nobody is reminded about a pupil whose question is settled: the latest answer of a guardian who may answer, on any of the list's questions about the pupil, is a no; staff have written a withdrawal or a no after the question; or the list is ended. A reminder pass that has nobody to remind only because a no stands writes no outcome, so the other guardian is reminded, once, by a later pass if the no is taken back first. A request's detail says whether it is a question about a consent list (`consent`), and the staff's page then says of a reminder whose time has passed with nothing sent that it waits as long as a no stands.
+
+`AckReceipts.declinedAt` holds the time of a no; `ackedAt` still means yes or, for any other message, confirmed. Both new columns are in the school's export and in a person's extract.
+
+### 92.2 Order and rollback
+
+Apply the migrations before merging: the API of the merge reads the new columns and calls the new functions. The running API goes on working between the two: `app.ack_confirm` keeps its one argument by its default. The school's export and a person's extract read the two tables whole (`to_json`) and carry the new columns from the moment the migrations are applied. The second migration takes `ACCESS EXCLUSIVE` on `AckReceipts` and `ConsentEntries`, both or neither, waiting at most 30 s; if it gives up, nothing is changed and `prisma migrate resolve --rolled-back 20270514091000_en_vardnadshavare_svarar_nej_pa_en_samtyckesfraga` precedes the next `migrate deploy`.
+
+Rollback: revert the merge. The database may stay. The web and the app read the notices from their table and show a general text for a type they do not know, so none need be removed. The API before the merge counts a no that has been taken back (`retractedAt`), so a list can show it as the latest answer. Two refusals of the database are new to it and answer 500 there: a confirmation from a guardian whose latest answer is no, and one of an ended consent list.
+
+### 92.3 What is not done
+
+- Known limit: a reminder pass takes at most 200 requests that are due and have no outcome, oldest reminder time first; the limit counts requests and not guardians. A request left as it is because a no stands stays among them until it lapses, 30 days after its reminder time.
+- A custody that is given back does not work the state out again: that is done after an answer, so the state stays as it was until the next one.
+- The app cannot answer a consent question: its one button is refused, and the answer is given on the web. The release that gives the app *Jag samtycker* and *Jag samtycker inte* is to be merged before the app is handed to any guardian.
+
+### 92.4 Tests
+
+Sections 820 of `scripts/test/rls-policies.sql` and 820o of `scripts/test/rls-owner-checks.sql`, checks `co`, `cp` and `cq` of `scripts/test/probe-checklistor.ts` (`cq` compares the rows, the notices and what the page shows after every step with a model of the rule written in the probe), `src/ack/*.spec.ts`, `src/checklists/consent.service.spec.ts`, `test/ack.e2e-spec.ts`, `test/checklists.e2e-spec.ts`, and the web's tests of the guardian's and the staff's acknowledgements pages and of the consent list.
 
 ## 93. The pupils who left are ended with their last school day
 

@@ -1049,6 +1049,12 @@ export const sv = {
       requestedNoTitle: 'Skolan ber dig bekräfta ett meddelande.',
       reminder: 'Påminnelse: skolan väntar på din bekräftelse av {title}',
       reminderNoTitle: 'Påminnelse: skolan väntar på din bekräftelse av ett meddelande.',
+      consentRequested: 'Skolan ber om ditt samtycke: {title}',
+      consentRequestedNoTitle: 'Skolan ber om ditt samtycke.',
+      consentReminder: 'Påminnelse: skolan väntar på ditt svar om samtycke: {title}',
+      consentReminderNoTitle: 'Påminnelse: skolan väntar på ditt svar om samtycke.',
+      consentWithdrawn: 'Samtycket har tagits tillbaka i Rastra: {title}',
+      consentWithdrawnNoTitle: 'Ett samtycke har tagits tillbaka i Rastra.',
     },
   },
 } as const;

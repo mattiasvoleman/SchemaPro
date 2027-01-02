@@ -13,7 +13,7 @@ describe('AckController throttling', () => {
     expect(Reflect.getMetadata('THROTTLER:TTLdefault', proto['create']!)).toBe(60_000);
   });
 
-  it.each(['settings', 'updateSettings', 'usage', 'pupils', 'mine', 'list', 'detail', 'confirm', 'stopReminder'])(
+  it.each(['settings', 'updateSettings', 'usage', 'pupils', 'mine', 'list', 'detail', 'confirm', 'decline', 'stopReminder'])(
     'leaves %s at the general limit',
     (route) => {
       expect(Reflect.getMetadata('THROTTLER:LIMITdefault', proto[route]!)).toBeUndefined();

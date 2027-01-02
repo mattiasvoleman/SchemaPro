@@ -4796,9 +4796,9 @@ BEGIN
 END $$;
 ROLLBACK;
 
--- 434c: the list's lock (20270320090000). A withdrawal or a no that staff write takes it before it is stamped, and the last confirmation of a
--- request linked to the list takes it too, so that one of them reads the other's row (the adapter probe's cl holds two real transactions
--- against each other; this is the lock itself, from one session). An answer of staff that is neither takes none.
+-- 434c: the list's lock (20270320090000, and every answer of staff since 20270514091000). An answer that staff write takes it before it is stamped, and
+-- an answer of a guardian on a request linked to the list takes it too, so that one of them reads the other's row (the adapter probe's cl holds
+-- two real transactions against each other; this is the lock itself, from one session).
 BEGIN;
 DO $$
 DECLARE
@@ -4820,17 +4820,17 @@ BEGIN
                       position('consent-list:' IN p.prosrc) < position('clock_timestamp()' IN p.prosrc))
        FROM pg_proc p WHERE p.oid = 'app.consent_entries_stamp()'::regprocedure), 't|t|t');
   INSERT INTO "ConsentEntries" ("schoolId", "listId", "studentId", kind, "givenOn") VALUES (school, lst2, pg_temp.clo_user('p1'), 'GRANTED', current_date);
-  PERFORM pg_temp.clo_expect('434c an answer of staff that is neither a withdrawal nor a no takes no lock of the list',
+  PERFORM pg_temp.clo_expect('434c a yes takes the list''s lock',
     (SELECT count(*)::text FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
-        AND ((classid::bigint << 32) | objid::bigint) = hashtextextended('consent-list:' || lst2::text, 0)), '0');
+        AND ((classid::bigint << 32) | objid::bigint) = hashtextextended('consent-list:' || lst2::text, 0)), '1');
   INSERT INTO "ConsentEntries" ("schoolId", "listId", "studentId", kind, "givenOn") VALUES (school, lst1, pg_temp.clo_user('p1'), 'WITHDRAWN', current_date);
   PERFORM pg_temp.clo_expect('434c a withdrawal takes the list''s lock',
     (SELECT count(*)::text FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
         AND ((classid::bigint << 32) | objid::bigint) = hashtextextended('consent-list:' || lst1::text, 0)), '1');
-  INSERT INTO "ConsentEntries" ("schoolId", "listId", "studentId", kind, "givenOn") VALUES (school, lst2, pg_temp.clo_user('p1'), 'DECLINED', current_date);
+  INSERT INTO "ConsentEntries" ("schoolId", "listId", "studentId", kind, "givenOn") VALUES (school, lst4, pg_temp.clo_user('p1'), 'DECLINED', current_date);
   PERFORM pg_temp.clo_expect('434c a no takes the list''s lock',
     (SELECT count(*)::text FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
-        AND ((classid::bigint << 32) | objid::bigint) = hashtextextended('consent-list:' || lst2::text, 0)), '1');
+        AND ((classid::bigint << 32) | objid::bigint) = hashtextextended('consent-list:' || lst4::text, 0)), '1');
   -- The last confirmation of a request linked to the list takes it, after the request's own.
   req := pg_temp.clo_request(school, full_, 'Samtycke: Låsprov 3', 'p2:g1');
   INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (req, school, lst3);
@@ -5012,6 +5012,7 @@ DECLARE
   c7a uuid := (SELECT id FROM "StudentGroups" WHERE name = 'CL7A');
   other_list uuid := gen_random_uuid();
   this_list uuid := gen_random_uuid();
+  zone_list uuid;
   req uuid;
   zone text;
   day date;
@@ -5047,8 +5048,11 @@ BEGIN
   -- (3) The day of the answer is the school's: one of the two zones is on another date than UTC at any instant (UTC+14 from 10:00 UTC, UTC-11 until 11:00).
   FOREACH zone IN ARRAY ARRAY['Pacific/Kiritimati', 'Pacific/Pago_Pago'] LOOP
     UPDATE "Schools" SET "timezone" = zone WHERE id = school;
+    -- A list of its own: a yes on a list where the pupil already stands with a consent writes no second row (20270514091000).
+    zone_list := gen_random_uuid();
+    INSERT INTO "ConsentLists" (id, "schoolId", "studentGroupId", title, body) VALUES (zone_list, school, c7a, 'Dagsprov ' || zone, 'Text');
     req := pg_temp.clo_request(school, full_, 'Samtycke: Dag ' || zone, 'p2:g1');
-    INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (req, school, this_list);
+    INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (req, school, zone_list);
     UPDATE "AckReceipts" SET "ackedAt" = now() WHERE "requestId" = req;
     SELECT e."givenOn" INTO day FROM "ConsentEntries" e WHERE e."ackRequestId" = req;
     PERFORM pg_temp.clo_expect('434d the day of an answer of Kvittens is the school''s (' || zone || ')',
@@ -11600,5 +11604,252 @@ BEGIN
   PERFORM pg_temp.ut_expect('780o and goes with its school', (SELECT count(*)::text FROM "SchoolMenuDays" WHERE "schoolId" = c), '0');
 
   RAISE NOTICE 'ut 780o: % checks', current_setting('ut.checks');
+END $$;
+ROLLBACK;
+
+
+-- ---------------------------------------------------------------------------
+-- Section 820o, on the owner's side: a guardian's no and the reminder, and who is told of a consent taken back
+-- (20270514091000). Fixtures: rls-kvittens-school (370o's helpers). A request is made due by moving its time.
+--   p1 has g1 and g2, p2 has g1, p3 has g3, p4 has g4; m1 mentors p1's class, 7A.
+-- ---------------------------------------------------------------------------
+BEGIN;
+-- A consent question on a list of p1's class, written as the owner; the id of the list is kept in app.test_no_list.
+CREATE FUNCTION pg_temp.nj_request(p_title text, p_pairs text) RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE
+  school uuid := (SELECT id FROM "Schools" WHERE slug = 'rls-kvittens-school');
+  lst uuid := gen_random_uuid();
+  req uuid;
+BEGIN
+  INSERT INTO "ConsentLists" (id, "schoolId", "studentGroupId", title, body)
+  VALUES (lst, school, (SELECT "studentGroupId" FROM "Users" WHERE id = pg_temp.kvo_user('kv-p1')), p_title, 'Text');
+  req := pg_temp.kvo_request(school, pg_temp.kvo_user('kv-full'), p_title, 'ALL', p_pairs);
+  INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (req, school, lst);
+  PERFORM set_config('app.test_no_list', lst::text, true);
+  RETURN req;
+END $$;
+-- A question about the same list as the one just asked (app.test_no_list).
+CREATE FUNCTION pg_temp.nj_again(p_title text, p_pairs text) RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE
+  school uuid := (SELECT id FROM "Schools" WHERE slug = 'rls-kvittens-school');
+  req uuid := pg_temp.kvo_request(school, pg_temp.kvo_user('kv-full'), p_title, 'ALL', p_pairs);
+BEGIN
+  INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (req, school, current_setting('app.test_no_list')::uuid);
+  RETURN req;
+END $$;
+-- Sets the claims of a guardian (g1 .. g4 by their login's end), and takes them away with ''.
+CREATE FUNCTION pg_temp.nj_as(p_end text) RETURNS void LANGUAGE sql AS $$
+  SELECT set_config('request.jwt.claims', CASE WHEN p_end = '' THEN '' ELSE json_build_object('sub', '00000000-0000-4000-8000-f400000000' || p_end)::text END, true)
+$$;
+
+DO $$
+DECLARE
+  school uuid := (SELECT id FROM "Schools" WHERE slug = 'rls-kvittens-school');
+  c1 uuid; c2 uuid; c3 uuid; c4 uuid; c5 uuid; c6 uuid; c7 uuid; c8 uuid; c9 uuid; c10 uuid;
+  q1 uuid; q2 uuid; said uuid; other uuid; which integer;
+  maths uuid;
+  lesson uuid;
+  taught uuid;
+  lst uuid;
+  told text;
+BEGIN
+  INSERT INTO "AckSettings" ("schoolId", enabled, "remindAfterDays") VALUES (school, true, 2)
+    ON CONFLICT ("schoolId") DO UPDATE SET enabled = true, "remindAfterDays" = 2;
+
+  -- C1: g1 says no for p1 and p2. g2, p1's other guardian, is not reminded while that no stands; g3 (p3) is.
+  c1 := pg_temp.nj_request('C1', 'p1:g1,p1:g2,p2:g1,p3:g3');
+  PERFORM pg_temp.nj_as('21');
+  PERFORM app.ack_decline(c1);
+  -- C2: the staff wrote a no for p4 after the question: nobody is reminded about p4.
+  PERFORM pg_temp.nj_as('');
+  c2 := pg_temp.nj_request('C2', 'p4:g4');
+  -- The owner has no claims, so the trigger leaves the time alone: say it, or the no is older than the question.
+  INSERT INTO "ConsentEntries" ("schoolId", "listId", "studentId", kind, "givenOn", "recordedAt")
+  VALUES (school, current_setting('app.test_no_list')::uuid, pg_temp.kvo_user('kv-p4'), 'DECLINED', current_date, clock_timestamp());
+  -- C3: the list is ended.
+  c3 := pg_temp.nj_request('C3', 'p3:g3');
+  UPDATE "ConsentLists" SET "closedAt" = now() WHERE id = current_setting('app.test_no_list')::uuid;
+  -- C4: a consent question nobody has answered; C5: an ordinary message.
+  c4 := pg_temp.nj_request('C4', 'p3:g3');
+  c5 := pg_temp.kvo_request(school, pg_temp.kvo_user('kv-full'), 'C5', 'ALL', 'p3:g3');
+  -- C6: a no changed to a yes before the reminder: the other guardian is reminded as usual.
+  c6 := pg_temp.nj_request('C6', 'p1:g1,p1:g2');
+  PERFORM pg_temp.nj_as('21');
+  PERFORM app.ack_decline(c6);
+  PERFORM app.ack_confirm(c6, true);
+  PERFORM pg_temp.nj_as('');
+
+  UPDATE "AckRequests" SET "remindAt" = now() - interval '1 hour' WHERE id IN (c1, c2, c3, c4, c5, c6);
+  SELECT string_agg(a.title || ' ' || substr(u.email, 4, 2) || ' ' || coalesce(d.meta ->> 'consent', '-'), ', ' ORDER BY a.title, u.email)
+    INTO told
+    FROM unnest(ARRAY[c1, c2, c3, c4, c5, c6]) AS due(request_id)
+    CROSS JOIN LATERAL app.ack_remind_request(due.request_id) d
+    JOIN "Users" u ON u.id = d.user_id
+    JOIN "AckRequests" a ON a.id = due.request_id;
+  PERFORM pg_temp.kvo_expect('820o who is reminded, and of what', told, 'C1 g3 true, C4 g3 true, C5 g3 -, C6 g2 true');
+  -- C2 and C3 are over for good; C1 sent something.
+  PERFORM pg_temp.kvo_expect('820o the outcomes', (SELECT string_agg(a.title || ' ' || coalesce(a."reminderOutcome"::text, '-'), ', ' ORDER BY a.title) FROM "AckRequests" a WHERE a.id IN (c1, c2, c3)),
+                             'C1 SENT, C2 NOT_NEEDED, C3 NOT_NEEDED');
+
+  -- C9: the only one left to remind waits for a no. The pass writes no outcome; the no is changed, and the next pass reminds once.
+  c9 := pg_temp.nj_request('C9', 'p1:g1,p1:g2');
+  PERFORM pg_temp.nj_as('21');
+  PERFORM app.ack_decline(c9);
+  PERFORM pg_temp.nj_as('');
+  UPDATE "AckRequests" SET "remindAt" = now() - interval '1 hour' WHERE id = c9;
+  PERFORM pg_temp.kvo_expect('820o a pass while a no stands reminds nobody', (SELECT count(*)::text FROM app.ack_remind_request(c9)), '0');
+  PERFORM pg_temp.kvo_expect('820o and writes no outcome', (SELECT coalesce("reminderOutcome"::text, '-') FROM "AckRequests" WHERE id = c9), '-');
+  PERFORM pg_temp.nj_as('21');
+  PERFORM app.ack_confirm(c9, true);
+  PERFORM pg_temp.nj_as('');
+  SELECT string_agg(substr(u.email, 4, 2), ',' ORDER BY u.email) INTO told
+    FROM app.ack_remind_request(c9) d JOIN "Users" u ON u.id = d.user_id;
+  PERFORM pg_temp.kvo_expect('820o the other is reminded once the no is changed', told, 'g2');
+  PERFORM pg_temp.kvo_expect('820o and once', (SELECT count(*)::text FROM app.ack_remind_request(c9)), '0');
+  -- C11: two questions on one list. g1's latest word is a no on one of them, and the pass of the other reminds nobody;
+  -- the no taken back, the other guardian is reminded, once. Either question may hold the no.
+  FOR which IN 1 .. 2 LOOP
+    q1 := pg_temp.nj_request('C11 ' || which, 'p1:g1,p1:g2');
+    q2 := pg_temp.nj_again('C11 ' || which || ' igen', 'p1:g1,p1:g2');
+    said := CASE which WHEN 1 THEN q2 ELSE q1 END;
+    other := CASE which WHEN 1 THEN q1 ELSE q2 END;
+    PERFORM pg_temp.nj_as('21');
+    PERFORM app.ack_confirm(other);
+    PERFORM app.ack_decline(said);
+    PERFORM pg_temp.nj_as('');
+    UPDATE "AckRequests" SET "remindAt" = now() - interval '1 hour' WHERE id = other;
+    PERFORM pg_temp.kvo_expect('820o a no on the list''s other question ' || which, (SELECT count(*)::text FROM app.ack_remind_request(other)), '0');
+    PERFORM pg_temp.kvo_expect('820o and no outcome ' || which, (SELECT coalesce("reminderOutcome"::text, '-') FROM "AckRequests" WHERE id = other), '-');
+    PERFORM pg_temp.nj_as('21');
+    PERFORM app.ack_confirm(said, true);
+    PERFORM pg_temp.nj_as('');
+    SELECT string_agg(substr(u.email, 4, 2), ',' ORDER BY u.email) INTO told
+      FROM app.ack_remind_request(other) d JOIN "Users" u ON u.id = d.user_id;
+    PERFORM pg_temp.kvo_expect('820o the other guardian once the no is taken back ' || which, told, 'g2');
+    PERFORM pg_temp.kvo_expect('820o and only once ' || which, (SELECT count(*)::text FROM app.ack_remind_request(other)), '0');
+  END LOOP;
+
+  -- C10: a no on a list that has ended is not waited for.
+  c10 := pg_temp.nj_request('C10', 'p1:g1,p1:g2');
+  PERFORM pg_temp.nj_as('21');
+  PERFORM app.ack_decline(c10);
+  PERFORM pg_temp.nj_as('');
+  UPDATE "ConsentLists" SET "closedAt" = now() WHERE id = current_setting('app.test_no_list')::uuid;
+  UPDATE "AckRequests" SET "remindAt" = now() - interval '1 hour' WHERE id = c10;
+  PERFORM count(*) FROM app.ack_remind_request(c10);
+  PERFORM pg_temp.kvo_expect('820o an ended list is over', (SELECT "reminderOutcome"::text FROM "AckRequests" WHERE id = c10), 'NOT_NEEDED');
+
+  -- C7: a no of a guardian whose custody has ended settles nothing.
+  c7 := pg_temp.nj_request('C7', 'p1:g1,p1:g2');
+  PERFORM pg_temp.nj_as('22');
+  PERFORM app.ack_decline(c7);
+  PERFORM pg_temp.nj_as('');
+  DELETE FROM "GuardianStudents" WHERE "guardianId" = pg_temp.kvo_user('kv-g2') AND "studentId" = pg_temp.kvo_user('kv-p1');
+  UPDATE "AckRequests" SET "remindAt" = now() - interval '1 hour' WHERE id = c7;
+  SELECT string_agg(substr(u.email, 4, 2), ',' ORDER BY u.email) INTO told
+    FROM app.ack_remind_request(c7) d JOIN "Users" u ON u.id = d.user_id;
+  PERFORM pg_temp.kvo_expect('820o a no of an ended custody', told, 'g1');
+
+  -- A member of the staff with a guardian's link and a row of their own is told of no consent question.
+  c8 := pg_temp.nj_request('C8', 'p3:g3');
+  INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES (school, pg_temp.kvo_user('kv-full'), pg_temp.kvo_user('kv-p3'));
+  INSERT INTO "AckReceipts" ("requestId", "schoolId", "studentId", "guardianId") VALUES (c8, school, pg_temp.kvo_user('kv-p3'), pg_temp.kvo_user('kv-full'));
+  PERFORM pg_temp.nj_as('01');
+  PERFORM pg_temp.kvo_expect('820o the staff are told of no consent question', (SELECT count(*)::text FROM app.ack_consent_asks() WHERE request_id = c8), '0');
+  PERFORM pg_temp.nj_as('23');
+  PERFORM pg_temp.kvo_expect('820o and the guardian of the same row is', (SELECT count(*)::text FROM app.ack_consent_asks() WHERE request_id = c8), '1');
+  PERFORM pg_temp.nj_as('');
+
+  -- Who is told of a consent taken back: the list's maker when an administrator who writes Drift or a teacher who
+  -- teaches or mentors the pupil, else the pupil's mentors of the day, else the administrators who write Drift.
+  lst := (SELECT "listId" FROM "ConsentAsks" WHERE "ackRequestId" = c4);
+  UPDATE "ConsentLists" SET "createdById" = pg_temp.kvo_user('kv-full') WHERE id = lst;
+  CREATE TEMP TABLE nj_pupil ON COMMIT DROP AS SELECT pg_temp.kvo_user('kv-p1') AS id;
+  PERFORM pg_temp.kvo_expect('820o the maker', (SELECT string_agg(split_part(u.email, '@', 1), ',') FROM nj_pupil p CROSS JOIN LATERAL app.consent_list_watchers(lst, school, p.id) w(id) JOIN "Users" u ON u.id = w.id), 'kv-full');
+  -- A maker who does not see the pupil is not told: a läsare, a teacher of nobody, the mentor of another class.
+  FOR told IN SELECT unnest(ARRAY['kv-lasare', 'kv-t3', 'kv-m2']) LOOP
+    UPDATE "ConsentLists" SET "createdById" = pg_temp.kvo_user(told) WHERE id = lst;
+    PERFORM pg_temp.kvo_expect('820o the mentors when the maker is ' || told, (SELECT string_agg(split_part(u.email, '@', 1), ',') FROM nj_pupil p CROSS JOIN LATERAL app.consent_list_watchers(lst, school, p.id) w(id) JOIN "Users" u ON u.id = w.id), 'kv-m1');
+  END LOOP;
+  -- The mentor of another class who teaches the pupil's class, then a teaching group the pupil is in, then the pupil by name.
+  INSERT INTO "Subjects" ("schoolId", name, code, "updatedAt") VALUES (school, 'Nejkunskap', 'NJ1', now()) RETURNING id INTO maths;
+  INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "updatedAt")
+  SELECT school, y.id, maths, u."studentGroupId", pg_temp.kvo_user('kv-m2'), 1, '08:00', '09:00', now()
+    FROM "AcademicYears" y CROSS JOIN "Users" u WHERE y."schoolId" = school AND y."isActive" AND u.id = pg_temp.kvo_user('kv-p1')
+  RETURNING id INTO lesson;
+  PERFORM pg_temp.kvo_expect('820o a maker who teaches the class', (SELECT string_agg(split_part(u.email, '@', 1), ',') FROM nj_pupil p CROSS JOIN LATERAL app.consent_list_watchers(lst, school, p.id) w(id) JOIN "Users" u ON u.id = w.id), 'kv-m2');
+  INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "updatedAt")
+  SELECT school, y.id, 'KVNEJ', 'TEACHING_GROUP', now() FROM "AcademicYears" y WHERE y."schoolId" = school AND y."isActive"
+  RETURNING id INTO taught;
+  UPDATE "MasterLessons" SET "studentGroupId" = taught WHERE id = lesson;
+  PERFORM pg_temp.kvo_expect('820o a maker who teaches a group the pupil is not in', (SELECT string_agg(split_part(u.email, '@', 1), ',') FROM nj_pupil p CROSS JOIN LATERAL app.consent_list_watchers(lst, school, p.id) w(id) JOIN "Users" u ON u.id = w.id), 'kv-m1');
+  INSERT INTO "StudentGroupMembers" ("schoolId", "studentGroupId", "studentId") VALUES (school, taught, pg_temp.kvo_user('kv-p1'));
+  PERFORM pg_temp.kvo_expect('820o and one the pupil is in', (SELECT string_agg(split_part(u.email, '@', 1), ',') FROM nj_pupil p CROSS JOIN LATERAL app.consent_list_watchers(lst, school, p.id) w(id) JOIN "Users" u ON u.id = w.id), 'kv-m2');
+  DELETE FROM "StudentGroupMembers" WHERE "studentGroupId" = taught;
+  INSERT INTO "MasterLessonStudents" ("schoolId", "masterLessonId", "studentId") VALUES (school, lesson, pg_temp.kvo_user('kv-p1'));
+  PERFORM pg_temp.kvo_expect('820o and the pupil by name', (SELECT string_agg(split_part(u.email, '@', 1), ',') FROM nj_pupil p CROSS JOIN LATERAL app.consent_list_watchers(lst, school, p.id) w(id) JOIN "Users" u ON u.id = w.id), 'kv-m2');
+  UPDATE "MasterLessons" SET "isParked" = true WHERE id = lesson;
+  PERFORM pg_temp.kvo_expect('820o not by a parked lesson', (SELECT string_agg(split_part(u.email, '@', 1), ',') FROM nj_pupil p CROSS JOIN LATERAL app.consent_list_watchers(lst, school, p.id) w(id) JOIN "Users" u ON u.id = w.id), 'kv-m1');
+  DELETE FROM "MasterLessons" WHERE id = lesson;
+  UPDATE "ConsentLists" SET "createdById" = NULL WHERE id = lst;
+  PERFORM pg_temp.kvo_expect('820o the class''s mentors when the maker is gone', (SELECT string_agg(split_part(u.email, '@', 1), ',' ORDER BY u.email) FROM nj_pupil p CROSS JOIN LATERAL app.consent_list_watchers(lst, school, p.id) w(id) JOIN "Users" u ON u.id = w.id), 'kv-m1');
+  -- An inactive maker is passed over. A mentorship counts on its dates alone: the former mentor who made the list is not
+  -- told, and the mentor of today is.
+  UPDATE "ConsentLists" SET "createdById" = pg_temp.kvo_user('kv-full') WHERE id = lst;
+  UPDATE "Users" SET "isActive" = false WHERE id = pg_temp.kvo_user('kv-full');
+  PERFORM pg_temp.kvo_expect('820o the mentors when the maker is inactive', (SELECT string_agg(split_part(u.email, '@', 1), ',' ORDER BY u.email) FROM nj_pupil p CROSS JOIN LATERAL app.consent_list_watchers(lst, school, p.id) w(id) JOIN "Users" u ON u.id = w.id), 'kv-m1');
+  UPDATE "Users" SET "isActive" = true WHERE id = pg_temp.kvo_user('kv-full');
+  UPDATE "ConsentLists" SET "createdById" = pg_temp.kvo_user('kv-m1') WHERE id = lst;
+  INSERT INTO "TeacherDuties" ("schoolId", "userId", "academicYearId", kind, label, "minutesPerWeek", "studentGroupId", "validFrom", "updatedAt")
+  SELECT school, pg_temp.kvo_user('kv-t3'), d."academicYearId", 'MENTORSKAP', 'Mentor 7A', 60, d."studentGroupId", current_date, now()
+    FROM "TeacherDuties" d
+   WHERE d."schoolId" = school AND d."userId" = pg_temp.kvo_user('kv-m1') AND d.kind = 'MENTORSKAP';
+  UPDATE "TeacherDuties" SET "validFrom" = current_date - 30, "validTo" = current_date - 2
+   WHERE "schoolId" = school AND "userId" = pg_temp.kvo_user('kv-m1') AND kind = 'MENTORSKAP';
+  PERFORM pg_temp.kvo_expect('820o the mentor of today and not the one whose mentorship ended', (SELECT string_agg(split_part(u.email, '@', 1), ',' ORDER BY u.email) FROM nj_pupil p CROSS JOIN LATERAL app.consent_list_watchers(lst, school, p.id) w(id) JOIN "Users" u ON u.id = w.id), 'kv-t3');
+  DELETE FROM "TeacherDuties" WHERE "schoolId" = school AND "userId" = pg_temp.kvo_user('kv-t3') AND kind = 'MENTORSKAP';
+  UPDATE "TeacherDuties" SET "validFrom" = NULL, "validTo" = NULL
+   WHERE "schoolId" = school AND "userId" = pg_temp.kvo_user('kv-m1') AND kind = 'MENTORSKAP';
+  UPDATE "ConsentLists" SET "createdById" = NULL WHERE id = lst;
+  -- A mentor is told only when the list is their class's (they can read it), else the administrators who write Drift.
+  -- p1 moves from 7A to 7B, whose mentor is m2: the list of 7A has no mentor to tell, one of 7B has m2, and neither a
+  -- list of another year's class nor a list whose class is gone has any.
+  BEGIN
+    SELECT g.id INTO taught FROM "StudentGroups" g JOIN "Users" u ON u."studentGroupId" = g.id WHERE u.id = pg_temp.kvo_user('kv-p3');
+    UPDATE "Users" SET "studentGroupId" = taught WHERE id = pg_temp.kvo_user('kv-p1');
+    PERFORM pg_temp.kvo_expect('820o the list of the class the pupil left',
+      (SELECT bool_and(u.role = 'SCHOOL_ADMIN')::text || ' ' || (count(*) > 0)::text FROM nj_pupil p CROSS JOIN LATERAL app.consent_list_watchers(lst, school, p.id) w(id) JOIN "Users" u ON u.id = w.id), 'true true');
+    INSERT INTO "ConsentLists" ("schoolId", "studentGroupId", title, body) VALUES (school, taught, 'Nya klassen', 'Text') RETURNING id INTO other;
+    PERFORM pg_temp.kvo_expect('820o the list of the class the pupil came to', (SELECT string_agg(split_part(u.email, '@', 1), ',') FROM nj_pupil p CROSS JOIN LATERAL app.consent_list_watchers(other, school, p.id) w(id) JOIN "Users" u ON u.id = w.id), 'kv-m2');
+    INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt")
+    VALUES (school, 'Förra läsåret', current_date - 700, current_date - 400, false, now()) RETURNING id INTO said;
+    INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "updatedAt") VALUES (school, said, 'KV7B', 'CLASS', now()) RETURNING id INTO q1;
+    INSERT INTO "ConsentLists" ("schoolId", "studentGroupId", title, body) VALUES (school, q1, 'Förra årets', 'Text') RETURNING id INTO other;
+    PERFORM pg_temp.kvo_expect('820o the list of another year''s class',
+      (SELECT bool_and(u.role = 'SCHOOL_ADMIN')::text || ' ' || (count(*) > 0)::text FROM nj_pupil p CROSS JOIN LATERAL app.consent_list_watchers(other, school, p.id) w(id) JOIN "Users" u ON u.id = w.id), 'true true');
+    -- A list is made for a class, and is left with none when the class is deleted.
+    DELETE FROM "StudentGroups" WHERE id = q1;
+    PERFORM pg_temp.kvo_expect('820o the list has no class any more', (SELECT ("studentGroupId" IS NULL)::text FROM "ConsentLists" WHERE id = other), 'true');
+    PERFORM pg_temp.kvo_expect('820o a list with no class',
+      (SELECT bool_and(u.role = 'SCHOOL_ADMIN')::text || ' ' || (count(*) > 0)::text FROM nj_pupil p CROSS JOIN LATERAL app.consent_list_watchers(other, school, p.id) w(id) JOIN "Users" u ON u.id = w.id), 'true true');
+    -- Back as before, for what follows.
+    UPDATE "Users" SET "studentGroupId" = (SELECT "studentGroupId" FROM "ConsentLists" WHERE id = lst) WHERE id = pg_temp.kvo_user('kv-p1');
+    PERFORM pg_temp.kvo_expect('820o and the mentor is told again', (SELECT string_agg(split_part(u.email, '@', 1), ',') FROM nj_pupil p CROSS JOIN LATERAL app.consent_list_watchers(lst, school, p.id) w(id) JOIN "Users" u ON u.id = w.id), 'kv-m1');
+  END;
+
+  -- An administrator is one of the class's mentors only with the mark: the expedition with a duty and no mark is not told.
+  INSERT INTO "TeacherDuties" ("schoolId", "userId", "academicYearId", kind, label, "minutesPerWeek", "studentGroupId", "updatedAt")
+  SELECT school, pg_temp.kvo_user(a.login), d."academicYearId", 'MENTORSKAP', 'Mentor 7A', 60, d."studentGroupId", now()
+    FROM "TeacherDuties" d CROSS JOIN (VALUES ('kv-full'), ('kv-expedition')) a(login)
+   WHERE d."schoolId" = school AND d."userId" = pg_temp.kvo_user('kv-m1') AND d.kind = 'MENTORSKAP';
+  -- An administrator who teaches has a post first (TE409).
+  INSERT INTO "TeacherEmployments" ("schoolId", "userId", "academicYearId", "employmentPercent", "updatedAt")
+  SELECT school, pg_temp.kvo_user('kv-full'), y.id, 50, now() FROM "AcademicYears" y WHERE y."schoolId" = school AND y."isActive";
+  UPDATE "Users" SET teaches = true WHERE id = pg_temp.kvo_user('kv-full');
+  PERFORM pg_temp.kvo_expect('820o an administrator who teaches is a mentor, one who does not is not',
+    (SELECT string_agg(split_part(u.email, '@', 1), ',' ORDER BY u.email) FROM nj_pupil p CROSS JOIN LATERAL app.consent_list_watchers(lst, school, p.id) w(id) JOIN "Users" u ON u.id = w.id), 'kv-full,kv-m1');
+  DELETE FROM "TeacherDuties" WHERE "schoolId" = school AND kind = 'MENTORSKAP';
+  PERFORM pg_temp.kvo_expect('820o the administrators who write Drift when there is no mentor',
+    (SELECT bool_and(u.role = 'SCHOOL_ADMIN')::text || ' ' || (count(*) > 0)::text FROM nj_pupil p CROSS JOIN LATERAL app.consent_list_watchers(lst, school, p.id) w(id) JOIN "Users" u ON u.id = w.id), 'true true');
 END $$;
 ROLLBACK;

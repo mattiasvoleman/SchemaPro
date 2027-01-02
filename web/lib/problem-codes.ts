@@ -103,6 +103,7 @@ export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
   COMING_TASK_NOT_YOURS: [],
   COMING_TASK_STALE: [],
   COMING_TITLE_INVALID: ["max"],
+  CONSENT_ANSWER_REQUIRED: [],
   CONSTRAINT_RESOURCE_MISMATCH: ["resourceType"],
   COVERAGE_PLANNED_ADMIN_ONLY: [],
   COVER_AVAILABILITY_NOT_FOUND: [],
