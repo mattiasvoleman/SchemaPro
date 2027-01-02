@@ -16916,7 +16916,7 @@ BEGIN
   SELECT string_agg(policyname, ', ') INTO bad
     FROM pg_policies
    WHERE schemaname = 'public'
-     AND policyname IN ('absence_reports_student_select', 'attendance_student_select', 'guardian_students_own_select',
+     AND policyname IN ('absence_reports_student_select', 'guardian_students_own_select',
                         'leave_requests_student_select', 'student_group_members_own_select', 'users_self_select')
      AND qual NOT LIKE '%= ( SELECT app.current_user_id() AS current_user_id)%';
   IF bad IS NOT NULL THEN RAISE EXCEPTION 'direct reads: % no longer reads only the reader''s own rows', bad; END IF;
@@ -17046,7 +17046,9 @@ BEGIN
   IF n < 1 THEN RAISE EXCEPTION 'direct reads: the pupil no longer reads their teaching group''s lesson'; END IF;
   SET LOCAL ROLE app_authenticated;
   SELECT count(*) INTO n FROM "AttendanceRecords";
-  IF n <> 1 THEN RAISE EXCEPTION 'direct reads: the pupil reads % of their own marks through the API', n; END IF;
+  IF n <> 0 THEN RAISE EXCEPTION 'direct reads: the pupil reads % marks of the table through the API', n; END IF;
+  SELECT count(*) INTO n FROM app.pupil_own_attendance();
+  IF n <> 1 THEN RAISE EXCEPTION 'direct reads: the pupil reads % of their own marks through the function', n; END IF;
 END $$;
 ROLLBACK;
 
@@ -73905,7 +73907,7 @@ ROLLBACK;
 --     come by id, at the cut too;
 --   * a guardian, a teacher and an administrator (each with a mark that names them), the huvudman's reader, a deactivated
 --     pupil, a pupil of another school and no principal get nothing;
---   * PostgREST's role may not call it and reads nothing of the table; the pupil's arm is the API role's;
+--   * PostgREST's role may not call it and reads nothing of the table; no arm of the table is the pupil's (20270429090000);
 --   * the function: no argument, five columns, SECURITY DEFINER with a pinned search_path, the API role's to execute;
 --   * the one of a period answers the same pupil all of their marks on the lessons held in it, both days counted, in the order of the
 --     lessons, without the marks never taken and the lessons that were not held; and everybody else nothing.
@@ -74106,7 +74108,7 @@ BEGIN
   PERFORM pg_temp.vo_expect('690 the huvudman''s reader is in the school', app.current_school_id()::text, s::text);
   PERFORM pg_temp.vo_expect('690 nothing: the huvudman''s reader', pg_temp.e690_mine() || pg_temp.e690_between('2071-08-01', '2071-08-31'), '--');
 
-  -- PostgREST's role: no right to call, and no arm on the table. The API's role reads the pupil's rows through the arm as before.
+  -- PostgREST's role: no right to call, and no arm on the table. Nor has the API's role an arm for a pupil (20270429090000): the function is the one way.
   PERFORM pg_temp.vo_as(pupil ->> 'sub');
   SET LOCAL ROLE authenticated;
   BEGIN
@@ -74126,7 +74128,7 @@ BEGIN
   PERFORM pg_temp.vo_expect('690 PostgREST''s role calls', got, '42501 42501');
   PERFORM pg_temp.vo_expect('690 PostgREST''s role reads the table', n::text, '0');
   SELECT count(*) INTO n FROM "AttendanceRecords";
-  PERFORM pg_temp.vo_expect('690 the API''s role reads the pupil''s own rows', n::text, '4');
+  PERFORM pg_temp.vo_expect('690 the API''s role reads the table for the pupil', n::text, '0');
 
   -- The catalogue.
   PERFORM pg_temp.vo_expect('690 no argument, five columns, a definer',
@@ -74149,9 +74151,11 @@ BEGIN
        FROM pg_proc p WHERE p.oid = 'app.pupil_own_attendance_between(date, date)'::regprocedure),
     '(p_from date, p_to date) TABLE(status text, day date, starts_at timestamp with time zone, ends_at timestamp with time zone, subject text) '
     't s search_path=public,pg_temp app_authenticated');
-  PERFORM pg_temp.vo_expect('690 the pupil''s arm',
-    (SELECT roles::text FROM pg_policies WHERE schemaname = 'public' AND tablename = 'AttendanceRecords' AND policyname = 'attendance_student_select'),
-    '{app_authenticated}');
+  -- The whole list of read arms: a condition can be written in more ways than a pattern finds.
+  PERFORM pg_temp.vo_expect('690 no arm is the pupil''s',
+    (SELECT coalesce(string_agg(policyname, ', ' ORDER BY policyname), '-') FROM pg_policies
+      WHERE schemaname = 'public' AND tablename = 'AttendanceRecords' AND cmd IN ('SELECT', 'ALL')),
+    'attendance_admin_select, attendance_staff_select');
   PERFORM pg_temp.vo_expect('690 no arm reads the table outside the API',
     (SELECT coalesce(string_agg(policyname, ', ' ORDER BY policyname), '-') FROM pg_policies
       WHERE schemaname = 'public' AND tablename = 'AttendanceRecords' AND cmd IN ('SELECT', 'ALL') AND roles && ARRAY['authenticated', 'anon', 'public']::name[]),
