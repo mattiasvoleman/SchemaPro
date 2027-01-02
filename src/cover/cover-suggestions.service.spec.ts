@@ -1107,7 +1107,7 @@ describe('CoverSuggestionsService', () => {
       const items = [{ lessonId: LESSON, absenceId: ABSENCE, userId: S }];
       await service.apply(D, { basis, items }, testUser());
       // Inside the write, after the decisions, and before the commit.
-      expect(cover.tellWithin).toHaveBeenCalledWith(tx, expect.anything(), expect.objectContaining({ lessonIds: [LESSON] }));
+      expect(cover.tellWithin).toHaveBeenCalledWith(tx, expect.anything(), expect.objectContaining({ lessonIds: [LESSON], byWeek: true }));
       expect(cover.tellWithin.mock.invocationCallOrder[0]!).toBeLessThan(cover.afterCommit.mock.invocationCallOrder[0]!);
       cover.afterCommit.mockResolvedValueOnce({ unnotified: [LESSON] });
       await expect(service.apply(D, { basis, items }, testUser())).resolves.toEqual({ applied: 1, unnotified: [LESSON] });

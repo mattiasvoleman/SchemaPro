@@ -65,6 +65,19 @@ describe('sendNotices, by week', () => {
     });
   });
 
+  it('does not count a lesson taken from somebody into their week of bookings', async () => {
+    const notifications = { notifyUsers: jest.fn().mockResolvedValue(undefined) };
+    const both: PendingNotice[] = [
+      { kind: 'COVER', userId: 'vik', lessonId: 'mon' },
+      { kind: 'WITHDRAWN', userId: 'vik', lessonId: 'wed' },
+    ];
+    await sendNotices(notifications, tx(), 'school', STOCKHOLM, both, 'key', true);
+    expect(notifications.notifyUsers.mock.calls.map(([, notice]) => [notice.type, notice.meta.lessonCount])).toEqual([
+      ['LESSON_SUBSTITUTE', undefined],
+      ['LESSON_COVER_WITHDRAWN', undefined],
+    ]);
+  });
+
   it('tells one notice for each booking without it, as the single assignment does', async () => {
     const told = await tell(false);
     expect(told.map((notice) => [notice.type, notice.meta.lessons])).toEqual([

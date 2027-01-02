@@ -126,6 +126,13 @@ describe('substituteWeeks', () => {
     expect(notices[0]!.children!.get('guardian')!).toHaveLength(2);
   });
 
+  it('names before the notice only the children whose lessons it holds', () => {
+    const ofOne = [monday, wednesday].map((one) => ({ lesson: one, recipients: ['ada', 'guardian'] }));
+    const { notices } = substituteWeeks({ told: ofOne, named, timezone: TZ, idempotencyKey: 'key' });
+    expect(notices[0]!.children!.get('guardian')!.map((child) => child.id)).toEqual(['ada']);
+    expect(notices[0]!.email!.body).toBe(`${lines}${see}`);
+  });
+
   it('never writes a child’s name in the subject or the body of an e-mail', () => {
     const { notices } = substituteWeeks({ told: ofChildren, named, timezone: TZ, idempotencyKey: 'key' });
     expect(notices.length).toBeGreaterThan(0);
@@ -148,5 +155,6 @@ describe('substituteWeeks', () => {
       [['a'], 2],
       [['b'], 3],
     ]);
+    expect(notices[1]!.email!.body.split('\n\n')[1]!.split('\n')).toEqual(['Matematik mån 11 jan 08:00', 'Engelska ons 13 jan 10:00', 'Biologi tors 14 jan 08:00']);
   });
 });
