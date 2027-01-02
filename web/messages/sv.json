@@ -5327,6 +5327,7 @@
     "roomBookingRejected": "Din bokning av {room} den {when} avslogs.",
     "lessonSubstituteCover": "Du vikarierar: {subject} den {when}, {group}, {room}.",
     "lessonCoverWithdrawn": "Vikariepasset är avbokat: {subject} den {when}, {group}, {room}. Du behöver inte komma.",
+    "lessonCoverWithdrawnWeek": "{count} vikariepass vecka {week} är avbokade, det första {when}. Du behöver inte komma på dem.",
     "lessonReinstated": "{subject} den {when} blir av som planerat.",
     "lessonSupervisedStudy": "{subject} den {when} blir självstudier under tillsyn.",
     "cancellationDigest": "{name}: {count, plural, one {en lektion är inställd} other {# lektioner är inställda}} ({span}).",

@@ -125,11 +125,12 @@ async function planMail(schoolId: string, entries: ReturnType<typeof entriesOf>,
 }
 
 /**
- * How many lessons one recipient's notice is: a vikarie notice told by week (G5c) lists them in `meta.lessons`, and counts them all in `lessonCount`; every other notice is one.
- * (A digest's `lessonCount` is a figure its own words say, and counts no lessons here.)
+ * How many lessons one recipient's notice is: a vikarie notice told by week (G5c, and D9 when an Ångra takes vikariepass away) lists them in `meta.lessons`, and counts them all in
+ * `lessonCount`; every other notice is one. (A digest's `lessonCount` is a figure its own words say, and counts no lessons here.)
  */
+const TOLD_BY_WEEK: ReadonlySet<PushKind> = new Set<PushKind>(['LESSON_SUBSTITUTE', 'LESSON_SUBSTITUTE_COVER', 'LESSON_COVER_WITHDRAWN']);
 const weightOf = (kind: PushKind, meta: Record<string, unknown>): number =>
-  (kind === 'LESSON_SUBSTITUTE' || kind === 'LESSON_SUBSTITUTE_COVER') && Array.isArray(meta['lessons']) ? Math.max(1, Number(meta['lessonCount']) || 1) : 1;
+  TOLD_BY_WEEK.has(kind) && Array.isArray(meta['lessons']) ? Math.max(1, Number(meta['lessonCount']) || 1) : 1;
 
 /**
  * The push of the row, as the delivery has always made it:

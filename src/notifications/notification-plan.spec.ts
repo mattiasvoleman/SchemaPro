@@ -100,3 +100,20 @@ describe('planNotice, a week’s vikarie lessons told as one (G5c)', () => {
     expect(both).toContain('Du har 6 nya vikariepass.');
   });
 });
+
+describe('planNotice, a week’s vikariepass taken away by an Ångra, told as one (D9)', () => {
+  const withdrawals = (metas: Record<string, unknown>[]): QueuedNotice =>
+    ({
+      schoolId: 'school',
+      entries: metas.map((meta) => ({ type: 'LESSON_COVER_WITHDRAWN', meta, n: 1 })),
+      recipientIds: metas.map(() => 'app'),
+      notificationIds: metas.map((_, i) => `notice-${i}`),
+    }) as unknown as QueuedNotice;
+
+  it('counts the lessons of the week’s notice in the one push', async () => {
+    const week = { startsAt: '2027-01-11T07:00:00.000Z', lessonCount: 5, week: 2, lessons: [{}, {}] };
+    const one = { startsAt: '2027-01-18T07:00:00.000Z' };
+    const bodies = async (metas: Record<string, unknown>[]) => (await planNotice(withdrawals(metas), channels(), sources(['app']))).push.flat().map((push) => push.b);
+    expect(await bodies([week, one])).toEqual(['6 vikariepass är avbokade.']);
+  });
+});

@@ -98,6 +98,12 @@ const CASES: Array<[string, NotificationRow, string, string]> = [
     'The cover lesson is withdrawn: Matematik (Tue 13 Oct 08:00), 7A, B204. You do not need to come.',
   ],
   [
+    'LESSON_COVER_WITHDRAWN a week’s passes told as one',
+    row('LESSON_COVER_WITHDRAWN', { subjectName: 'Matematik', startsAt: at, groupName: '7A', roomName: 'B204', lessonCount: 5, week: 42, lessons: [{}, {}] }),
+    '5 vikariepass vecka 42 är avbokade, det första tis 13 okt 08:00. Du behöver inte komma på dem.',
+    '5 cover lessons in week 42 are withdrawn, the first on Tue 13 Oct 08:00. You do not need to come to them.',
+  ],
+  [
     'SUPERVISION_COVER',
     row('SUPERVISION_COVER', { areaName: 'Skolgården', startsAt: at, endsAt: '2026-10-13T08:20:00.000Z' }),
     'Du är inbokad som rastvakt: Skolgården (tis 13 okt 08:00–08:20).',

@@ -5327,6 +5327,7 @@
     "roomBookingRejected": "Your booking of {room} on {when} was rejected.",
     "lessonSubstituteCover": "You are covering: {subject} on {when}, {group}, {room}.",
     "lessonCoverWithdrawn": "Cover cancelled: {subject} on {when}, {group}, {room}. You do not need to come.",
+    "lessonCoverWithdrawnWeek": "{count} cover lessons in week {week} are cancelled, the first on {when}. You do not need to come to them.",
     "lessonReinstated": "{subject} on {when} goes ahead as planned.",
     "lessonSupervisedStudy": "{subject} on {when} becomes supervised self-study.",
     "cancellationDigest": "{name}: {count, plural, one {one lesson is cancelled} other {# lessons are cancelled}} ({span}).",
