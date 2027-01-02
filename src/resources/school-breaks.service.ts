@@ -394,13 +394,8 @@ export class SchoolBreaksService {
   /**
    * A move closes the days it newly covers, and no others: a lov takes what lay
    * on a day when the day was closed, and never what is laid there after
-   * (school-break-closing.ts). A save that moves nothing, a rename, takes
-   * nothing.
-   *
-   * It used to purge the row's whole range on every save, on purpose: a lesson
-   * that had come into the range after the lov was saved would otherwise stay.
-   * But what comes there after is laid on purpose (an extra lesson on a lov
-   * day) and a save of the row, to mend its name, took it. What must not
+   * (school-break-closing.ts), which is laid on purpose (an extra lesson on a
+   * lov day). A save that moves nothing, a rename, takes nothing. What must not
    * happen is a publication laying lessons on the days while they are being
    * closed, and the publication lock settles that.
    *

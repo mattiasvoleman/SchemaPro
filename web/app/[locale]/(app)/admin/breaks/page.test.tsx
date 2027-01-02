@@ -401,8 +401,11 @@ describe("Vad som sägs när lektioner försvinner", () => {
     fillDates("2027-02-22", "2027-02-26");
     await user.click(screen.getByRole("button", { name: "save" }));
 
-    expect(within(notice()).getByText("title(1)")).toBeInTheDocument();
-    expect(within(notice()).getAllByRole("listitem")).toHaveLength(1);
+    const panel = notice().parentElement!;
+    expect(within(panel).getByText("title(1)")).toBeInTheDocument();
+    expect(within(panel).getAllByRole("listitem")).toHaveLength(1);
+    // Beside the region, not in it: the region is atomic, and would read every row.
+    expect(within(notice()).queryByRole("listitem")).toBeNull();
   });
 
   it("says so when a lov removed nothing, rather than going quiet", async () => {
@@ -479,8 +482,9 @@ describe("Vad som sägs när lektioner försvinner", () => {
     fillDates("2027-02-22", "2027-02-26");
     await user.click(screen.getByRole("button", { name: "save" }));
 
-    expect(notice().innerHTML).not.toContain("destructive");
-    expect(notice().className).not.toContain("sr-only");
+    const box = notice().closest("[data-tone]")!.parentElement!;
+    expect(box.innerHTML).not.toContain("destructive");
+    expect(box.className).not.toContain("sr-only");
   });
 
   it("says on the delete confirm that the lessons do not come back", async () => {

@@ -2639,6 +2639,7 @@
       "counting": "Counting what it removes…",
       "countFailed": "The lessons could not be counted. {count, plural, =1 {1 break} other {# breaks}} can be saved anyway, and the number of lessons removed is shown afterwards.",
       "willSave": "{count, plural, =1 {1 break is saved} other {# breaks are saved}}. {lessons, plural, =0 {No published lessons are removed.} =1 {1 published lesson is removed from the calendar.} other {# published lessons are removed from the calendar.}}",
+      "listed": "{count, plural, =1 {1 of them is an extra or moved lesson, listed below.} other {# of them are extra or moved lessons, listed below.}}",
       "save": "{count, plural, =0 {Add} =1 {Add 1 break} other {Add # breaks}}",
       "saved": "{count, plural, =1 {1 break was saved} other {# breaks were saved}}.",
       "savedNotice": "{created, plural, =0 {} =1 {1 break was added. } other {# breaks were added. }}{updated, plural, =0 {} =1 {1 break was moved. } other {# breaks were moved. }}{removed, plural, =0 {No published lessons needed removing.} =1 {1 published lesson was removed from the calendar.} other {# published lessons were removed from the calendar.}}"

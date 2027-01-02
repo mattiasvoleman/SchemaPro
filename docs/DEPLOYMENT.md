@@ -10727,7 +10727,7 @@ No migration.
 
 ### 94.1 The rule
 
-A write of a lov takes what lies on the days and årskurser that it closes and that no lov of the school closed before the write. A rename, a change of kind and a lov over days already closed therefore take nothing, and what is put on a closed day afterwards (an extra lesson, a move) stays. A move or a widening takes only on what it adds. Before this release every save of a lov took everything in its range again.
+A write of a lov takes what lies on the days and årskurser that it closes and that no lov of the school closed before the write. A rename, a change of kind and a lov over days already closed therefore take nothing, and what is put on a closed day afterwards (an extra lesson, a move) stays. A move or a widening takes only on what it adds.
 
 Of what is newly closed, everything not yet begun goes:
 
@@ -10739,7 +10739,7 @@ A booked vikarie is told (`LESSON_COVER_WITHDRAWN`, one notice for the lessons o
 
 ### 94.2 Locks and refusals
 
-A create, an update and a saved calendar take the school's publication lock exclusively as their first statement, so no publication and no other grundschema write lands between what they read and what they delete. A save made while a publication runs waits at most ten seconds and is then answered 409 `PUBLISH_IN_PROGRESS`; a write that arrives while a lov is being saved waits for it, or is answered the same after five. A dry run takes no lock. A delete that takes fewer rows than were read answers 409 `WRITE_CONFLICT`, and nothing is saved.
+A create, an update and a saved calendar take the school's publication lock exclusively as their first statement, so no publication and no other grundschema write lands between what they read and what they delete. A save made while a publication runs waits at most ten seconds and is then answered 409 `PUBLISH_IN_PROGRESS`; a write that arrives while a lov is being saved waits for it, or is answered the same after five. A dry run takes no lock. Once it has the lock, such a write waits at most five seconds for a row somebody else holds (a recipient's, a lesson's) and then answers 409 `WRITE_CONFLICT` with nothing saved. The lessons are locked in id order before they are deleted, and a delete that takes fewer rows than were read answers the same, so a register saved at that moment refuses the write rather than being deleted with its lesson.
 
 ### 94.3 Order and rollback
 
@@ -10747,4 +10747,4 @@ Merge. The web reads the new field where the API gives it. Rollback: revert the 
 
 ### 94.4 Tests
 
-`src/resources/school-break-closing.spec.ts` and `school-breaks.service.spec.ts`, and the web's `components/schedule/removed-lessons.test.tsx` and the specs of Lov & studiedagar. On a real database: `scripts/test/probe-skolans-kalender.ts`, with each profile that may save a lov against the row rules (kh, ki) and a publication at the same time in both orders (kj).
+`src/resources/school-break-closing.spec.ts` and `school-breaks.service.spec.ts`, and the web's `components/schedule/removed-lessons.test.tsx` and the specs of Lov & studiedagar. On a real database: `scripts/test/probe-skolans-kalender.ts`, with each profile that may save a lov against the row rules (kh, ki), a publication at the same time in both orders (kj), a locked recipient (kk) and a register saved at the same moment (kl).

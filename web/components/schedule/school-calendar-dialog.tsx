@@ -336,7 +336,13 @@ export function SchoolCalendarDialog({ open, onOpenChange, year, breaks, onSaved
           ) : count.isError ? (
             tc("countFailed", { count: savable })
           ) : (
-            tc("willSave", { count: savable, lessons: lessons ?? 0 })
+            <>
+              {tc("willSave", { count: savable, lessons: lessons ?? 0 })}
+              {/* The list below is not read out; that it is there is, before anything is saved. */}
+              {(lessons ?? 0) > 0 && (count.data?.removedExtraOrMovedLessons?.length ?? 0) > 0
+                ? ` ${tc("listed", { count: count.data!.removedExtraOrMovedLessons!.length })}`
+                : null}
+            </>
           )}
         </div>
         {savable > 0 && (lessons ?? 0) > 0 ? (
