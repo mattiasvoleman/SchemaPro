@@ -2580,8 +2580,8 @@
       "kept": "Lektioner som står kvar: {begun} har börjat, {registered} har närvaro, {cancelled} är inställda.",
       "restoredPreview": "{count, plural, =1 {1 lektion kan läggas tillbaka.} other {# lektioner kan läggas tillbaka.}}",
       "restored": "{count, plural, =1 {1 lektion lades tillbaka.} other {# lektioner lades tillbaka.}}",
-      "restoredCancelledPreview": "{count, plural, =1 {1 lektion läggs tillbaka som inställd, eftersom läraren eller salen är upptagen.} other {# lektioner läggs tillbaka som inställda, eftersom läraren eller salen är upptagen.}}",
-      "restoredCancelled": "{count, plural, =1 {1 lektion lades tillbaka som inställd, eftersom läraren eller salen är upptagen.} other {# lektioner lades tillbaka som inställda, eftersom läraren eller salen är upptagen.}}",
+      "restoredCancelledPreview": "{count, plural, =1 {1 lektion läggs tillbaka som inställd: läraren eller salen är upptagen, eller en avbokning gäller.} other {# lektioner läggs tillbaka som inställda: lärare eller salar är upptagna, eller en avbokning gäller.}}",
+      "restoredCancelled": "{count, plural, =1 {1 lektion lades tillbaka som inställd: läraren eller salen är upptagen, eller en avbokning gäller.} other {# lektioner lades tillbaka som inställda: lärare eller salar är upptagna, eller en avbokning gäller.}}",
       "notRestored": {
         "BEGUN": "{period} fylls inte i: dagen har börjat eller passerat.",
         "NOT_PUBLISHED": "{period} fylls inte i: inget schema är publicerat för de dagarna.",

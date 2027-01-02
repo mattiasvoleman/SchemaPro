@@ -2580,8 +2580,8 @@
       "kept": "Lessons that stay: {begun} have begun, {registered} have attendance, {cancelled} are cancelled.",
       "restoredPreview": "{count, plural, =1 {1 lesson can be put back.} other {# lessons can be put back.}}",
       "restored": "{count, plural, =1 {1 lesson was put back.} other {# lessons were put back.}}",
-      "restoredCancelledPreview": "{count, plural, =1 {1 lesson will be put back as cancelled, because the teacher or the room is taken.} other {# lessons will be put back as cancelled, because the teacher or the room is taken.}}",
-      "restoredCancelled": "{count, plural, =1 {1 lesson was put back as cancelled, because the teacher or the room is taken.} other {# lessons were put back as cancelled, because the teacher or the room is taken.}}",
+      "restoredCancelledPreview": "{count, plural, =1 {1 lesson will be put back as cancelled: the teacher or the room is taken, or a cancellation applies.} other {# lessons will be put back as cancelled: teachers or rooms are taken, or a cancellation applies.}}",
+      "restoredCancelled": "{count, plural, =1 {1 lesson was put back as cancelled: the teacher or the room is taken, or a cancellation applies.} other {# lessons were put back as cancelled: teachers or rooms are taken, or a cancellation applies.}}",
       "notRestored": {
         "BEGUN": "{period} is not filled: the day has begun or passed.",
         "NOT_PUBLISHED": "{period} is not filled: no schedule is published for those days.",

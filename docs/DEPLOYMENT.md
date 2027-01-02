@@ -10720,3 +10720,34 @@ Merge. The web reads the new field where the API gives it. Rollback: revert the 
 ### 94.4 Tests
 
 `src/resources/school-break-closing.spec.ts` and `school-breaks.service.spec.ts`, and the web's `components/schedule/removed-lessons.test.tsx` and the specs of Lov & studiedagar. On a real database: `scripts/test/probe-skolans-kalender.ts`, with each profile that may save a lov against the row rules (kh, ki) and a publication at the same time in both orders (kj).
+
+## 95. A lov removed or narrowed fills its days again, and says so once
+
+No migration.
+
+### 95.1 The rule
+
+Every write of a lov, a removal among them, answers with what it did. `fill` and `notify` on a create, an update, a removal (`?fill=false`, `?notify=false`) and a saved calendar both default to true.
+
+A day is *opened* for a class when a lov removed, moved or narrowed closed it and no lov of the school closes it now. With `fill`, an opened day is laid again in the same transaction when it has not begun (from tomorrow on the school's clock), a publication reaches it (Utkast: the published snapshot of that day; Direkt: any publication of the läsår, and the grundschema is laid) and no teacher handover runs in the läsår. Only the opened classes are laid. A day left is named in `notRestored` with its reason (`BEGUN`, `NOT_PUBLISHED`, `HANDOVER`). A lesson whose teacher or room is taken, or that a bulk avbokning or activity in force takes, is laid as inställd (`restoredCancelled`). A fill that laid anything is one row in the publication log (`REFILL`). Extra and moved-in lessons, vikarier and lektionsloggar do not come back.
+
+With `notify`, the pupils, guardians and teachers of the lessons the write took or laid get one `SCHEDULE_CHANGED` notice each (`meta.change: 'LOV'`, the names of the lov and the first and last day of each side). The one who saves is not told, and a lesson laid as inställd does not count as back. An app from before this release reads the lov's name into its weekly-schedule sentence.
+
+### 95.2 The preview
+
+`POST /school-breaks/preview` takes the rows to write and the ids to remove, walks the same road as the save with `fill` and `notify` on, and rolls it back. Its numbers are those the save then answers with, unless the calendar changed in between. It takes the school's publication lock for as long as it runs, as the save does. The web asks it before a save or a removal by hand; a gateway without the route is saved to at once.
+
+### 95.3 Locks and refusals
+
+The removal takes the publication lock exclusively as its first statement, as the other writes of §94 do. The notices are written in a savepoint that waits at most five seconds for a row: a locked recipient costs the notices and not the save, which writes them again after it has committed, and answers `notificationsFailed` when that fails too. A write has 60 seconds.
+
+`DELETE /school-breaks/:id` answers 200 with the effects; it answered 204.
+
+### 95.4 Order and rollback
+
+Merge. The web and the app read the new fields and the new text where the API gives them. Rollback: revert the merge; lessons laid by a fill stay.
+
+### 95.5 Tests
+
+`src/resources/school-break-opening.spec.ts`, `school-break-notices.spec.ts` and `school-breaks.service.spec.ts`, the web's specs of Lov & studiedagar and of the notice text, and the app's `notificationText.test.ts`. On a real database: `scripts/test/probe-skolans-kalender.ts`, (kk)–(ko).
+

@@ -70,7 +70,7 @@ export interface SchoolBreakEffects {
   questionsClosed: number;
   /** Lessons that stay on the days closed: begun, cancelled already, or with a register. */
   keptLessons: KeptLessons;
-  /** Lessons put back on days opened, and those laid there as inställda (the teacher or the room is taken). */
+  /** Lessons put back on days opened, and those laid there as inställda (a teacher or room taken, or a bulk avbokning in force). */
   restoredLessons: number;
   restoredCancelled: number;
   /** Days opened and left as they are, and why. */
