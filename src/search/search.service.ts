@@ -48,12 +48,14 @@ function ranked<T extends { id: string; name: string }>(rows: T[], asked: string
 /**
  * Sök: the active year's classes and teaching groups, the rooms and the people whose names match every word typed, as the lists' own search boxes do (each word somewhere, in any
  * field, case aside and å, ä, ö as letters of their own). A search and not a list, so that the läslogg names the hits (PEOPLE) and not the whole school.
+ * With `only: 'PUPILS'` it is the active pupils alone, in the same rounds and order, and all the places are theirs.
  */
 @Injectable()
 export class SearchService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async search(text: string, user: AuthenticatedUser): Promise<SearchView> {
+  async search(text: string, user: AuthenticatedUser, only?: 'PUPILS'): Promise<SearchView> {
+    const pupils = only === 'PUPILS';
     const schoolId = requireSchoolId(user);
     // Every word, however many: one left out would answer people the reader did not ask for. The text is at most a hundred characters (search.dto.ts).
     // A word typed twice asks for nothing more, and fifty of the same cost the database fifty conditions each.
@@ -72,10 +74,10 @@ export class SearchService {
     return this.prisma.withRls(user, async (tx) => {
       const year = await tx.academicYear.findFirst({ where: { schoolId, isActive: true }, select: { id: true } });
       // All that match, then ranked: a school has some hundreds of each, and the database's order cuts the name typed whole off the end.
-      const groups = year
+      const groups = year && !pupils
         ? ranked(await tx.studentGroup.findMany({ where: { schoolId, academicYearId: year.id, AND: named }, select: { id: true, name: true, kind: true } }), asked)
         : [];
-      const rooms = ranked(await tx.room.findMany({ where: { schoolId, AND: named }, select: { id: true, name: true } }), asked);
+      const rooms = pupils ? [] : ranked(await tx.room.findMany({ where: { schoolId, AND: named }, select: { id: true, name: true } }), asked);
       const left = SEARCH_LIMIT - Math.min(groups.length, SEARCH_PLACES) - Math.min(rooms.length, SEARCH_PLACES);
       const found = (where: Prisma.UserWhereInput, take: number) =>
         tx.user.findMany({
@@ -89,7 +91,9 @@ export class SearchService {
       const people: Awaited<ReturnType<typeof found>> = [];
       for (const round of rounds) {
         if (people.length > left) break;
-        people.push(...(await found({ schoolId, id: { notIn: people.map((person) => person.id) }, AND: round }, left + 1 - people.length)));
+        people.push(
+          ...(await found({ schoolId, ...(pupils ? { role: 'STUDENT', isActive: true } : {}), id: { notIn: people.map((person) => person.id) }, AND: round }, left + 1 - people.length)),
+        );
       }
       const answered = people.slice(0, left);
       const marks =
