@@ -511,6 +511,7 @@ export const en: Messages = {
       lessonSubstituteCoverWeek: 'You have {count} new cover lessons in week {week}, the first on {when}.',
       lessonSubstituteCover: 'You are covering: {subject} ({when}), {group}, {room}.',
       lessonCoverWithdrawn: 'The cover lesson is withdrawn: {subject} ({when}), {group}, {room}. You do not need to come.',
+      lessonCoverWithdrawnWeek: '{count} cover lessons in week {week} are withdrawn, the first on {when}. You do not need to come to them.',
       supervisionCover: 'You have break duty: {area} ({when}–{end}).',
       supervisionCoverWithdrawn: 'The break duty is withdrawn: {area} ({when}–{end}). You do not need to take it.',
       lessonRoomChanged: '{subject} ({when}) has moved to another room.',

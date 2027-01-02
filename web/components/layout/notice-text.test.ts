@@ -366,3 +366,20 @@ describe("the notice of a week's substitute lessons told as one (G5c)", () => {
     expect(noticeHref(row("LESSON_SUBSTITUTE", { subjectName: "Matematik", startsAt: week.startsAt }), "TEACHER")).toBeUndefined();
   });
 });
+
+describe("the notice of a week's vikariepass that an Ångra took away, told as one (D9)", () => {
+  const week = { subjectName: "Matematik", startsAt: "2027-01-11T07:00:00.000Z", groupName: "7A", roomName: "B204", lessonCount: 5, week: 2, lessons: [{}, {}] };
+  const when = new Date(week.startsAt).toLocaleString();
+
+  it("says how many, which week and the first, and that they need not come", () => {
+    expect(say("sv", row("LESSON_COVER_WITHDRAWN", week))).toBe(`5 vikariepass vecka 2 är avbokade, det första ${when}. Du behöver inte komma på dem.`);
+    expect(say("en", row("LESSON_COVER_WITHDRAWN", week))).toBe(`5 cover lessons in week 2 are cancelled, the first on ${when}. You do not need to come to them.`);
+  });
+
+  it("leads one who teaches to that week; one pass leads nowhere, as before", () => {
+    expect(noticeHref(row("LESSON_COVER_WITHDRAWN", week), "TEACHER")).toBe("/teacher?week=2027-01-11");
+    expect(noticeHref(row("LESSON_COVER_WITHDRAWN", week), "SCHOOL_ADMIN", true)).toBe("/teacher?week=2027-01-11");
+    expect(noticeHref(row("LESSON_COVER_WITHDRAWN", week), "SCHOOL_ADMIN", false)).toBeUndefined();
+    expect(noticeHref(row("LESSON_COVER_WITHDRAWN", { subjectName: "Matematik", startsAt: week.startsAt, groupName: "7A", roomName: "B204" }), "TEACHER")).toBeUndefined();
+  });
+});

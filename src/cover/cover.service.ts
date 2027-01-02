@@ -39,6 +39,7 @@ import {
   type DerivedStatus,
   type PairRow,
 } from './cover-board';
+import { mondayOf } from '../calendar/school-weeks';
 import { asDay, dayBounds, dayDate, schoolTimezone } from './cover-context';
 import { OTHER_SCHOOL_MS, askElsewhere, askRestored, passKey, vikarieStandings, type AlsoElsewhere, type RestoredElsewhere, type Standing } from './cover-elsewhere';
 import { lockDaysOfCancelled } from '../calendar/day-lock';
@@ -58,7 +59,7 @@ import {
   type RemovedTeacher,
 } from './cover-decisions';
 import { rethrowCoverError } from './cover-errors';
-import { sendNotices, settleNotices } from './cover-notices';
+import { sendNotices, settleNotices, type Gathered } from './cover-notices';
 import { sendClosed, type ClosedReason } from './cover-request-notices';
 import type { CoverStore, OpenQuestion, PairReads } from './cover-store';
 import { readBoardParts, type BoardConfirmation, type BoardRequest } from './cover-request-reads';
@@ -149,6 +150,11 @@ export interface CoverEffects {
    * (G5c, common/notice-weeks.ts). Withdrawals, cancellations and the rest stay one for each lesson.
    */
   byWeek?: boolean;
+  /**
+   * The Monday of each lesson an Ångra was made on, by lesson id (D9): whoever the Ångra tells of two or more lessons of a week is told of them in one notice, the vikariepass that are
+   * avbokade and those given back alike. The class is told as before. Notices written in pieces keep a person's week in one piece.
+   */
+  undoneWeeks?: Record<string, string>;
 }
 
 /**
@@ -300,25 +306,72 @@ export function lessonsOf(effects: CoverEffects): string[] {
 }
 
 /**
- * The effects cut in pieces of NOTICE_PIECE_LESSONS lessons: each lesson's notices go with it, and the questions that were closed go with the first piece. A press whose notices are
- * told by week (`byWeek`) is one piece, or a person with lessons in two pieces would be told twice.
+ * An Ångra's lessons in groups that must be told together (D9): a person with notices about two lessons of one week has them in one group, and so the notice told by week is never written
+ * from two pieces. The groups are in the order their first lesson was met.
+ */
+function weekGroups(lessons: readonly string[], effects: CoverEffects): string[][] {
+  const parent = new Map<string, string>(lessons.map((id) => [id, id]));
+  const root = (id: string): string => {
+    let at = id;
+    while (parent.get(at) !== at) {
+      parent.set(at, parent.get(parent.get(at)!)!);
+      at = parent.get(at)!;
+    }
+    return at;
+  };
+  const firstOf = new Map<string, string>();
+  for (const notice of effects.notices) {
+    const week = effects.undoneWeeks![notice.lessonId];
+    if (week === undefined) continue;
+    const key = `${notice.userId}|${week}`;
+    const first = firstOf.get(key);
+    if (first === undefined) firstOf.set(key, notice.lessonId);
+    else parent.set(root(notice.lessonId), root(first));
+  }
+  const groups = new Map<string, string[]>();
+  for (const id of lessons) {
+    const group = groups.get(root(id));
+    if (group) group.push(id);
+    else groups.set(root(id), [id]);
+  }
+  return [...groups.values()];
+}
+
+/** Groups put into pieces of at most NOTICE_PIECE_LESSONS lessons, in order; a group larger than that is a piece of its own. */
+function packed(groups: readonly string[][]): string[][] {
+  const pieces: string[][] = [];
+  for (const group of groups) {
+    const last = pieces[pieces.length - 1];
+    if (last && last.length + group.length <= NOTICE_PIECE_LESSONS) last.push(...group);
+    else pieces.push([...group]);
+  }
+  return pieces;
+}
+
+const slices = (lessons: readonly string[]): string[][] =>
+  Array.from({ length: Math.ceil(lessons.length / NOTICE_PIECE_LESSONS) }, (_, at) => lessons.slice(at * NOTICE_PIECE_LESSONS, (at + 1) * NOTICE_PIECE_LESSONS));
+
+/**
+ * The effects cut in pieces of NOTICE_PIECE_LESSONS lessons: each lesson's notices go with it, and the questions that were closed go with the first piece. A press whose bookings are
+ * told by week (`byWeek`) is one piece, or a person with lessons in two pieces would be told twice; an Ångra (`undoneWeeks`) is cut between its people's weeks (`weekGroups`).
  */
 export function piecesOf(effects: CoverEffects): CoverEffects[] {
   const lessons = lessonsOf(effects);
   if (effects.byWeek) return lessons.length > 0 || (effects.closedRequests?.length ?? 0) > 0 || (effects.passNotices?.length ?? 0) > 0 ? [{ ...effects, lessonIds: lessons }] : [];
-  const pieces: CoverEffects[] = [];
-  for (let at = 0; at === 0 || at < lessons.length; at += NOTICE_PIECE_LESSONS) {
-    const mine = new Set(lessons.slice(at, at + NOTICE_PIECE_LESSONS));
-    pieces.push({
+  const cut = effects.undoneWeeks ? packed(weekGroups(lessons, effects)) : slices(lessons);
+  const pieces = (cut.length > 0 ? cut : [[]]).map((ids, at): CoverEffects => {
+    const mine = new Set(ids);
+    return {
       ...emptyEffects(),
-      lessonIds: [...mine],
+      ...(effects.undoneWeeks ? { undoneWeeks: effects.undoneWeeks } : {}),
+      lessonIds: ids,
       notices: effects.notices.filter((notice) => mine.has(notice.lessonId)),
       classNotices: effects.classNotices.filter((notice) => mine.has(notice.lessonId)),
       closedRequests: at === 0 ? [...(effects.closedRequests ?? [])] : [],
       // The rastvaktspass' vikarier are told with the first piece: tried three times and under the piece's key like everybody else.
       passNotices: at === 0 ? [...(effects.passNotices ?? [])] : [],
-    });
-  }
+    };
+  });
   return pieces.filter((piece) => piece.lessonIds.length > 0 || piece.closedRequests.length > 0 || piece.passNotices.length > 0);
 }
 
@@ -881,7 +934,7 @@ export class CoverService {
       });
     }
 
-    const effects: CoverEffects = { ...emptyEffects(), lessonIds: [lesson.id], dates: [asDay(lesson.date)] };
+    const effects: CoverEffects = { ...emptyEffects(), lessonIds: [lesson.id], dates: [asDay(lesson.date)], undoneWeeks: { [lesson.id]: asDay(mondayOf(lesson.date)) } };
     const teachers = (lesson.teachers ?? []).map((t) => ({ teacherId: t.teacherId, role: t.role ?? 'LEAD' }));
     const inputs = undoInputs({ decision, decisions, teachers });
     const { substituteOut, staying, movedBack } = inputs;
@@ -1217,7 +1270,8 @@ export class CoverService {
         arriving.length > 0 || classNotices.length > 0
           ? await this.calendarLessons.boardNotices(tx, { arriving, classes: classNotices, timezone, idempotencyKey: key, actorId: user.userId, byWeek: effects.byWeek })
           : { arriving: [], classes: [] };
-      await sendNotices(sink, tx, schoolId, timezone, notices.filter((notice): notice is PendingNotice => notice.kind !== 'ARRIVING'), key, effects.byWeek);
+      const toldByWeek: Gathered = effects.undoneWeeks ? ['COVER', 'WITHDRAWN'] : effects.byWeek ? ['COVER'] : [];
+      await sendNotices(sink, tx, schoolId, timezone, notices.filter((notice): notice is PendingNotice => notice.kind !== 'ARRIVING'), key, toldByWeek);
       gathered.push(...lessonNotices.arriving);
       await sendPassNotices(sink, tx, schoolId, timezone, passNotices, key);
       gathered.push(...lessonNotices.classes);
@@ -1427,6 +1481,7 @@ export function merge(into: CoverEffects, from: CoverEffects): void {
   const off = new Set(from.takenOff ?? []);
   into.restored = [...into.restored.filter((standing) => !off.has(`${standing.lessonId} ${standing.teacherId}`)), ...(from.restored ?? [])];
   into.takenOff.push(...(from.takenOff ?? []));
+  if (from.undoneWeeks) into.undoneWeeks = Object.assign(into.undoneWeeks ?? {}, from.undoneWeeks);
 }
 
 /** One notice per question, whatever number of its lessons the batch decided. */

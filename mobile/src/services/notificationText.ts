@@ -74,7 +74,12 @@ function sentence(entry: NotificationRow, t: Translate, locale: Locale): string 
       // The substitute's own booking (cover: true) and its withdrawal name the
       // group and the room; neither says whom they replace, or why.
       const own = { subject: str('subjectName'), when: when('startsAt'), group: str('groupName'), room: str('roomName') };
-      if (entry.type === 'LESSON_COVER_WITHDRAWN') return t('notifications.text.lessonCoverWithdrawn', own);
+      // A week's vikariepass that an Ångra took away, told as one: how many, and the first of them.
+      if (entry.type === 'LESSON_COVER_WITHDRAWN') {
+        return isGathered(meta)
+          ? t('notifications.text.lessonCoverWithdrawnWeek', { count: Number(meta['lessonCount']), week: Number(meta['week']), when: when('startsAt') })
+          : t('notifications.text.lessonCoverWithdrawn', own);
+      }
       // A week told as one (meta.lessons): how many, and the first of them.
       if (isGathered(meta)) {
         const week = { count: Number(meta['lessonCount']), week: Number(meta['week']), when: when('startsAt') };

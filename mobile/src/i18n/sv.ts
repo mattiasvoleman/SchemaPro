@@ -517,6 +517,7 @@ export const sv = {
       lessonSubstituteCoverWeek: 'Du har {count} nya vikariepass vecka {week}, det första {when}.',
       lessonSubstituteCover: 'Du vikarierar: {subject} ({when}), {group}, {room}.',
       lessonCoverWithdrawn: 'Vikariepasset är avbokat: {subject} ({when}), {group}, {room}. Du behöver inte komma.',
+      lessonCoverWithdrawnWeek: '{count} vikariepass vecka {week} är avbokade, det första {when}. Du behöver inte komma på dem.',
       supervisionCover: 'Du är inbokad som rastvakt: {area} ({when}–{end}).',
       supervisionCoverWithdrawn: 'Rastvaktspasset är avbokat: {area} ({when}–{end}). Du behöver inte ta det.',
       lessonRoomChanged: '{subject} ({when}) har flyttat till en annan sal.',

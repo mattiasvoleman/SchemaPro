@@ -223,7 +223,8 @@ function sentence(entry: NotificationRow, meta: Record<string, unknown>, t: Noti
       // The substitute's own notice (`cover: true`) and its withdrawal name
       // the group and room; neither says whom they replace, or why.
       const own = { subject: str("subjectName"), when, group: str("groupName"), room: str("roomName") };
-      if (entry.type === "LESSON_COVER_WITHDRAWN") return t("lessonCoverWithdrawn", own);
+      // A week's vikariepass that an Ångra took away, told as one: how many, and the first of them.
+      if (entry.type === "LESSON_COVER_WITHDRAWN") return gathered(meta) ? t("lessonCoverWithdrawnWeek", { count: Number(meta.lessonCount), week: Number(meta.week), when }) : t("lessonCoverWithdrawn", own);
       // A week told as one: how many, and the first of them.
       if (gathered(meta)) return t(meta.cover === true ? "lessonSubstituteCoverWeek" : "lessonSubstituteWeek", { count: Number(meta.lessonCount), week: Number(meta.week), when });
       return meta.cover === true ? t("lessonSubstituteCover", own) : t("lessonSubstitute", { subject: own.subject, when });
@@ -332,7 +333,7 @@ export function noticeHref(entry: NotificationRow, role?: UserRole, teaches?: bo
   }
   // Kommande's daily summary: the start page that lists it.
   if (entry.type === "COMING_DIGEST") return role === "STUDENT" ? "/student" : "/guardian";
-  // A week's substitutes told as one (meta.lessons) leads one who teaches to their own week, the first lesson's. A family has no page of a week, as for one lesson's notice.
-  if (entry.type === "LESSON_SUBSTITUTE" && gathered(entry.meta) && (role === "TEACHER" || (role === "SCHOOL_ADMIN" && teaches === true))) return weekHref(entry.meta);
+  // A week's substitutes, or a week's withdrawn vikariepass, told as one (meta.lessons) leads one who teaches to their own week, the first lesson's. A family has no page of a week, as for one lesson's notice.
+  if ((entry.type === "LESSON_SUBSTITUTE" || entry.type === "LESSON_COVER_WITHDRAWN") && gathered(entry.meta) && (role === "TEACHER" || (role === "SCHOOL_ADMIN" && teaches === true))) return weekHref(entry.meta);
   return entry.meta?.reason === "UNANSWERED" ? "/admin/cover" : HREF[entry.type];
 }

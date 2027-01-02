@@ -46,6 +46,8 @@
  *   (fd-r) Ångra in bulk when rows of the press share teachers, in both orders: a lesson reinstated beside one whose teacher comes back, a vikarie taken off one and put back on another,
  *          lessons that follow each other, a co-teacher who has become the lesson’s teacher (their row is taken off and put on again), one who has left the school since, and two
  *          who are away, both asked by one question to colleagues about both their lessons, and rows on two days with another lesson for the teacher on the second;
+ *   (fd-s) an Ångra tells a vikarie of a week's passes in one notice (D9), whether it is one press in bulk or an absence withdrawn, says of each lesson what one Ångra at a time says,
+ *          and the class gets the same rows;
  *   (fd-g) the real users.remove (its per-person lock first) and a real withdrawal against Ångra, Flera på en gång, the day's apply with a vikarie who is away part of the day, an
  *          assignment, a colleague's yes and a decision that puts in the co-teacher a withdrawal puts back, in both orders: no deadlock and no untranslated error (the reviews of #743;
  *          on #743's first head three of them were 40P01); and Ångra in bulk against a move of the lesson within its day and against a colleague's yes, in both orders.
@@ -1678,7 +1680,7 @@ async function main(): Promise<void> {
       remove: (userId) => withBranch((on) => new UsersService(on.api, { deleteUser: async () => undefined } as never, { notifyUsers: async () => 0 } as never).remove(userId, admin)),
     });
     await owner.$disconnect();
-    return { S, admin, items };
+    return { S, admin, items, teachers };
   }
 
   /** The press in the order given, in bulk against one Ångra at a time: the same answer and the same rows. */
@@ -2401,6 +2403,53 @@ async function main(): Promise<void> {
         const outcome = await undoneAlike(w, w.items, `två dagar, en annan lektion klockan ${hour} den andra`);
         assert.equal('status' in outcome, refused, `the other lesson at ${hour} on the second day`);
       }
+    });
+
+    await check('(fd-s) D9: ett Ångra i mängd och en tillbakadragen frånvaro säger vikarien en veckas pass i en rad, om varje lektion vad ett Ångra i taget säger, och klassen får samma rader', async () => {
+      const w = await sharedTeachers(async ({ owner, S, lesson, away, decide, teachers }) => {
+        const [absent, sub] = teachers;
+        const group = await owner.studentGroup.findFirstOrThrow({ where: { schoolId: S } });
+        for (const n of [1, 2]) {
+          const person = (role: 'STUDENT' | 'GUARDIAN', extra: Record<string, unknown> = {}) =>
+            owner.user.create({ data: { schoolId: S, authId: randomUUID(), role, firstName: `P${n}`, lastName: role, email: `${role.toLowerCase()}${n}@probe.example.com`, ...extra } });
+          const pupil = await person('STUDENT', { studentGroupId: group.id });
+          await owner.guardianStudent.create({ data: { schoolId: S, guardianId: (await person('GUARDIAN')).id, studentId: pupil.id } });
+        }
+        // Three passes in one week and one in the next, all with the same vikarie.
+        const ids = [await lesson([absent!], 8), await lesson([absent!], 9), await lesson([absent!], 10), await lesson([absent!], 8, '2096-11-12')];
+        const absence = await away(absent!, '2096-11-12');
+        for (const id of ids) await decide(id, absence, 'SUBSTITUTE', sub);
+        return ids.map((lessonId) => ({ lessonId, absenceId: absence }));
+      });
+      const vikarie = w.teachers[1]!;
+      const told = async (press: (on: Services) => Promise<unknown>) => {
+        await clone('probe_fd_a', 'probe_fd_w');
+        const before = new Set((await snapshot('probe_fd_a', w.S)).get('Notifications')!.map((row) => row['id']));
+        const on = await services('probe_fd_a', 'branch');
+        try {
+          await press(on);
+        } finally {
+          await on.close();
+        }
+        return (await snapshot('probe_fd_a', w.S)).get('Notifications')!.filter((row) => !before.has(row['id']));
+      };
+      const one = await told(async (on) => {
+        for (const item of w.items) await on.cover.undo(item.lessonId, item.absenceId, w.admin);
+      });
+      const bulk = await told((on) => on.cover.bulk({ action: 'UNDO', items: w.items.map((item) => ({ ...item, expected: 'HANDLED' })) } as never, w.admin));
+      const withdrawn = await told((on) => on.absences.withdraw(w.items[0]!.absenceId, true, w.admin));
+      const passes = (rows: Array<Record<string, unknown>>) => rows.filter((row) => row['type'] === 'LESSON_COVER_WITHDRAWN' && row['userId'] === vikarie);
+      const sizes = (rows: Array<Record<string, unknown>>) => passes(rows).map((row) => (row['meta'] as { lessons?: unknown[] }).lessons?.length ?? 1).sort();
+      assert.deepEqual(sizes(one), [1, 1, 1, 1], 'one at a time');
+      assert.deepEqual(sizes(bulk), [1, 3], 'in bulk');
+      assert.deepEqual(sizes(withdrawn), [1, 3], 'the absence withdrawn');
+      const ofEachLesson = (rows: Array<Record<string, unknown>>) => perLesson(passes(rows)).map((row) => JSON.stringify(row['meta'])).sort();
+      assert.deepEqual(ofEachLesson(bulk), ofEachLesson(one), 'what is said of each lesson, in bulk');
+      assert.deepEqual(ofEachLesson(withdrawn), ofEachLesson(one), 'what is said of each lesson, the absence withdrawn');
+      const ofTheClass = (rows: Array<Record<string, unknown>>) => rows.filter((row) => row['type'] === 'LESSON_REINSTATED').map((row) => JSON.stringify([row['userId'], row['meta']])).sort();
+      assert.ok(ofTheClass(one).length >= 16, `${ofTheClass(one).length} rows to the class`);
+      assert.deepEqual(ofTheClass(bulk), ofTheClass(one), 'the class, in bulk');
+      assert.deepEqual(ofTheClass(withdrawn), ofTheClass(one), 'the class, the absence withdrawn');
     });
 
     await check('(fd-n) Inställt, Självstudier och Ångra vid taket: transaktionens satser växer inte med lektionerna, utom beskedens', async () => {
