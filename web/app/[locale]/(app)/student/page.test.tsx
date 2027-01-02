@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FamilySchedule } from "@/lib/family-schedule";
 import StudentSchedulePage from "./page";
@@ -55,6 +55,9 @@ vi.mock("@/components/coming/family-coming-card", () => ({
 }));
 vi.mock("@/components/teaching-time-card", () => ({
   TeachingTimeCard: ({ studentId }: { studentId: string }) => <p>teaching-time {studentId}</p>,
+}));
+vi.mock("@/components/school-menu/week-menu", () => ({
+  WeekMenu: ({ from }: { from: string }) => <p>week-menu {from}</p>,
 }));
 
 vi.mock("next-intl", () => ({
@@ -128,6 +131,37 @@ describe("the pupil's week", () => {
     expect(screen.getAllByText(/schedule\.substituteMarker/).length).toBeGreaterThan(0);
   });
 
+  it("says a lesson's marks on its card, and lists its changes under the week", () => {
+    const [first] = week().lessons;
+    state.answer = week({
+      lessons: [{ ...first!, teachers: [], movedHere: true, supervisedStudy: true, movedFrom: { date: "2026-09-04", start: "10:15" } }],
+    });
+    render(<StudentSchedulePage />);
+    const card = document.querySelector<HTMLElement>('[data-lesson-id="l-1"]')!;
+    expect(card.querySelector("[data-lesson-mark]")!.textContent).toMatch(/schedule\.mark\.movedFrom\(fre 4 sep\.? 10:15\)/);
+    expect(card.textContent).toContain("schedule.mark.otherGroup · schedule.mark.study");
+    const list = screen.getByRole("region", { name: "schedule.mark.changedThisWeek" });
+    expect(within(list).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      expect.stringMatching(/^Matematik, mån 08:00–09:00\. schedule\.mark\.movedFrom\(fre 4 sep\.? 10:15\)\. schedule\.mark\.study\. schedule\.mark\.otherGroup$/),
+    ]);
+  });
+
+  it.each([
+    ["otherGroup", { movedHere: true }],
+    ["study", { supervisedStudy: true, teachers: [] as string[] }],
+  ])("lists a lesson marked %s though nothing was moved", (word, change) => {
+    const [first] = week().lessons;
+    state.answer = week({ lessons: [{ ...first!, ...change }] });
+    render(<StudentSchedulePage />);
+    const list = screen.getByRole("region", { name: "schedule.mark.changedThisWeek" });
+    expect(within(list).getAllByRole("listitem").map((item) => item.textContent)).toEqual([`Matematik, mån 08:00–09:00. schedule.mark.${word}`]);
+  });
+
+  it("has no list where nothing changed", () => {
+    render(<StudentSchedulePage />);
+    expect(screen.queryByText("schedule.mark.changedThisWeek")).toBeNull();
+  });
+
   it("still draws a week that holds only a meal, and says when it holds nothing", () => {
     state.answer = week({ lessons: [], rasts: [] });
     const { unmount } = render(<StudentSchedulePage />);
@@ -199,6 +233,13 @@ describe("how far the arrows go", () => {
     fireEvent.click(previous());
     expect(state.asked.at(-1)).toEqual(["p-1", MONDAY]);
     expect(next()).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("has the menu of the week on screen under it, also after a step", async () => {
+    render(<StudentSchedulePage />);
+    expect(await screen.findByText(`week-menu ${MONDAY}`)).toBeInTheDocument();
+    fireEvent.click(previous());
+    expect(await screen.findByText("week-menu 2026-08-31")).toBeInTheDocument();
   });
 
   it("goes back a week where the gateway has one", () => {

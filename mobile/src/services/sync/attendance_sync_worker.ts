@@ -10,6 +10,7 @@ import {
   incrementRetryCount,
   markAttendanceRecordSynced,
 } from '../database/localDatabase';
+import { MAX_RETRIES } from './retries';
 import type { AttendanceStatus, PendingAttendanceRecord, SyncProblem, SyncStatus } from '../../types';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -29,7 +30,6 @@ import type { AttendanceStatus, PendingAttendanceRecord, SyncProblem, SyncStatus
 // MAX_BATCH_RECORDS a batch.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const MAX_RETRIES = 5;
 /** The most records the gateway takes in one batch (report-attendance.dto.ts, ArrayMaxSize). */
 const MAX_BATCH_RECORDS = 200;
 const BASE_DELAY_MS = 1_000;

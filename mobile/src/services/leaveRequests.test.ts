@@ -359,6 +359,12 @@ describe('filingErrorText', () => {
     expect(filingErrorText(required, sv)).not.toContain('Gatewayns');
   });
 
+  it('tells a pupil the school no longer has as of age to ask the school', async () => {
+    const error = await refused('LEAVE_PUPIL_NOT_OF_AGE');
+    expect(filingErrorText(error, sv)).toBe('Skolan har inte dig som myndig. Fråga skolan.');
+    expect(filingErrorText(error, en)).toBe('The school does not have you as of age. Ask the school.');
+  });
+
   it('asks the form to show the contact only for the two contact refusals', async () => {
     expect(asksForContact(await refused('LEAVE_CONTACT_REQUIRED'))).toBe(true);
     expect(asksForContact(await refused('LEAVE_CONTACT_INCOMPLETE'))).toBe(true);
@@ -435,6 +441,8 @@ describe('withdrawLeaveRequest', () => {
     expect(await words(404, 'LEAVE_REQUEST_NOT_FOUND')).toBe(sv('leave.withdraw.gone'));
     // A gateway with no such route says 404 and names nothing.
     expect(await words(404)).toBe(sv('leave.withdraw.notHere'));
+    // A 404 that names something else is a route that is there: nothing is said of where it can be done.
+    expect(await words(404, 'SOMETHING_ELSE')).toBe(sv('leave.withdraw.failed'));
     expect(await words(500)).toBe(sv('leave.withdraw.failed'));
     expect(withdrawErrorText(new TypeError('Network request failed'), sv)).toBe(sv('leave.withdraw.offline'));
     expect(withdrawErrorText(await refused(409, 'LEAVE_REQUEST_DECIDED'), en)).toBe(en('leave.withdraw.decided'));
