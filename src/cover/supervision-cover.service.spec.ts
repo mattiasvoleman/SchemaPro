@@ -158,6 +158,16 @@ describe('SupervisionCoverService', () => {
       expect(realtime.notifyCoverBoardChanged).toHaveBeenCalledWith(SCHOOL, DATE, DATE);
     });
 
+    it('takes the publication lock first of all, so a lov being saved is waited for and the pass is read with it', async () => {
+      await service.decide(SHIFT, DATE, { absenceId: ABSENCE, kind: 'NO_COVER', expected: 'OPEN' }, admin);
+      const sql = (call: unknown[]) => ((call[0] as { strings?: string[] }).strings ?? []).join('?');
+      const at = tx.$queryRaw.mock.calls.findIndex((call) => sql(call).includes('app.enter_grundschema_write'));
+      expect(at).toBe(0);
+      const taken = tx.$queryRaw.mock.invocationCallOrder[0]!;
+      expect(taken).toBeLessThan(tx.supervisionShift.findUnique.mock.invocationCallOrder[0]!);
+      expect(taken).toBeLessThan(tx.school.findUnique.mock.invocationCallOrder[0]!);
+    });
+
     it('refuses a vikarie who teaches, is on another pass, is away or is no active teacher then', async () => {
       const decide = () =>
         service.decide(SHIFT, DATE, { absenceId: ABSENCE, kind: 'SUBSTITUTE', substituteId: S, expected: 'OPEN' }, admin);

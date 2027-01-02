@@ -10764,7 +10764,7 @@ A booked vikarie is told (`LESSON_COVER_WITHDRAWN`, one notice for the lessons o
 
 ### 94.2 Locks and refusals
 
-A create, an update and a saved calendar take the school's publication lock exclusively as their first statement, so no publication and no other grundschema write lands between what they read and what they delete. A save made while a publication runs waits at most ten seconds and is then answered 409 `PUBLISH_IN_PROGRESS`; a write that arrives while a lov is being saved waits for it, or is answered the same after five. A dry run takes no lock. Once it has the lock, such a write waits at most five seconds for a row somebody else holds (a recipient's, a lesson's) and then answers 409 `WRITE_CONFLICT` with nothing saved. The lessons are locked in id order before they are deleted, and a delete that takes fewer rows than were read answers the same, so a register saved at that moment refuses the write rather than being deleted with its lesson.
+A create, an update and a saved calendar take the school's publication lock exclusively as their first statement, so no publication and no other grundschema write lands between what they read and what they delete. A save made while a publication runs waits at most ten seconds and is then answered 409 `PUBLISH_IN_PROGRESS`; a write that arrives while a lov is being saved waits for it, or is answered the same after five. A dry run takes no lock. Once it has the lock, such a write waits at most five seconds for a row somebody else holds (a lesson's, a question's) and then answers 409 `WRITE_CONFLICT` with nothing saved; a recipient's row costs the notices alone (§95.3). The lessons are locked in id order before they are deleted, and a delete that takes fewer rows than were read answers the same, so a register saved at that moment refuses the write rather than being deleted with its lesson.
 
 ### 94.3 Order and rollback
 
@@ -10772,7 +10772,7 @@ Merge. The web reads the new field where the API gives it. Rollback: revert the 
 
 ### 94.4 Tests
 
-`src/resources/school-break-closing.spec.ts` and `school-breaks.service.spec.ts`, and the web's `components/schedule/removed-lessons.test.tsx` and the specs of Lov & studiedagar. On a real database: `scripts/test/probe-skolans-kalender.ts`, with each profile that may save a lov against the row rules (kh, ki), a publication at the same time in both orders (kj), a locked recipient (kk) and a register saved at the same moment (kl).
+`src/resources/school-break-closing.spec.ts` and `school-breaks.service.spec.ts`, and the web's `components/schedule/removed-lessons.test.tsx` and the specs of Lov & studiedagar. On a real database: `scripts/test/probe-skolans-kalender.ts`, with each profile that may save a lov against the row rules (kh, ki), a publication at the same time in both orders (kj), a held lesson and a held vikarie (kk) and a register saved at the same moment (kl).
 
 ## 95. A lov removed or narrowed fills its days again, and says so once
 
@@ -10794,6 +10794,8 @@ With `notify`, the pupils, guardians and teachers of the lessons the write took 
 
 The removal and the preview take the publication lock exclusively as their first statement, as the other writes of §94 do, and wait as long as they do for a row after it. The notices are written in a savepoint that waits at most five seconds for a row: a locked recipient costs the notices and not the save, which writes them again after it has committed, and answers `notificationsFailed` when that fails too. A write has 60 seconds.
 
+A decision on a rastvaktspass takes the shared publication lock first, so one made while a lov is saved reads the lov. A colleague's yes to a question the lov emptied while it waited answers `COVER_REQUEST_GONE`.
+
 `DELETE /school-breaks/:id` answers 200 with the effects; it answered 204.
 
 ### 95.4 Order and rollback
@@ -10802,4 +10804,4 @@ Merge. The web and the app read the new fields and the new text where the API gi
 
 ### 95.5 Tests
 
-`src/resources/school-break-opening.spec.ts`, `school-break-notices.spec.ts` and `school-breaks.service.spec.ts`, the web's specs of Lov & studiedagar and of the notice text, and the app's `notificationText.test.ts`. On a real database: `scripts/test/probe-skolans-kalender.ts`, (km)–(kq).
+`src/resources/school-break-opening.spec.ts`, `school-break-notices.spec.ts` and `school-breaks.service.spec.ts`, the web's specs of Lov & studiedagar and of the notice text, and the app's `notificationText.test.ts`. On a real database: `scripts/test/probe-skolans-kalender.ts`, (km)–(ks).

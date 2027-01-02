@@ -8,6 +8,7 @@ import { toNioarig, type GradeNumbering } from '../common/grade-numbering';
 import { readSiteMap, travelBreaches, type PlacedLesson, type SiteMap } from '../common/site-travel';
 import { requireSchoolId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
+import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { gradesParam } from '../staffing/staffing-checks';
 import { readsHr } from '../staffing/hr-visibility';
 import { spansMeet } from '../supervision/pass-days';
@@ -224,6 +225,8 @@ export class SupervisionCoverService {
     const schoolId = requireSchoolId(user);
     const warnings: PassWarning[] = [];
     const effects = await this.cover.write(user, async (tx) => {
+      // First, as every write that meets a lov does: a lov being saved is waited for, and the pass is then read with it (a closed day has no pass to decide).
+      await enterGrundschemaWrite(tx, schoolId);
       const timezone = await schoolTimezone(tx, schoolId);
       const state = await this.lockedPair(tx, shiftId, date, timezone, dto.absenceId, dto.substituteId ?? null);
       // A decision left on a day the pass no longer runs is undone, never

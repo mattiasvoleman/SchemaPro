@@ -597,10 +597,14 @@ export class CoverRequestsService {
       select: { absenceId: true, calendarLessonId: true },
       orderBy: [{ calendarLessonId: 'asc' }, { absenceId: 'asc' }],
     });
-    // A request always has its lessons. None visible to the sender's claims
-    // means the sender can no longer see the request at all (a role changed to
-    // teacher since the lookup): theirs to place no more, not a request gone.
-    if (lines.length === 0) throw senderGone();
+    // A request is sent with its lessons. None visible to the sender's claims
+    // is one of two things: the lessons went while this waited (a lov takes
+    // them and closes the request, which the sender still sees), or the sender
+    // can no longer see the request at all (a role changed to teacher since the
+    // lookup): theirs to place no more, not a request gone.
+    if (lines.length === 0) {
+      throw (await tx.coverRequest.findUnique({ where: { id: requestId }, select: { id: true } })) ? gone() : senderGone();
+    }
     const pairs = lines.map((line) => ({ absenceId: line.absenceId, lessonId: line.calendarLessonId }));
     await lockAbsent(tx, pairs.map((pair) => pair.lessonId), pairs.map((pair) => pair.absenceId), [teacherId]);
     await lockLessons(tx, pairs.map((pair) => pair.lessonId));
