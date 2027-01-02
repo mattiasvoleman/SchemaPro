@@ -322,7 +322,7 @@ export function AbsenceCards({
                     {name !== null ? <p className="font-medium">{name}</p> : null}
                     <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
                       <span className="tabular-nums">
-                        {day} · {absenceSpan(report, { fullDay: () => t("fullDay"), until: (time) => t("timeUntil", { time }), from: (time) => t("timeFrom", { time }) })}
+                        {day} · {absenceSpan(report, { fullDay: () => t("fullDay"), until: (time) => t("timeUntil", { time }), onwards: (time) => t("timeFrom", { time }) })}
                       </span>
                       <Badge variant="secondary">{t(`type${report.type}`)}</Badge>
                     </div>

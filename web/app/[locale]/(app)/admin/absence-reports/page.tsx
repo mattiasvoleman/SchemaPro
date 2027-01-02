@@ -65,7 +65,7 @@ export default function AbsenceReportsPage() {
   );
 
   const spanText = (report: AbsenceReport) =>
-    absenceSpan(report, { fullDay: () => tGuardian("fullDay"), until: (time) => t("until", { time }), from: (time) => t("from", { time }) });
+    absenceSpan(report, { fullDay: () => tGuardian("fullDay"), until: (time) => t("until", { time }), onwards: (time) => t("from", { time }) });
 
   const byText = (report: AbsenceReport) => {
     const kind = report.reporter?.kind ?? "UNKNOWN";
