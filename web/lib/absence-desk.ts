@@ -127,4 +127,7 @@ export function byClass(reports: readonly AbsenceReport[], text: string): ClassG
     }));
 }
 
+/** Whether the list came back as long as the gateway lets a day's list be, so that there may be more. */
+export const isCapped = (reports: readonly AbsenceReport[]): boolean => reports.length >= DAY_LIMIT;
+
 export const pupilCount = (reports: readonly AbsenceReport[]): number => new Set(reports.map((report) => report.studentId)).size;

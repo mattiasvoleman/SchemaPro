@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byClass, draftOf, isUnanswered, lostReport, newDraft, pupilCount, reportBody, timesHold } from "@/lib/absence-desk";
+import { byClass, DAY_LIMIT, draftOf, isCapped, isUnanswered, lostReport, newDraft, pupilCount, reportBody, timesHold } from "@/lib/absence-desk";
 import { ApiError } from "@/lib/api";
 import { NETWORK_FAILURE } from "@/lib/network-failure";
 import type { AbsenceReport } from "@/lib/types";
@@ -33,6 +33,8 @@ describe("what is sent", () => {
     expect(timesHold({ ...draft, part: "BETWEEN", from: "10:00", to: "10:00" })).toBe(false);
     expect(timesHold({ ...draft, part: "LATE", to: "" })).toBe(false);
     expect(timesHold(draft)).toBe(true);
+    // Several days are whole days: a part chosen before the last day was does not hold them back.
+    expect(timesHold({ ...draft, until: "2999-01-01", part: "LATE", to: "" })).toBe(true);
   });
 
   it.each([
@@ -76,6 +78,11 @@ describe("a report that got no answer", () => {
 });
 
 describe("the day's list", () => {
+  it("is taken to be cut off when it is as long as the gateway answers", () => {
+    const rows = (count: number) => Array.from({ length: count }) as never[];
+    expect([isCapped(rows(DAY_LIMIT - 1)), isCapped(rows(DAY_LIMIT))]).toEqual([false, true]);
+  });
+
   const of = (id: string, first: string, last: string, className: string | null) =>
     report({ id, studentId: first, pupil: { firstName: first, lastName: last, className, protectedIdentity: false } });
   const rows = [of("1", "Örjan", "Ek", "7B"), of("2", "Anna", "Öman", "7B"), of("3", "Bo", "Ek", "10A"), of("4", "Cim", "Al", null), of("5", "Dag", "Al", "7B")];

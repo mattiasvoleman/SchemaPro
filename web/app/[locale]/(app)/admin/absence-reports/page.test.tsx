@@ -104,6 +104,24 @@ describe("Frånvaroanmälda", () => {
     expect(api.get).toHaveBeenCalledWith(`/api/v1/absence-reports?date=${today}`);
   });
 
+  it("offers no button on a report the gateway will not take back", async () => {
+    listed = [report("1", "Alva", "7B", { removable: false, reporter: { kind: "SCHOOL", name: "Eva Berg" } })];
+    renderPage();
+    const row = await screen.findByRole("region", { name: "7B" });
+    expect(within(row).queryByRole("button")).toBeNull();
+  });
+
+  it("chooses nobody where the search holds more than it showed", async () => {
+    vi.spyOn(api, "post").mockResolvedValue({ ...HITS, more: true } as never);
+    renderPage();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "absenceDesk.report" }));
+    const box = await screen.findByRole("dialog");
+    await user.type(within(box).getByRole("searchbox", { name: "absenceDesk.pupil" }), "Alva{Enter}");
+    expect(await within(box).findByRole("button", { name: /Alva Ek/ })).toBeInTheDocument();
+    expect(within(box).getByRole("button", { name: "common.save" })).toBeDisabled();
+  });
+
   it("offers a read-only profile no button", async () => {
     state.adminProfile = "LASARE";
     listed = [report("1", "Alva", "7B")];

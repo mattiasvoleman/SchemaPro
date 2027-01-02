@@ -17,7 +17,7 @@ import { LoadError } from "@/components/ui/load-error";
 import { SearchField } from "@/components/ui/search-field";
 import { SectionCard } from "@/components/ui/section-card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { byClass, DAY_LIMIT, pupilCount } from "@/lib/absence-desk";
+import { byClass, DAY_LIMIT, isCapped, pupilCount } from "@/lib/absence-desk";
 import { profileWrites } from "@/lib/admin-areas";
 import { apiErrorText } from "@/lib/api-error-text";
 import { useAbsenceReportActions, useAbsenceReports } from "@/lib/guardian-queries";
@@ -102,7 +102,7 @@ export default function AbsenceReportsPage() {
         <SearchField id="desk-filter" label={t("filter")} value={filter} onValueChange={setFilter} autoComplete="off" />
       </div>
       <p role="status" className="text-sm text-muted-foreground">
-        {reports.data ? `${t("count", { count: pupilCount(rows), day: dayText })}${rows.length >= DAY_LIMIT ? ` ${t("capped", { count: DAY_LIMIT })}` : ""}` : null}
+        {reports.data ? `${t("count", { count: pupilCount(rows), day: dayText })}${isCapped(rows) ? ` ${t("capped", { count: DAY_LIMIT })}` : ""}` : null}
       </p>
 
       {reports.isError ? (
