@@ -76,6 +76,8 @@ export default function AppLayout(): React.JSX.Element {
       <Tabs.Screen name="open-lessons" options={{ href: null }} />
       {/* Ämne och läxa: reached from the register of a lesson. */}
       <Tabs.Screen name="lesson-log" options={{ href: null }} />
+      {/* Min mentorsklass: reached from the schedule. */}
+      <Tabs.Screen name="mentor-class" options={{ href: null }} />
       <Tabs.Screen
         name="notifications"
         options={{

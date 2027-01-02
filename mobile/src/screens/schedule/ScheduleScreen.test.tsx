@@ -45,6 +45,7 @@ jest.mock('expo-router', () => ({
   },
 }));
 jest.mock('../../services/openLessons', () => ({ fetchOpenLessons: jest.fn(async () => null) }));
+jest.mock('../../services/callHome', () => ({ ...jest.requireActual('../../services/callHome'), fetchMentees: jest.fn() }));
 jest.mock('../../services/queuedRegisters', () => ({ queuedLessonIds: jest.fn(async () => new Set<string>()) }));
 let mockWho = { role: 'TEACHER', teaches: false };
 jest.mock('../../context/AuthContext', () => {
@@ -108,6 +109,7 @@ jest.mock('../../services/schoolMenu', () => ({
 
 import { fetchSupervisionWeek } from '../../services/supervisionWeek';
 import { fetchOpenLessons, type OpenLesson } from '../../services/openLessons';
+import { fetchMentees } from '../../services/callHome';
 import { queuedLessonIds } from '../../services/queuedRegisters';
 import { ApiError } from '../../services/api';
 import { fetchSchoolMenu } from '../../services/schoolMenu';
@@ -286,6 +288,35 @@ describe('ScheduleScreen', () => {
       tree = await render();
 
       expect(fetchOpenLessons).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the row to the mentor class', () => {
+    const TITLE = t('mentorClass.title');
+
+    afterEach(() => {
+      mockWho = { role: 'TEACHER', teaches: false };
+    });
+
+    it.each([
+      ['a teacher', 'TEACHER', false, true],
+      ['an administrator who teaches', 'SCHOOL_ADMIN', true, true],
+      ['an administrator who does not', 'SCHOOL_ADMIN', false, false],
+    ])('for %s', async (_name, role, teaches, offered) => {
+      mockWho = { role, teaches };
+      tree = await render();
+      expect(hasText(tree, TITLE)).toBe(offered);
+    });
+
+    it('opens the list, and the schedule itself asks for no pupil of it', async () => {
+      tree = await render();
+      await refresh(tree);
+      expect(fetchMentees).not.toHaveBeenCalled();
+      const row = tree.root.find(
+        (n) => typeof n.props.onPress === 'function' && n.findAll((m) => isHostOf(m, 'Text') && textOf(m) === TITLE).length > 0 && !isHostOf(n, 'View'),
+      );
+      await act(async () => row.props.onPress());
+      expect(mockPush).toHaveBeenCalledWith('/(app)/mentor-class');
     });
   });
 

@@ -101,6 +101,15 @@ export const sv = {
       NOT_FOUND: 'Lektionen finns inte längre i schemat.',
     },
   },
+  mentorClass: {
+    title: 'Min mentorsklass',
+    back: 'Till schemat',
+    intro: 'Eleverna du är mentor för i dag.',
+    empty: 'Du är inte mentor för någon elev i dag.',
+    offline: 'Listan kräver uppkoppling.',
+    loadFailed: 'Eleverna kunde inte hämtas.',
+    retry: 'Försök igen',
+  },
   openLessons: {
     row_one: '{count} lektion saknar närvaro',
     row_other: '{count} lektioner saknar närvaro',

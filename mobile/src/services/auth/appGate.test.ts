@@ -1,4 +1,4 @@
-import { ackTarget, alarmViews, appRefusal, appTabs, comingTarget, homeOf, leaveConsentTarget, openLessonsTarget, scheduleTarget, seesOpenLessons, tapNoticeOf, tapTarget, tapTypeOf } from './appGate';
+import { ackTarget, alarmViews, appRefusal, appTabs, comingTarget, homeOf, leaveConsentTarget, openLessonsTarget, scheduleTarget, seesMentorClass, seesOpenLessons, tapNoticeOf, tapTarget, tapTypeOf } from './appGate';
 
 /**
  * Each app admits only its own roles, and tells everyone else which app is
@@ -279,6 +279,11 @@ describe('tapTarget and openLessonsTarget (the reminder about open lessons)', ()
     expect(openLessonsTarget('TEACHER', 'LESSON_REPORT_REMINDER')).toBe('/(app)/open-lessons');
     expect(openLessonsTarget('SCHOOL_ADMIN', 'LESSON_REPORT_REMINDER')).toBeNull();
     for (const type of ['REPORTING_RATE_DIGEST', 'LESSON_CANCELLED', null]) expect(openLessonsTarget('TEACHER', type)).toBeNull();
+  });
+
+  it('offers Min mentorsklass to a teacher and to an administrator who teaches, and to nobody else', () => {
+    expect([seesMentorClass('TEACHER', false), seesMentorClass('SCHOOL_ADMIN', true)]).toEqual([true, true]);
+    expect([seesMentorClass('SCHOOL_ADMIN', false), seesMentorClass('STUDENT', true), seesMentorClass('GUARDIAN', true), seesMentorClass(null, true)]).toEqual([false, false, false, false]);
   });
 
   it('offers the list to a teacher and to an administrator who teaches, and to nobody else', () => {

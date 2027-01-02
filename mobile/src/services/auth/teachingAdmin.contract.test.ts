@@ -211,7 +211,7 @@ const STAFF_SHELL = [
   // Närvaro: Anmäld frånvaro, and whether the lesson is registered. Schema: the lessons waiting for their register.
   'src/services/registerPrefill.ts',
   'src/services/openLessons.ts',
-  // Närvaro: Ring hem, one pupil's numbers at a press.
+  // Närvaro: Ring hem, one pupil's numbers at a press. Schema: Min mentorsklass.
   'src/services/callHome.ts',
   // Inställningar, push and how the school is reached, which every shell has.
   'src/services/notificationPreferences.ts',
@@ -238,24 +238,24 @@ const callsIn = (files: readonly string[]): Call[] => ALL_CALLS.filter((call) =>
 const GUARDS = readFileSync(join(ROOT, 'test', 'route-guards.e2e-spec.ts'), 'utf8');
 const GATEWAY_DOORS = [...(/const TEACHING_ADMINISTRATOR_DOORS = \[([^\]]*)\]/.exec(GUARDS)?.[1] ?? '').matchAll(/'([A-Z]+ \w+\.\w+)'/g)].map((match) => match[1]!);
 
-/** The doors as the app knows them: three are the roll call's own routes, one the open lessons' and one Ring hem's; the rest are the web's. */
+/** The doors as the app knows them: three are the roll call's own routes, one the open lessons' and two Ring hem's; the rest are the web's. */
 const APP_USES = [
   'GET CrisisTeacherController.mine',
   'POST CrisisTeacherController.pupils',
   'POST CrisisTeacherController.mark',
   'GET ReportingRateController.mine',
   'GET CallHomeController.contacts',
+  'GET CallHomeController.mentees',
 ];
 const NOT_ASKED_BY_THE_APP = [
   'GET LessonLogController.list',
   'GET LessonLogController.handedOver',
   'PUT LessonLogController.putNote',
   'PATCH FamilyController.referLeaveRequest',
-  'GET CallHomeController.mentees',
 ];
 
 describe('the doors the gateway opens to an administrator who teaches', () => {
-  it('are the ones the app knows, exactly: five it asks for, five it has no screen for', () => {
+  it('are the ones the app knows, exactly: six it asks for, four it has no screen for', () => {
     expect(GATEWAY_DOORS).toHaveLength(10);
     expect([...APP_USES, ...NOT_ASKED_BY_THE_APP].sort()).toEqual([...GATEWAY_DOORS].sort());
   });
@@ -283,6 +283,7 @@ describe('every call the staff shell makes admits an administrator who teaches (
         'GET /api/v1/attendance/lessons/:x/records',
         'GET /api/v1/attendance/lessons/:x/reported-absences',
         'GET /api/v1/attendance/lessons/:x/roster',
+        'GET /api/v1/call-home/mentees',
         'GET /api/v1/call-home/students/:x',
         'GET /api/v1/reporting-rate/mine',
         'GET /api/v1/cover/settings',
@@ -329,7 +330,7 @@ describe('every call the staff shell makes admits an administrator who teaches (
     });
   }
 
-  it('asks for the three doors of the roll call, the one of the open lessons and Ring hem’s, and for no other door', () => {
+  it('asks for the three doors of the roll call, the one of the open lessons and the two of Ring hem, and for no other door', () => {
     const doors = distinct.map((call) => routeFor(call.verb, call.path)!).filter((route) => route.asTeacher);
     expect(doors.map((route) => `${route.verb} ${route.controller}.${route.method}`).sort()).toEqual([...APP_USES].sort());
   });
@@ -383,7 +384,7 @@ describe('every gateway call in the app is sorted (c)', () => {
 });
 
 describe('no screen of the staff shell reads the guardian’s services (d)', () => {
-  const STAFF_SCREEN_DIRS = ['attendance', 'cover', 'crisis', 'notifications', 'schedule', 'settings'];
+  const STAFF_SCREEN_DIRS = ['attendance', 'cover', 'crisis', 'mentor', 'notifications', 'schedule', 'settings'];
   const files = [...STAFF_SCREEN_DIRS.flatMap((dir) => sourcesOf(join(SRC, 'screens', dir))), ...sourcesOf(join(APP, 'app', '(app)'))];
 
   it('has screens to look at', () => {

@@ -127,6 +127,10 @@ jest.mock('../services/openLessons', () => ({
     ],
   })),
 }));
+jest.mock('../services/callHome', () => ({
+  ...jest.requireActual('../services/callHome'),
+  fetchMentees: jest.fn(async () => [{ id: 's1', firstName: 'Ada', lastName: 'Andersson', className: '7A' }]),
+}));
 jest.mock('../services/registerPrefill', () => ({
   fetchPrefill: jest.fn(async () => ({ reported: new Set(['s1']), fill: [], stored: new Map(), storedUnread: false, onlyQueued: false, unread: true })),
 }));
@@ -359,6 +363,7 @@ import { fetchFamilySchedule } from '../services/familySchedule';
 import { TabGlyph } from './TabGlyph';
 import { AttendanceScreen } from './attendance/AttendanceScreen';
 import { OpenLessonsScreen } from './attendance/OpenLessonsScreen';
+import { MentorClassScreen } from './mentor/MentorClassScreen';
 import { ScheduleScreen } from './schedule/ScheduleScreen';
 import { NotificationsScreen } from './notifications/NotificationsScreen';
 import { SettingsScreen } from './settings/SettingsScreen';
@@ -486,6 +491,7 @@ const SCREENS: ReadonlyArray<[string, React.ComponentType, string, 'list' | 'col
   ['schedule', ScheduleScreen, 'TEACHER', 'list'],
   ['attendance', AttendanceScreen, 'TEACHER', 'list'],
   ['open lessons', OpenLessonsScreen, 'TEACHER', 'list'],
+  ['mentor class', MentorClassScreen, 'TEACHER', 'list'],
   ['notifications', NotificationsScreen, 'TEACHER', 'list'],
   ['cover requests', CoverRequestsScreen, 'TEACHER', 'list'],
   ['alarm, a teacher’s roll call', CrisisScreen, 'TEACHER', 'list'],
