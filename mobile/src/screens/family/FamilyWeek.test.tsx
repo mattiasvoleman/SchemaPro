@@ -236,6 +236,24 @@ describe('a planned change of class', () => {
     read.mockImplementation(async (id) => weekOf(id, 'Matematik'));
     const plain = await drawn();
     expect(texts(plain)).not.toContain('7B');
+  });
+});
+
+describe('a lesson that was changed', () => {
+  it('says in words that it was moved, is supervised study or is another group’s, and nothing on a lesson as laid', async () => {
+    read.mockImplementation(async (id) => {
+      const week = weekOf(id, 'Matematik');
+      return {
+        ...week,
+        lessons: [{ ...week.lessons[0]!, movedFrom: { date: '2026-10-16', start: '10:15' }, movedHere: true, supervisedStudy: true }],
+      };
+    });
+    const tree = await drawn();
+    expect(texts(tree)).toContain('Självstudier · Flyttad från fre 16 okt 10:15 · Bytt lektion');
+    await act(async () => tree.unmount());
+    read.mockImplementation(async (id) => weekOf(id, 'Matematik'));
+    const plain = await drawn();
+    expect(texts(plain)).not.toContain('Flyttad');
     await act(async () => plain.unmount());
   });
 });

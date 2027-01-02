@@ -15,8 +15,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { profileWrites } from "@/lib/admin-areas";
 import { apiErrorText } from "@/lib/api-error-text";
 import { mondayOf, shiftDate, weekdayOf } from "@/lib/family-schedule";
+import { guardLeaving } from "@/lib/leave-guard";
 import { useActiveYear, useSchoolBreaks } from "@/lib/queries";
-import { MENU_LINES_MAX, MENU_SAVE_DAYS_MAX, MENU_TEXT_MAX, menuByDate, menuTextOf, menuTextProblem, type SchoolMenuSave } from "@/lib/school-menu";
+import { MENU_KEPT_DAYS, MENU_LINES_MAX, MENU_SAVE_DAYS_MAX, MENU_TEXT_MAX, menuByDate, menuTextOf, menuTextProblem, type SchoolMenuSave } from "@/lib/school-menu";
 import { parsePastedMenu } from "@/lib/school-menu-paste";
 import { fetchSchoolMenuSpan, useSaveSchoolMenu, useSchoolMenu } from "@/lib/school-menu-queries";
 import type { SchoolBreak } from "@/lib/types";
@@ -32,6 +33,8 @@ interface PastedDraft extends Draft {
   date: string;
   include: boolean;
   noSchool: boolean;
+  /** Before the oldest day the school keeps: it cannot be saved. */
+  tooOld: boolean;
   writtenWeekday?: number;
 }
 
@@ -91,6 +94,9 @@ function MenuEditor({ breaks }: { breaks: readonly SchoolBreak[] }) {
   const [picked, setPicked] = useState<string | null>(null);
   const monday = picked ?? nextSchoolMonday(toDateString(new Date()), breaks);
   const sunday = shiftDate(monday, 6);
+  // A day older than this is removed at the next save, and the gateway takes none: the card turns no further back.
+  const oldest = shiftDate(toDateString(new Date()), -MENU_KEPT_DAYS);
+  const atOldest = shiftDate(monday, -7) < oldest;
   const menu = useSchoolMenu(monday, sunday);
   const save = useSaveSchoolMenu();
   const [edits, setEdits] = useState<Record<string, Draft>>({});
@@ -142,8 +148,12 @@ function MenuEditor({ breaks }: { breaks: readonly SchoolBreak[] }) {
   const unsendable = save.isPending || sending.length === 0 || sending.length > MENU_SAVE_DAYS_MAX || broken;
   const step = (days: number) => {
     // While a pasted text is on screen its days were read against this week.
-    if (preview === null) setPicked(shiftDate(monday, days));
+    if (preview === null && !(days < 0 && atOldest)) setPicked(shiftDate(monday, days));
   };
+  // Typed, pasted and unsaved: a link or a closed tab asks before it is lost. A preview stands on a pasted text still in hand.
+  const unsaved = edited.length > 0 || (paste ?? "").trim() !== "";
+  const leaveText = t("leave");
+  useEffect(() => (unsaved ? guardLeaving(leaveText) : undefined), [unsaved, leaveText]);
 
   const submit = () => {
     if (unsendable) return;
@@ -155,9 +165,14 @@ function MenuEditor({ breaks }: { breaks: readonly SchoolBreak[] }) {
       {
         onSuccess: (answer) => {
           // What was typed while the answer was on its way stays; a pasted day that was saved replaces what was typed for it before.
+          // A day that was typed on has read what was just sent: the next save must not call that somebody else's change.
           setEdits((now) =>
             Object.fromEntries(
-              Object.entries(now).filter(([date, draft]) => !sent.some((day) => day.date === date && (pasted || menuTextOf(draft.text) === day.text))),
+              Object.entries(now).flatMap(([date, draft]): Array<[string, Draft]> => {
+                const day = sent.find((one) => one.date === date);
+                if (!day) return [[date, draft]];
+                return pasted || menuTextOf(draft.text) === day.text ? [] : [[date, { ...draft, previous: day.text }]];
+              }),
             ),
           );
           if (pasted) {
@@ -190,14 +205,16 @@ function MenuEditor({ breaks }: { breaks: readonly SchoolBreak[] }) {
         unplaced: parsed.unplaced,
         days: parsed.days.map((day) => {
           const noSchool = closedOn(day.date, breaks);
+          const tooOld = day.date < oldest;
           return {
             date: day.date,
             text: day.lines.join("\n"),
             previous: existing.get(day.date) ?? null,
             noSchool,
+            tooOld,
             writtenWeekday: day.writtenWeekday,
             // A day without school, or whose date and weekday disagree, is saved only if somebody says so.
-            include: !noSchool && day.writtenWeekday === undefined && day.lines.length > 0,
+            include: !noSchool && !tooOld && day.writtenWeekday === undefined && day.lines.length > 0,
           };
         }),
       });
@@ -214,15 +231,18 @@ function MenuEditor({ breaks }: { breaks: readonly SchoolBreak[] }) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <Button variant="outline" size="icon" aria-label={t("previousWeek")} onClick={() => step(-7)} aria-disabled={preview !== null || undefined} className={BLOCKED}>
+        {/* The arrows stand one on each side of the week, also on a narrow phone: the label wraps, not the row. */}
+        <div className="flex min-w-0 items-center gap-3">
+        <Button variant="outline" size="icon" aria-label={t("previousWeek")} onClick={() => step(-7)} aria-disabled={preview !== null || atOldest || undefined} className={`shrink-0 ${BLOCKED}`}>
           <ChevronLeft aria-hidden="true" />
         </Button>
-        <span className="text-sm font-medium tabular-nums" aria-live="polite">
+        <span className="min-w-0 text-sm font-medium tabular-nums" aria-live="polite">
           {t("week", { week: weekNumberOf(monday), from: dayMonth(monday), to: dayMonth(shiftDate(monday, 4)) })}
         </span>
-        <Button variant="outline" size="icon" aria-label={t("nextWeek")} onClick={() => step(7)} aria-disabled={preview !== null || undefined} className={BLOCKED}>
+        <Button variant="outline" size="icon" aria-label={t("nextWeek")} onClick={() => step(7)} aria-disabled={preview !== null || undefined} className={`shrink-0 ${BLOCKED}`}>
           <ChevronRight aria-hidden="true" />
         </Button>
+        </div>
         {writes && paste === null ? (
           <Button
             ref={opener}
@@ -303,24 +323,44 @@ function MenuEditor({ breaks }: { breaks: readonly SchoolBreak[] }) {
             </Notice>
           ) : null}
           <ul className="space-y-4">
-            {preview.days.map((day) => (
-              <li key={day.date} className="space-y-1.5">
-                <FormField id={`school-menu-${day.date}`} label={dayName(day.date)} error={day.include ? problemText(day.text) : undefined}>
-                  <Textarea rows={3} value={day.text} onChange={(event) => setPasted(day.date, { text: event.target.value })} />
-                </FormField>
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-                  <label className="flex items-center gap-2">
-                    <input type="checkbox" className="size-4" checked={day.include} onChange={(event) => setPasted(day.date, { include: event.target.checked })} />
-                    {t("include", { day: dayInSentence(day.date) })}
-                  </label>
-                  {day.previous !== null && menuTextOf(day.text) !== day.previous ? <span>{t("replaces")}</span> : null}
-                  {day.noSchool ? <span>{t("noSchool")}</span> : null}
-                  {day.writtenWeekday !== undefined ? (
-                    <span>{t("conflict", { written: weekdayWord(day.writtenWeekday), actual: weekdayWord(weekdayOf(day.date)), date: dayMonth(day.date) })}</span>
-                  ) : null}
-                </div>
-              </li>
-            ))}
+            {preview.days.map((day) => {
+              const text = menuTextOf(day.text);
+              // What is to be known before the day is ticked, read out with its field and its box.
+              const remarks = [
+                day.tooOld ? t("tooOld", { max: MENU_KEPT_DAYS }) : null,
+                day.previous === null || text === day.previous ? null : text !== null ? t("replaces") : day.include ? t("removes") : null,
+                day.noSchool ? t("noSchool") : null,
+                day.writtenWeekday === undefined
+                  ? null
+                  : t("conflict", { written: weekdayWord(day.writtenWeekday), actual: weekdayWord(weekdayOf(day.date)), date: dayMonth(day.date) }),
+              ].flatMap((remark, index) => (remark === null ? [] : [{ id: `school-menu-${day.date}-remark-${index}`, remark }]));
+              const describedBy = remarks.map((one) => one.id).join(" ") || undefined;
+              return (
+                <li key={day.date} className="space-y-1.5">
+                  <FormField id={`school-menu-${day.date}`} label={dayName(day.date)} error={day.include ? problemText(day.text) : undefined}>
+                    <Textarea rows={3} value={day.text} aria-describedby={describedBy} onChange={(event) => setPasted(day.date, { text: event.target.value })} />
+                  </FormField>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        className="size-4"
+                        checked={day.include}
+                        disabled={day.tooOld}
+                        aria-describedby={describedBy}
+                        onChange={(event) => setPasted(day.date, { include: event.target.checked })}
+                      />
+                      {t("include", { day: dayInSentence(day.date) })}
+                    </label>
+                    {remarks.map((one) => (
+                      <span key={one.id} id={one.id}>
+                        {one.remark}
+                      </span>
+                    ))}
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         </>
       ) : menu.isLoading ? (

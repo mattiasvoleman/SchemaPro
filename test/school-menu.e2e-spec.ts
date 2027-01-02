@@ -9,7 +9,9 @@ const expedition = asUser({ adminProfile: 'EXPEDITION' as never });
 const teacher = asUser({ role: 'TEACHER' as never });
 const pupil = asUser({ role: 'STUDENT' as never });
 const guardian = asUser({ role: 'GUARDIAN' as never });
-const BODY = { days: [{ date: '2027-01-11', text: 'Soppa', previous: null }] };
+// A save takes no day older than the school keeps, so the day written is today's.
+const TODAY = new Date().toISOString().slice(0, 10);
+const BODY = { days: [{ date: TODAY, text: 'Soppa', previous: null }] };
 
 /**
  * Matsedelns routes: who may reach them and what a request must be. The mocks stand in for the database, so these hold the role
@@ -56,8 +58,9 @@ describe('/api/v1/menu (e2e)', () => {
     ['an administrator', admin],
     ['the expedition', expedition],
   ])('is written by %s, and the answer names the days changed since they were read', async (_who, as) => {
+    menu()['findMany']!.mockResolvedValue([{ date: new Date(`${TODAY}T00:00:00Z`), text: 'Fisk' }]);
     const response = await put(BODY, as).expect(200);
-    expect(response.body).toEqual({ changed: ['2027-01-11'] });
+    expect(response.body).toEqual({ changed: [TODAY] });
     expect(menu()['update']).toHaveBeenCalledTimes(1);
   });
 
@@ -81,6 +84,12 @@ describe('/api/v1/menu (e2e)', () => {
   ])('refuses the read %p: %s', async (query) => {
     await get(query).expect(400);
     expect(menu()['findMany']).not.toHaveBeenCalled();
+  });
+
+  it('refuses a day older than the school keeps', async () => {
+    const response = await put({ days: [{ date: '2020-01-07', text: 'Soppa' }] }).expect(400);
+    expect(response.body).toMatchObject({ code: 'RANGE_TOO_LONG', params: { max: 400 } });
+    expect(menu()['createMany']).not.toHaveBeenCalled();
   });
 
   it.each([

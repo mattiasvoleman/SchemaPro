@@ -1,4 +1,4 @@
-import { ackTarget, alarmViews, appRefusal, appTabs, comingTarget, homeOf, leaveConsentTarget, scheduleTarget, tapNoticeOf, tapTarget, tapTypeOf } from './appGate';
+import { ackTarget, alarmViews, appRefusal, appTabs, comingTarget, homeOf, leaveConsentTarget, openLessonsTarget, scheduleTarget, seesOpenLessons, tapNoticeOf, tapTarget, tapTypeOf } from './appGate';
 
 /**
  * Each app admits only its own roles, and tells everyone else which app is
@@ -259,6 +259,31 @@ describe('tapTarget for an administrator who teaches', () => {
     expect(homeOf('SCHOOL_ADMIN')).toEqual({ group: '(app)', home: '/(app)/schedule', notifications: '/(app)/notifications' });
     expect(appRefusal('rastra', 'SCHOOL_ADMIN')).toBeNull();
     expect(appRefusal('vardnadshavare', 'SCHOOL_ADMIN')).toBe('USE_SCHOOL_APP');
+  });
+});
+
+describe('tapTarget and openLessonsTarget (the reminder about open lessons)', () => {
+  it.each([
+    ['TEACHER', false, '/(app)/open-lessons'],
+    ['TEACHER', true, '/(app)/open-lessons'],
+    ['SCHOOL_ADMIN', true, '/(app)/open-lessons'],
+    ['SCHOOL_ADMIN', false, '/(app)/notifications'],
+    ['GUARDIAN', false, '/(guardian)/notifications'],
+    ['STUDENT', false, '/(student)/notifications'],
+    [null, false, '/(app)/notifications'],
+  ])('%s (teaches: %s) tapping the reminder opens %s', (role, teaches, target) => {
+    expect(tapTarget(role, 'LESSON_REPORT_REMINDER', teaches)).toBe(target);
+  });
+
+  it('is the same place from the Notiser tab, and nothing for any other notice', () => {
+    expect(openLessonsTarget('TEACHER', 'LESSON_REPORT_REMINDER')).toBe('/(app)/open-lessons');
+    expect(openLessonsTarget('SCHOOL_ADMIN', 'LESSON_REPORT_REMINDER')).toBeNull();
+    for (const type of ['REPORTING_RATE_DIGEST', 'LESSON_CANCELLED', null]) expect(openLessonsTarget('TEACHER', type)).toBeNull();
+  });
+
+  it('offers the list to a teacher and to an administrator who teaches, and to nobody else', () => {
+    expect([seesOpenLessons('TEACHER', false), seesOpenLessons('SCHOOL_ADMIN', true)]).toEqual([true, true]);
+    expect([seesOpenLessons('SCHOOL_ADMIN', false), seesOpenLessons('STUDENT', true), seesOpenLessons('GUARDIAN', true), seesOpenLessons(null, true)]).toEqual([false, false, false, false]);
   });
 });
 

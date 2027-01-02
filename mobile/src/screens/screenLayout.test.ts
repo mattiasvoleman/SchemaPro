@@ -28,6 +28,10 @@ const DRAWN_BY: Readonly<Record<string, string>> = {
   [path.join('src', 'screens', 'student', 'StudentScheduleScreen.tsx')]: FAMILY_WEEK,
 };
 const LAID_OUT = [...SCREENS, ...new Set(Object.values(DRAWN_BY))];
+/** Views that draw text fields for a screen: to the screen that draws one, it is a field to keep above the keyboard. */
+const FIELD_VIEWS: Readonly<Record<string, string>> = {
+  LeaveRequestForm: path.join('src', 'screens', 'family', 'LeaveRequestForm.tsx'),
+};
 const read = (file: string): string => fs.readFileSync(path.join(MOBILE, file), 'utf8');
 
 type OS = 'ios' | 'android';
@@ -99,7 +103,8 @@ function fieldsUnderTheKeyboard(source: string, os: OS): number[] {
   };
   const found: number[] = [];
   const visit = (node: Node): void => {
-    if (tagOf(node)?.tagName.getText(file) === 'TextInput') {
+    const drawn = tagOf(node)?.tagName.getText(file);
+    if (drawn !== undefined && (drawn === 'TextInput' || Object.keys(FIELD_VIEWS).includes(drawn))) {
       let kept = false;
       for (let parent = node.parent; parent && !kept; parent = parent.parent) kept = keepsAbove(parent);
       if (!kept) found.push(file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1);
@@ -112,7 +117,8 @@ function fieldsUnderTheKeyboard(source: string, os: OS): number[] {
 
 describe('screens lay out for the window', () => {
   it('finds every screen', () => {
-    expect(SCREENS.length).toBe(18);
+    // A floor and not a count: two branches that each add a screen must not fail each other.
+    expect(SCREENS.length).toBeGreaterThanOrEqual(20);
     expect(SCREENS).toEqual(expect.arrayContaining(Object.keys(DRAWN_BY)));
   });
 
@@ -143,12 +149,22 @@ describe('screens lay out for the window', () => {
     },
   );
 
+  it.each(Object.entries(FIELD_VIEWS))('%s draws the text fields its screens are held to', (name, file) => {
+    expect(read(file)).toContain('<TextInput');
+    expect(SCREENS.filter((screen) => read(screen).includes(`<${name}`)).sort()).toEqual([
+      path.join('src', 'screens', 'guardian', 'LeaveRequestsScreen.tsx'),
+      path.join('src', 'screens', 'student', 'StudentLeaveScreen.tsx'),
+    ]);
+  });
+
   it('finds a field the keyboard would cover, and only that', () => {
     const on = (source: string) => ({ ios: fieldsUnderTheKeyboard(source, 'ios'), android: fieldsUnderTheKeyboard(source, 'android') });
     expect(on('<ScrollView>\n<TextInput />\n</ScrollView>')).toEqual({ ios: [2], android: [2] });
     expect(on('<ScrollView automaticallyAdjustKeyboardInsets={false}><TextInput /></ScrollView>')).toEqual({ ios: [1], android: [1] });
     // The insets are iOS's alone.
     expect(on('<ScrollView automaticallyAdjustKeyboardInsets><View>{a ? <TextInput /> : null}</View></ScrollView>')).toEqual({ ios: [], android: [1] });
+    // A view that draws fields is a field where it is drawn.
+    expect(on('<ScrollView>\n<LeaveRequestForm />\n</ScrollView>')).toEqual({ ios: [2], android: [2] });
     // A KeyboardAvoidingView without a behavior is a plain view.
     expect(on('<KeyboardAvoidingView><ScrollView><TextInput /></ScrollView></KeyboardAvoidingView>')).toEqual({ ios: [1], android: [1] });
     expect(on('<KeyboardAvoidingView behavior="padding"><TextInput /></KeyboardAvoidingView>')).toEqual({ ios: [], android: [] });

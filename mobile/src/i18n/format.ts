@@ -103,6 +103,17 @@ export function weekdayHeads(locale: Locale): readonly string[] {
   return [...rest, sunday!];
 }
 
+/**
+ * "tis 10:15": where a lesson moved for its day stood, with the date when that
+ * was another week than the one it is held in ("fre 16 okt 10:15").
+ */
+export function movedFromWhen(from: { readonly date: string; readonly start: string }, on: string, locale: Locale): string {
+  const mondayOf = (date: string): string => shiftDate(date, -((weekdayIndex(date) + 6) % 7));
+  const weekday = WEEKDAYS_SHORT[locale][weekdayIndex(from.date)];
+  const day = mondayOf(from.date) === mondayOf(on) ? weekday : `${weekday} ${formatShortDate(from.date, locale)}`;
+  return `${day} ${from.start}`;
+}
+
 /** "13 okt" / "13 Oct" — a calendar date, short. */
 export function formatShortDate(date: string, locale: Locale): string {
   const { month, day } = dateParts(date);

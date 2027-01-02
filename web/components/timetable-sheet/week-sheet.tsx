@@ -57,7 +57,8 @@ export interface WeekSheetProps {
  * A class's week leaves out the class (it is the title) and puts the room
  * first, so the room survives when a narrow block clips the line; a room's
  * week leaves out the room, a teacher's week the teacher. With `notes`, a
- * note ("Vikarie") ends the line.
+ * note ("Vikarie", "Flyttad från tis 10:15") begins the line: paper cuts a
+ * short block's line from its end, and what has changed is what must stay.
  */
 export function lessonText(
   lesson: SheetLesson,
@@ -73,11 +74,24 @@ export function lessonText(
   const room = sheet.kind === "ROOM" ? null : lesson.room ?? null;
   const teachers = (lesson.teachers ?? []).filter((label) => !(sheet.kind === "TEACHER" && label === sheet.title)).join(", ") || null;
   const parts = sheet.kind === "GROUP" ? [room, teachers, groups] : [groups, room, teachers];
-  return { main: lesson.subject ?? "", detail: [...parts, notes ? (lesson.note ?? null) : null].filter(Boolean).join(" · ") };
+  return { main: lesson.subject ?? "", detail: [notes ? (lesson.note ?? null) : null, ...parts].filter(Boolean).join(" · ") };
 }
+
+/*
+ * How many lines of a lesson's block fit under its time and its subject on paper: the grid is 145 mm high there
+ * (print:h-[145mm]), a block's border and padding take 6 px, and a line of 9 px with leading-tight 11.25 px.
+ */
+const PAPER_GRID_PX = (145 / 25.4) * 96;
+const PAPER_LINE_PX = 11.25;
+const paperDetailLines = (heightPercent: number): number => Math.floor(((heightPercent / 100) * PAPER_GRID_PX - 6) / PAPER_LINE_PX) - 2;
 
 function shortDate(locale: string) {
   const format = new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "sv-SE", { day: "numeric", month: "short", timeZone: "UTC" });
+  return (date: string) => format.format(new Date(`${date}T00:00:00Z`));
+}
+
+function shortWeekday(locale: string) {
+  const format = new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "sv-SE", { weekday: "short", timeZone: "UTC" });
   return (date: string) => format.format(new Date(`${date}T00:00:00Z`));
 }
 
@@ -108,6 +122,7 @@ export function WeekSheet({ document, locale, t, tDays, variant, actions, headin
   const span = weekSpan(document.days);
   const hours = Array.from({ length: (span.end - span.start) / 60 + 1 }, (_, index) => span.start / 60 + index);
   const short = shortDate(locale);
+  const weekday = shortWeekday(locale);
   const dayName = (date: string) => tDays(String(new Date(`${date}T00:00:00Z`).getUTCDay() || 7));
   const week = weekNumberOf(document);
   const validity = validityLine(document, t, locale);
@@ -122,6 +137,16 @@ export function WeekSheet({ document, locale, t, tDays, variant, actions, headin
       : "hidden rounded-md border text-xs md:grid print:grid print:text-[9px]";
   const columnHeight = compact ? "h-[32rem]" : variant === "print" ? "h-[34rem]" : "h-[40rem]";
   const dayId = (date: string) => (idPrefix ? `${idPrefix}-day-${date}` : `day-${date}`);
+  const columns = days.map((day) => ({ day, lessons: layoutClusters(timed(day.lessons)) }));
+  // Own printout: a block with no room for two lines of its detail (twice that beside another, as a narrow line wraps) says its
+  // change under the grid too, where paper cuts nothing.
+  const cutChanges = notes
+    ? columns.flatMap(({ day, lessons }) =>
+        lessons
+          .filter((lesson) => lesson.changes?.length && paperDetailLines(placement(lesson, span).height) < 2 * lesson.laneCount)
+          .map((lesson) => ({ date: day.date, lesson })),
+      )
+    : [];
 
   return (
     <div className={compact ? "space-y-2" : "space-y-3 print:space-y-1"}>
@@ -205,8 +230,7 @@ export function WeekSheet({ document, locale, t, tDays, variant, actions, headin
             </span>
           ))}
         </div>
-        {days.map((day, dayIndex) => {
-          const lessons = layoutClusters(timed(day.lessons));
+        {columns.map(({ day, lessons }, dayIndex) => {
           return (
             <Fragment key={day.date}>
               <DayHeading
@@ -302,6 +326,21 @@ export function WeekSheet({ document, locale, t, tDays, variant, actions, headin
           );
         })}
       </div>
+
+      {cutChanges.length > 0 ? (
+        // Running text and tight lines: the page has little room left under the grid.
+        <div className="text-xs leading-tight print:text-[9px] print:leading-tight">
+          <DayHeading className="mr-2 inline font-semibold">{t("changes")}</DayHeading>
+          <ul className="inline">
+            {cutChanges.map(({ date, lesson }, index) => (
+              <li key={`${date}-${lesson.start}-${index}`} className="inline">
+                {`${lesson.subject}, ${weekday(date)} ${lesson.start}–${lesson.end}. ${lesson.changes!.join(". ")}`}
+                {index < cutChanges.length - 1 ? "; " : ""}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
     </div>
   );
 }

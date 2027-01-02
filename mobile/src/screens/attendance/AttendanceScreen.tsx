@@ -1,25 +1,29 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Alert,
+  BackHandler,
+  Platform,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
   useWindowDimensions,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { TAB_SCREEN_EDGES } from '../tabScreenEdges';
 import { FlashList } from '@shopify/flash-list';
 import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../context/LocaleContext';
 import { useSync } from '../../context/SyncContext';
-import { formatDateTime, formatTimeRange } from '../../i18n/format';
+import { formatDateTime, formatDayHeading, formatTimeRange, localDate } from '../../i18n/format';
 import type { Translate } from '../../i18n';
 import { useBiometrics } from '../../hooks/useBiometrics';
 import { useOfflineAttendance } from '../../hooks/useOfflineAttendance';
 import { getStudentsByIds } from '../../services/database/localDatabase';
+import { fetchPrefill, type Prefill } from '../../services/registerPrefill';
 import type { AttendanceStatus, Student, SyncProblem, SyncStatus } from '../../types';
 import { DISABLED_OPACITY, type Tone } from '../../theme/tokens';
 import { makeStyles, useAppTheme } from '../../theme/ThemeContext';
@@ -29,10 +33,21 @@ import { FORM_MAX, REGISTER_MAX, useColumnLayout, widthClass } from '../../layou
 // Types
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** A pupil and the mark to save for them. */
+type Mark = readonly [studentId: string, status: AttendanceStatus];
+
 interface StudentAttendanceItem {
   readonly student: Student;
   readonly status: AttendanceStatus | null;
+  /** An absence reported before the lesson covers it. */
+  readonly reported: boolean;
 }
+
+/** The marks of a lesson nothing has been marked on. */
+const NO_MARKS: ReadonlyMap<string, AttendanceStatus> = new Map();
+
+/** No lesson saved from the screen yet. */
+const NONE_SAVED: ReadonlySet<string> = new Set();
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Constants
@@ -165,9 +180,17 @@ function StudentRow({ item, onStatusChange, large }: StudentRowProps): React.JSX
   const styles = useStyles();
   return (
     <View style={styles.row}>
-      <Text style={styles.rowName} numberOfLines={1}>
-        {item.student.displayName}
-      </Text>
+      {/* Read as one where there is a reason to hear with the name. */}
+      <View
+        style={styles.rowWho}
+        accessible={item.reported}
+        accessibilityLabel={item.reported ? `${item.student.displayName}, ${t('attendance.reportedAbsent')}` : undefined}
+      >
+        <Text style={styles.rowName} numberOfLines={1}>
+          {item.student.displayName}
+        </Text>
+        {item.reported ? <Text style={styles.rowReported}>{t('attendance.reportedAbsent')}</Text> : null}
+      </View>
       <View style={styles.rowButtons}>
         {STATUS_OPTIONS.map((s) => {
           const isActive = item.status === s;
@@ -210,12 +233,19 @@ function StudentRow({ item, onStatusChange, large }: StudentRowProps): React.JSX
  *  - All state changes write to the local SQLite queue (offline-safe).
  *  - FaceID / TouchID is required immediately before submitting.
  *  - The sync banner reflects live connection state from SyncContext.
+ *  - The marks belong to their lesson: opening another starts from its own.
+ *    A pupil whose absence was reported is marked Giltig where nobody has
+ *    registered the lesson, and says why (services/registerPrefill.ts); a mark
+ *    the teacher has made is never written over by that answer.
+ *  - Every pupil on the list is marked before saving, except in a lesson of an
+ *    earlier day: the list is today's, so one of them may have joined since.
+ *  - A register opened from the list of open lessons leads back to it.
  */
 export function AttendanceScreen(): React.JSX.Element {
-  const { activeLesson, activeLessonFromCache, syncState, triggerManualSync } = useSync();
+  const { activeLesson, activeLessonFromCache, activeLessonFromList, syncState, triggerManualSync } = useSync();
   const router = useRouter();
   const { authState } = useAuth();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { colors } = useAppTheme();
   const styles = useStyles();
   const { authenticate, isAuthenticating } = useBiometrics();
@@ -223,14 +253,31 @@ export function AttendanceScreen(): React.JSX.Element {
 
   const [students, setStudents] = useState<Student[]>([]);
   const [isLoadingRoster, setIsLoadingRoster] = useState(false);
-  const [attendanceMap, setAttendanceMap] = useState<Map<string, AttendanceStatus>>(new Map());
+  /** The marks made and not yet saved, by lesson. */
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, ReadonlyMap<string, AttendanceStatus>>>(new Map());
+  const [prefill, setPrefill] = useState<{ readonly lessonId: string; readonly value: Prefill } | null>(null);
   const [isBiometricPending, setIsBiometricPending] = useState(false);
+  /** The lessons saved from this screen: nothing is filled in on one. */
+  const [saved, setSaved] = useState(NONE_SAVED);
+  const lessonId = activeLesson?.id;
+  const own = (lessonId !== undefined && drafts.get(lessonId)) || NO_MARKS;
+  const answered = prefill !== null && prefill.lessonId === lessonId ? prefill.value : null;
+  /**
+   * The marks shown and saved: the teacher's own, and under them Giltig for what the latest answer fills in.
+   * Derived, never written into the draft: a report taken back, or a register saved by somebody else since,
+   * takes the app's mark away again on the next answer.
+   */
+  const attendanceMap = useMemo<ReadonlyMap<string, AttendanceStatus>>(() => {
+    if (lessonId === undefined || saved.has(lessonId) || answered === null || answered.fill.length === 0) return own;
+    return new Map<string, AttendanceStatus>([...answered.fill.map((id) => [id, 'excused'] as const), ...own]);
+  }, [lessonId, own, answered, saved]);
 
   // Load students from the local cache whenever the active lesson changes.
   useEffect(() => {
     if (!activeLesson) {
       setStudents([]);
-      setAttendanceMap(new Map());
+      setDrafts(new Map());
+      setPrefill(null);
       return;
     }
 
@@ -241,30 +288,63 @@ export function AttendanceScreen(): React.JSX.Element {
     });
   }, [activeLesson]);
 
+  // Anmäld frånvaro, asked of the gateway each time a lesson is opened; one for a lesson no longer shown is dropped.
+  useEffect(() => {
+    const teacherId = authState.teacherId;
+    if (!activeLesson || !teacherId) return undefined;
+    const opened = activeLesson.id;
+    let current = true;
+    // An earlier answer says nothing about this opening: it is put away until the new one is here.
+    setPrefill(null);
+    void fetchPrefill(opened, teacherId).then((value) => {
+      if (!current) return;
+      setPrefill({ lessonId: opened, value });
+      if (value.unread && Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(t('attendance.reportedUnread'));
+    });
+    return () => {
+      current = false;
+    };
+  }, [activeLesson, authState.teacherId, t]);
+
   const listData = useMemo<StudentAttendanceItem[]>(
     () =>
       students.map((student) => ({
         student,
         status: attendanceMap.get(student.id) ?? null,
+        reported: answered?.reported.has(student.id) ?? false,
       })),
-    [students, attendanceMap],
+    [students, attendanceMap, answered],
   );
 
-  const handleStatusChange = useCallback((studentId: string, status: AttendanceStatus): void => {
-    setAttendanceMap((prev) => new Map(prev).set(studentId, status));
-  }, []);
+  /** How many of the pupils on the list are marked: a mark for nobody on it counts for nothing and is not sent. */
+  const recorded = students.filter((student) => attendanceMap.has(student.id)).length;
+  /** A lesson of an earlier day: one of the pupils on today's list may have joined the group since it was held. */
+  const past = activeLesson !== null && localDate(new Date(activeLesson.startTime)) < localDate();
 
-  const handleSubmit = useCallback(async (): Promise<void> => {
+  /* Back from a register opened from the list of open lessons goes to the list, Android's button with it. */
+  const toList = useCallback((): void => router.navigate('/(app)/open-lessons'), [router]);
+  useFocusEffect(
+    useCallback(() => {
+      if (!activeLessonFromList) return undefined;
+      const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+        toList();
+        return true;
+      });
+      return () => subscription.remove();
+    }, [activeLessonFromList, toList]),
+  );
+
+  const handleStatusChange = useCallback(
+    (studentId: string, status: AttendanceStatus): void => {
+      if (lessonId === undefined) return;
+      setDrafts((previous) => new Map(previous).set(lessonId, new Map(previous.get(lessonId)).set(studentId, status)));
+    },
+    [lessonId],
+  );
+
+  /** Verifies the teacher, and queues these marks as the register of the lesson. */
+  const save = useCallback(async (marks: readonly Mark[]): Promise<void> => {
     if (!activeLesson || !authState.teacherId) return;
-
-    const unrecorded = students.filter((s) => !attendanceMap.has(s.id));
-    if (unrecorded.length > 0) {
-      Alert.alert(
-        t('attendance.incompleteTitle'),
-        t('attendance.incompleteBody', { count: unrecorded.length }),
-      );
-      return;
-    }
 
     // ── Biometric gate ──────────────────────────────────────────────────────
     setIsBiometricPending(true);
@@ -282,21 +362,46 @@ export function AttendanceScreen(): React.JSX.Element {
     // ── Write to local queue ────────────────────────────────────────────────
     try {
       const teacherId = authState.teacherId;
-      await Promise.all(
-        Array.from(attendanceMap.entries()).map(([studentId, status]) =>
-          enqueue(activeLesson.id, studentId, status, teacherId),
-        ),
-      );
+      await Promise.all(marks.map(([studentId, status]) => enqueue(activeLesson.id, studentId, status, teacherId)));
 
       // Immediately attempt to push the queue if online.
       await triggerManualSync();
 
       Alert.alert(t('attendance.submittedTitle'), t('attendance.submittedBody'));
-      setAttendanceMap(new Map());
+      setSaved((previous) => new Set(previous).add(activeLesson.id));
+      setDrafts((previous) => {
+        const next = new Map(previous);
+        next.delete(activeLesson.id);
+        return next;
+      });
     } catch {
       Alert.alert(t('attendance.errorTitle'), t('attendance.submitFailed'));
     }
-  }, [activeLesson, authState.teacherId, students, attendanceMap, authenticate, enqueue, triggerManualSync, t]);
+  }, [activeLesson, authState.teacherId, authenticate, enqueue, triggerManualSync, t]);
+
+  /**
+   * Saves what is marked. Unmarked pupils stop it, except in a lesson of an earlier day, where the teacher is asked
+   * and they are left out: at least one pupil is marked.
+   */
+  const handleSubmit = useCallback(async (): Promise<void> => {
+    const marks = students.flatMap((student): Mark[] => {
+      const status = attendanceMap.get(student.id);
+      return status === undefined ? [] : [[student.id, status]];
+    });
+    const unmarked = students.length - marks.length;
+    if (unmarked > 0 && (!past || marks.length === 0)) {
+      Alert.alert(t('attendance.incompleteTitle'), t('attendance.incompleteBody', { count: unmarked }));
+      return;
+    }
+    if (unmarked > 0) {
+      Alert.alert(t('attendance.unmarkedTitle'), t('attendance.unmarkedBody', { count: unmarked }), [
+        { text: t('common.cancel'), style: 'cancel' },
+        { text: t('attendance.saveAnyway'), onPress: () => void save(marks) },
+      ]);
+      return;
+    }
+    await save(marks);
+  }, [students, attendanceMap, past, save, t]);
 
   const { width } = useWindowDimensions();
   const large = widthClass(width) !== 'compact';
@@ -314,7 +419,7 @@ export function AttendanceScreen(): React.JSX.Element {
   );
 
   const isBusy = isLoadingRoster || isSubmitting || isAuthenticating || isBiometricPending;
-  const allRecorded = students.length > 0 && attendanceMap.size === students.length;
+  const canSave = students.length > 0 && (past ? recorded > 0 : recorded === students.length);
 
   // ── Empty / no-lesson state ─────────────────────────────────────────────
   if (!activeLesson) {
@@ -344,12 +449,24 @@ export function AttendanceScreen(): React.JSX.Element {
 
       {/* ── Lesson Header ──────────────────────────────────────────────── */}
       <View style={[styles.header, { paddingHorizontal: gutter }]}>
+        {activeLessonFromList ? (
+          <TouchableOpacity accessibilityRole="button" style={styles.listButton} onPress={toList}>
+            <Text style={styles.logButtonText}>{`‹ ${t('openLessons.title')}`}</Text>
+          </TouchableOpacity>
+        ) : null}
         <Text style={styles.headerSubject}>{activeLesson.subjectName}</Text>
         <Text style={styles.headerMeta}>
-          {`${activeLesson.roomName}  ·  ${formatTimeRange(activeLesson.startTime, activeLesson.endTime)}`}
+          {[
+            // A lesson of another day says which: one opened from the list of open lessons.
+            localDate(new Date(activeLesson.startTime)) === localDate() ? null : formatDayHeading(localDate(new Date(activeLesson.startTime)), locale),
+            activeLesson.roomName,
+            formatTimeRange(activeLesson.startTime, activeLesson.endTime),
+          ]
+            .filter(Boolean)
+            .join('  ·  ')}
         </Text>
         <Text style={styles.headerProgress}>
-          {t('attendance.recorded', { done: attendanceMap.size, total: students.length })}
+          {t('attendance.recorded', { done: recorded, total: students.length })}
         </Text>
         <TouchableOpacity
           accessibilityRole="button"
@@ -361,6 +478,9 @@ export function AttendanceScreen(): React.JSX.Element {
         {activeLessonFromCache && (
           <Text style={styles.headerCached}>{t('attendance.cachedList')}</Text>
         )}
+        <View accessibilityLiveRegion="polite" collapsable={false}>
+          {answered?.unread === true ? <Text style={styles.headerCached}>{t('attendance.reportedUnread')}</Text> : null}
+        </View>
       </View>
 
       {/* ── Loading overlay ────────────────────────────────────────────── */}
@@ -384,13 +504,13 @@ export function AttendanceScreen(): React.JSX.Element {
           <TouchableOpacity
             style={[
               styles.submitBtn,
-              (!allRecorded || isBusy) && styles.submitBtnDisabled,
+              (!canSave || isBusy) && styles.submitBtnDisabled,
             ]}
             onPress={() => { void handleSubmit(); }}
-            disabled={!allRecorded || isBusy}
+            disabled={!canSave || isBusy}
             accessibilityRole="button"
             accessibilityLabel={t('attendance.submitA11y')}
-            accessibilityState={{ disabled: !allRecorded || isBusy }}
+            accessibilityState={{ disabled: !canSave || isBusy }}
           >
             {isBiometricPending ? (
               <ActivityIndicator color={colors.onPrimary} />
@@ -456,6 +576,7 @@ const useStyles = makeStyles((c) => ({
     fontSize: 12,
     color: c.textMuted,
   },
+  listButton: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
   logButton: {
     alignSelf: 'flex-start',
     minHeight: 44,
@@ -483,12 +604,20 @@ const useStyles = makeStyles((c) => ({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: c.borderSubtle,
   },
-  rowName: {
+  rowWho: {
     flex: 1,
+    marginRight: 12,
+  },
+  rowName: {
     fontSize: 15,
     fontWeight: '500',
     color: c.text,
-    marginRight: 12,
+  },
+  rowReported: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: c.warning,
+    marginTop: 2,
   },
   rowButtons: {
     flexDirection: 'row',

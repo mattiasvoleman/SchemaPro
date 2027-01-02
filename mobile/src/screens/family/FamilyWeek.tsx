@@ -18,6 +18,7 @@ import {
   canStep,
   familyDays,
   fetchFamilySchedule,
+  lessonMarks,
   lessonState,
   weekNumber,
   type FamilyDay,
@@ -339,7 +340,7 @@ function DayBlock({ day, title, empty, menu }: { day: FamilyDay; title: string; 
 function EntryRow({ entry, children }: { entry: FamilyEntry; children?: React.ReactNode }): React.JSX.Element {
   const { colors } = useAppTheme();
   const styles = useStyles();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const time = `${entry.start}–${entry.end}`;
   if (entry.kind !== 'LESSON') {
     return (
@@ -355,6 +356,7 @@ function EntryRow({ entry, children }: { entry: FamilyEntry; children?: React.Re
   const { lesson } = entry;
   const state = lessonState(lesson);
   const details = [time, lesson.room, ...lesson.teachers].filter((part): part is string => Boolean(part));
+  const marks = lessonMarks(lesson, t, locale);
   return (
     <View style={[styles.card, state === 'cancelled' && styles.cardCancelled]}>
       <View style={styles.titleRow}>
@@ -364,6 +366,7 @@ function EntryRow({ entry, children }: { entry: FamilyEntry; children?: React.Re
       {state === 'cancelled' ? <Text style={styles.badgeCancelled}>{t('common.cancelled')}</Text> : null}
       {state === 'substitute' ? <Text style={styles.badgeSubstitute}>{t('childSchedule.substitute')}</Text> : null}
       <Text style={styles.cardMeta}>{details.join(' · ')}</Text>
+      {marks.length > 0 ? <Text style={styles.cardMarks}>{marks.join(' · ')}</Text> : null}
       {/* Lektionslogg: what the teacher chose to write for the lesson. */}
       {lesson.topic ? (
         <Text style={styles.cardLog}>
@@ -429,6 +432,7 @@ const useStyles = makeStyles((c) => ({
   badgeCancelled: { color: c.danger, fontSize: 12, fontWeight: '700', marginTop: 2 },
   badgeSubstitute: { color: c.warning, fontSize: 12, fontWeight: '700', marginTop: 2 },
   cardMeta: { color: c.textMuted, fontSize: 12, marginTop: 2 },
+  cardMarks: { color: c.text, fontSize: 13, fontWeight: '700', marginTop: 4 },
   cardLog: { color: c.text, fontSize: 13, marginTop: 4 },
   cardLogLabel: { fontWeight: '600' },
   emptyTitle: { color: c.text, fontSize: 16, fontWeight: '700' },

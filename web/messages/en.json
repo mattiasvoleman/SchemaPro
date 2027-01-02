@@ -4976,6 +4976,13 @@
     "noLessons": "No lessons this week.",
     "cancelled": "Cancelled",
     "substituteMarker": "Cover",
+    "mark": {
+      "moved": "Moved",
+      "movedFrom": "Moved from {when}",
+      "study": "Supervised study",
+      "otherGroup": "Switched lesson",
+      "changedThisWeek": "Changed lessons this week"
+    },
     "subtitleTeacher": "Your lessons and break duties week by week, including the ones you cover",
     "subtitleStudent": "Your lessons, lunch and breaks week by week",
     "loadFailed": "This week's lessons could not be loaded",
@@ -9150,6 +9157,7 @@
   "publicViewer": {
     "title": "Timetable",
     "week": "Week {week}",
+    "changes": "Changes",
     "previous": "Previous week",
     "thisWeek": "This week",
     "next": "Next week",
@@ -12253,6 +12261,9 @@
     "unplacedTitle": "Lines that did not fall on a day are not saved",
     "include": "Save {day}",
     "replaces": "Replaces the text there is",
+    "removes": "The day is removed",
+    "tooOld": "More than {max} days old, so it is not saved",
+    "leave": "What you have written is not saved. Leave the page anyway?",
     "noSchool": "No school",
     "conflict": "It says {written}, but {date} is a {actual}.",
     "note": "Write the dishes only. No names and nothing about anyone's diet.",

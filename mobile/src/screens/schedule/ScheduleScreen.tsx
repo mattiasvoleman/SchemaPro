@@ -14,13 +14,14 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../context/LocaleContext';
 import { useSync } from '../../context/SyncContext';
-import { formatDayHeading, formatTime } from '../../i18n/format';
+import { formatDayHeading, formatTime, movedFromWhen } from '../../i18n/format';
 import { getSupabase } from '../../services/supabase';
 import { openLessonForAttendance } from '../../services/roster';
 import { fetchNoticeDay } from '../../services/notifications';
 import { fetchSupervisionWeek, passCardsOf, type PassCard } from '../../services/supervisionWeek';
 import { useColumnLayout } from '../../layout/responsive';
 import { reportsOwnAbsence } from '../../services/auth/appGate';
+import { OpenLessonsRow, useOpenLessonCount } from './OpenLessonsRow';
 import { DayMenu } from '../menu/DayMenu';
 import { useSchoolMenu } from '../menu/useSchoolMenu';
 
@@ -41,7 +42,8 @@ import { useSchoolMenu } from '../menu/useSchoolMenu';
 // schedule none of its lessons.
 //
 // A teacher, and an administrator who teaches, reports their own absence from
-// the top of it (Jag är sjuk, screens/absence).
+// the top of it (Jag är sjuk, screens/absence), and sees there how many
+// lessons wait for their register, with the way to them (OpenLessonsRow).
 //
 // The school's menu of the same days (screens/menu) stands first under each
 // day's heading, on a day without lessons too. It is a row of the list and not
@@ -64,6 +66,8 @@ interface ScheduleRow {
   readonly groupName: string | null;
   /** The teacher holds it in another's place. */
   readonly substitute: boolean;
+  /** Where it stood before it was moved for its day, on the phone's clock as the times are; null where it was not. */
+  readonly movedFrom: { readonly date: string; readonly start: string } | null;
 }
 
 interface RawLessonRow {
@@ -75,6 +79,8 @@ interface RawLessonRow {
     readonly endsAt: string;
     readonly status: string;
     readonly studentGroupId?: string | null;
+    readonly movedFromDate?: string | null;
+    readonly movedFromStartsAt?: string | null;
     readonly subject: { readonly name: string } | null;
     readonly room: { readonly name: string } | null;
   } | null;
@@ -126,7 +132,7 @@ async function fetchSchedule(teacherId: string, { from, to }: { from: string; to
   const { data, error } = await getSupabase()
     .from('CalendarLessonTeachers')
     .select(
-      'role, lesson:CalendarLessons!inner(id, date, startsAt, endsAt, status, studentGroupId, subject:Subjects(name), room:Rooms(name))',
+      'role, lesson:CalendarLessons!inner(id, date, startsAt, endsAt, status, studentGroupId, movedFromDate, movedFromStartsAt, subject:Subjects(name), room:Rooms(name))',
     )
     .eq('teacherId', teacherId)
     .gte('lesson.date', from)
@@ -147,6 +153,10 @@ async function fetchSchedule(teacherId: string, { from, to }: { from: string; to
       roomName: lesson.room?.name ?? null,
       groupName: (lesson.studentGroupId && names.get(lesson.studentGroupId)) || null,
       substitute: lesson.substitute,
+      movedFrom:
+        lesson.status !== 'CANCELLED' && lesson.movedFromDate && lesson.movedFromStartsAt
+          ? { date: lesson.movedFromDate.slice(0, 10), start: formatTime(lesson.movedFromStartsAt) }
+          : null,
     }))
     .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
 }
@@ -189,6 +199,8 @@ export function ScheduleScreen(): React.JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const { gutter } = useColumnLayout();
+  const openLessons = useOpenLessonCount();
+  const reloadOpenLessons = openLessons.reload;
   /** When the schedule was last asked for: the days from today are counted from it, so that the menu keeps to the lessons' days. */
   const [askedAt, setAskedAt] = useState(() => Date.now());
   /** The days on the screen: the later week a notice opened, or those from today. The menu is that of the same days. */
@@ -241,9 +253,10 @@ export function ScheduleScreen(): React.JSX.Element {
 
   const onRefresh = useCallback((): void => {
     setIsRefreshing(true);
+    reloadOpenLessons();
     void load();
     void menu.reload();
-  }, [load, menu.reload]);
+  }, [load, menu.reload, reloadOpenLessons]);
 
   const sections = useMemo(() => {
     const byDate = new Map<string, Exclude<ScheduleItem, { kind: 'MENU' }>[]>();
@@ -337,6 +350,8 @@ export function ScheduleScreen(): React.JSX.Element {
         ) : null}
       </View>
 
+      <OpenLessonsRow count={openLessons.count} onRetry={openLessons.reload} gutter={gutter} />
+
       {error !== null && <Text style={[styles.errorText, { paddingHorizontal: gutter }]}>{error}</Text>}
       {passesFailed && error === null && (
         <Text style={[styles.errorText, { paddingHorizontal: gutter }]}>{t('schedule.passesError')}</Text>
@@ -394,10 +409,12 @@ export function ScheduleScreen(): React.JSX.Element {
           const item = entry.row;
           const cancelled = item.status === 'CANCELLED';
           const subject = item.subjectName ?? t('common.lesson');
+          const moved = item.movedFrom ? t('marks.movedFrom', { when: movedFromWhen(item.movedFrom, item.date, locale) }) : null;
           const spoken = [
             cancelled ? `${subject}, ${t('common.cancelled')}` : t('schedule.openA11y', { subject }),
             item.groupName,
             item.substitute ? t('schedule.substitute') : null,
+            moved,
           ]
             .filter(Boolean)
             .join(', ');
@@ -426,6 +443,7 @@ export function ScheduleScreen(): React.JSX.Element {
                 <Text style={styles.cardMeta} numberOfLines={1}>
                   {[item.groupName, item.roomName ?? t('common.noValue')].filter(Boolean).join('  ·  ')}
                 </Text>
+                {moved ? <Text style={styles.cardMoved}>{moved}</Text> : null}
               </View>
               {openingId === item.id ? (
                 <ActivityIndicator color={colors.primary} />
@@ -590,6 +608,7 @@ const useStyles = makeStyles((c) => ({
     fontSize: 13,
     color: c.textMuted,
   },
+  cardMoved: { color: c.text, fontSize: 12, fontWeight: '700', marginTop: 2 },
   cardChevron: {
     fontSize: 24,
     color: c.textMuted,

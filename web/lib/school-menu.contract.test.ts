@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { MENU_LINES_MAX, MENU_READ_DAYS_MAX, MENU_SAVE_DAYS_MAX, MENU_TEXT_MAX, menuTextOf, menuTextProblem } from "./school-menu";
+import { MENU_KEPT_DAYS, MENU_LINES_MAX, MENU_READ_DAYS_MAX, MENU_SAVE_DAYS_MAX, MENU_TEXT_MAX, menuTextOf, menuTextProblem } from "./school-menu";
 
 const gateway = (file: string): string => readFileSync(join(__dirname, "../../src/school-menu", file), "utf8");
 const own = readFileSync(join(__dirname, "school-menu.ts"), "utf8");
@@ -15,6 +15,7 @@ describe("the school's menu, held to the gateway", () => {
     expect(dto).toContain(`export const MENU_SAVE_DAYS_MAX = ${MENU_SAVE_DAYS_MAX};`);
     expect(dto).toContain(`export const MENU_READ_DAYS_MAX = ${MENU_READ_DAYS_MAX};`);
     expect(gateway("school-menu.controller.ts")).toContain("@Controller('api/v1/menu')");
+    expect(gateway("school-menu.service.ts")).toContain(`export const MENU_KEPT_DAYS = ${MENU_KEPT_DAYS};`);
   });
 
   it("reads a text by the gateway's two rules: where a line ends, and what there is to read on it", () => {

@@ -207,6 +207,9 @@ const STAFF_SHELL = [
   'src/services/ownAbsence.ts',
   // Närvaro: ämne och läxa of the lesson.
   'src/services/lessonLog.ts',
+  // Närvaro: Anmäld frånvaro, and whether the lesson is registered. Schema: the lessons waiting for their register.
+  'src/services/registerPrefill.ts',
+  'src/services/openLessons.ts',
   // Inställningar, push and how the school is reached, which every shell has.
   'src/services/notificationPreferences.ts',
   'src/services/pushRegistration.ts',
@@ -232,18 +235,17 @@ const callsIn = (files: readonly string[]): Call[] => ALL_CALLS.filter((call) =>
 const GUARDS = readFileSync(join(ROOT, 'test', 'route-guards.e2e-spec.ts'), 'utf8');
 const GATEWAY_DOORS = [...(/const TEACHING_ADMINISTRATOR_DOORS = \[([^\]]*)\]/.exec(GUARDS)?.[1] ?? '').matchAll(/'([A-Z]+ \w+\.\w+)'/g)].map((match) => match[1]!);
 
-/** The doors as the app knows them: three are the roll call's own routes; the rest are the web's. */
-const APP_USES = ['GET CrisisTeacherController.mine', 'POST CrisisTeacherController.pupils', 'POST CrisisTeacherController.mark'];
+/** The doors as the app knows them: three are the roll call's own routes and one the open lessons'; the rest are the web's. */
+const APP_USES = ['GET CrisisTeacherController.mine', 'POST CrisisTeacherController.pupils', 'POST CrisisTeacherController.mark', 'GET ReportingRateController.mine'];
 const NOT_ASKED_BY_THE_APP = [
   'GET LessonLogController.list',
   'GET LessonLogController.handedOver',
   'PUT LessonLogController.putNote',
-  'GET ReportingRateController.mine',
   'PATCH FamilyController.referLeaveRequest',
 ];
 
 describe('the doors the gateway opens to an administrator who teaches', () => {
-  it('are the ones the app knows, exactly: three it asks for, five it has no screen for', () => {
+  it('are the ones the app knows, exactly: four it asks for, four it has no screen for', () => {
     expect(GATEWAY_DOORS).toHaveLength(8);
     expect([...APP_USES, ...NOT_ASKED_BY_THE_APP].sort()).toEqual([...GATEWAY_DOORS].sort());
   });
@@ -268,7 +270,10 @@ describe('every call the staff shell makes admits an administrator who teaches (
   it('finds the calls it is about, so that the check is not vacuous', () => {
     expect(distinct.map((call) => `${call.verb} ${call.path}`).sort()).toEqual(
       [
+        'GET /api/v1/attendance/lessons/:x/records',
+        'GET /api/v1/attendance/lessons/:x/reported-absences',
         'GET /api/v1/attendance/lessons/:x/roster',
+        'GET /api/v1/reporting-rate/mine',
         'GET /api/v1/cover/settings',
         'GET /api/v1/crisis/alarms',
         'GET /api/v1/crisis/alarms/:x',
@@ -313,7 +318,7 @@ describe('every call the staff shell makes admits an administrator who teaches (
     });
   }
 
-  it('asks for all three doors of the roll call, and for no other door', () => {
+  it('asks for the three doors of the roll call and the one of the open lessons, and for no other door', () => {
     const doors = distinct.map((call) => routeFor(call.verb, call.path)!).filter((route) => route.asTeacher);
     expect(doors.map((route) => `${route.verb} ${route.controller}.${route.method}`).sort()).toEqual([...APP_USES].sort());
   });
