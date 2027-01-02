@@ -67,9 +67,11 @@ function argument(text: string, open: number): string {
   return text.slice(open);
 }
 
-const CALL = /\bcalendarLesson\??\.(?:create|createMany|createManyAndReturn|update|updateMany|updateManyAndReturn|upsert)\(/g;
+const CALL = /\bcalendarLesson\s*\??\.\s*(?:create|createMany|createManyAndReturn|update|updateMany|updateManyAndReturn|upsert)\(/g;
 /** A write of the table through another model's relation, which CALL does not see. */
-const NESTED = /\bcalendarLessons\s*:\s*\{\s*(?:create|createMany|update|updateMany|upsert)\b/;
+const NESTED = /\bcalendarLessons\s*:\s*\{\s*(?:create|createMany|update|updateMany|upsert|connect|connectOrCreate|set|disconnect)\b/;
+/** The delegate held by itself (a variable, an index), where CALL would not follow it. */
+const HELD = /\b(?:tx|db|prisma|client)\s*(?:\.\s*calendarLesson\b(?!\s*\??\.)|\[\s*['"]calendarLesson['"]\s*\])/;
 
 const callsOf = (text: string): string[] => [...text.matchAll(CALL)].map((match) => argument(text, match.index! + match[0].length - 1));
 
@@ -104,11 +106,25 @@ describe('writers of CalendarLessons and the mark of a new room', () => {
     for (const { file, text } of sources) expect({ file, nested: NESTED.test(text) }).toEqual({ file, nested: false });
   });
 
+  it('the delegate is used where it stands, never held in a variable or read by name', () => {
+    for (const { file, text } of sources) expect({ file, held: HELD.test(text) }).toEqual({ file, held: false });
+  });
+
+  it('a write that names no room hands Prisma its data where it can be read', () => {
+    for (const [file, verdicts] of Object.entries(CALLS)) {
+      const calls = callsOf(sources.find((source) => source.file === file)!.text);
+      verdicts.forEach((verdict, index) => {
+        if (verdict !== 'none') return;
+        expect({ file, index, built: /\bdata\s*(?:[,}]|:\s*[A-Za-z_$][\w$.]*\s*[,}()])/.test(calls[index]!) }).toEqual({ file, index, built: false });
+      });
+    }
+  });
+
   it('every raw UPDATE that writes a room is listed, and clears the mark by roomChangedWhen', () => {
     const found: Record<string, number> = {};
     for (const { file, text } of sources) {
       // From UPDATE to the next UPDATE or INSERT of any table: the SET list and what is in it.
-      const statements = text.split(/(?=\b(?:UPDATE|INSERT INTO)\s+")/).filter((part) => /^UPDATE\s+"CalendarLessons"/.test(part));
+      const statements = text.split(/(?=\b(?:UPDATE|INSERT INTO)\s+(?:public\.)?")/i).filter((part) => /^UPDATE\s+(?:public\.)?"CalendarLessons"/i.test(part));
       const writing = statements.filter((statement) => /"roomId"\s*=/.test(statement.split(/\bWHERE\b/)[0]!));
       if (writing.length > 0) found[file] = writing.length;
       for (const statement of writing) expect({ file, clears: statement.includes('roomChangedWhen(') }).toEqual({ file, clears: true });
@@ -119,7 +135,7 @@ describe('writers of CalendarLessons and the mark of a new room', () => {
   it('the rows that are made are made by the materialisation and the writes named new', () => {
     const found: Record<string, number> = {};
     for (const { file, text } of sources) {
-      const count = [...text.matchAll(/INSERT INTO "CalendarLessons"/g)].length;
+      const count = [...text.matchAll(/INSERT INTO (?:public\.)?"CalendarLessons"/gi)].length;
       if (count > 0) found[file] = count;
     }
     expect(found).toEqual(INSERTS);

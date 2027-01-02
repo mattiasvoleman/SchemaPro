@@ -10,6 +10,8 @@
 //   ns-e  Utkast: publiceringen lämnar en egen sal och dess märke; ger grundschemat just den salen töms märket; de oändrade raderna följer omärkta
 //   ns-f  en återställd version: salen som blir grundschemats är inte ny längre, en annan står kvar
 //   ns-g  inställd och återinsatt: familjen ser ingen ny sal på det inställda och den igen efteråt
+//   ns-h  en flyttad rad i sin egen sal: får grundschemat just den salen töms märket, i Direkt och vid publicering
+//   ns-i  Utkast: lektionen tas bort och läggs om på samma tid, och publiceringen tar över raderna: i den nya lektionens sal är ingen rad bytt
 //
 // Körs som de andra: DATABASE_URL (app_authenticated) och PROBE_OWNER_URL (ägaren). Skapar egna skolor (probe-ny-sal-*) och tar bort dem.
 import { strict as assert } from 'node:assert';
@@ -243,6 +245,47 @@ async function scenarios(services: Services): Promise<void> {
     await calendarLessons.reinstate(lessonId, s.admin);
     assert.equal(await s.mark(lessonId), 'R2<R1');
     assert.equal(await s.saysNewRoom(), true);
+  });
+
+  await check('ns-h: Direkt och Utkast, får grundschemat den sal en flyttad rad redan står i är den inte längre bytt', async () => {
+    for (const mode of ['DIRECT', 'DRAFT'] as const) {
+      const s = await smallSchool(services, 'h', mode);
+      const lessonId = await s.passId();
+      await s.change(lessonId, 'R2');
+      await s.move(lessonId, dateOf(2, 1), '10:00', '11:00', 'R2');
+      await s.edit({ roomId: s.rooms['R2'] });
+      if (mode === 'DRAFT') await s.publish();
+      assert.equal(await s.mark(lessonId), 'R2<-', mode);
+      assert.equal(await s.saysNewRoom(), false, mode);
+    }
+  });
+
+  await check('ns-i: Utkast, en omlagd lektion tar över raderna: den rad som står i den nya lektionens sal är inte bytt', async () => {
+    const remade = async (s: Awaited<ReturnType<typeof smallSchool>>, roomId: string) => {
+      const { subjectId, studentGroupId, teacherId, dayOfWeek } = s.master;
+      await services.masters.remove(s.master.id, s.admin);
+      await services.masters.create({ academicYearId: s.year.id, subjectId, studentGroupId: studentGroupId!, teacherId: teacherId!, roomId, dayOfWeek, startTime: '08:00', endTime: '09:00' } as never, s.admin);
+      await s.publish();
+    };
+    // The row's own room, given for the day, is the room of the lesson made again: the row is not written for its room, and the mark is taken off.
+    const own = await smallSchool(services, 'i', 'DRAFT');
+    const lessonId = await own.passId();
+    await own.change(lessonId, 'R2');
+    await remade(own, own.rooms['R2']!);
+    assert.equal(await own.mark(lessonId), 'R2<-', 'its own room is the new lesson’s');
+    assert.equal(await own.saysNewRoom(), false);
+
+    // A marked row that stands in the published room follows the lesson that takes it over, and is compared with that lesson's room, not with the one it left.
+    const follows = await smallSchool(services, 'j', 'DRAFT');
+    const other = await follows.passId();
+    await follows.change(other, 'R2');
+    await follows.edit({ roomId: follows.rooms['R3'] });
+    await follows.publish();
+    await follows.change(other, 'R3');
+    assert.equal(await follows.mark(other), 'R3<R1', 'a change for the day is compared with the room before the first change');
+    await remade(follows, follows.rooms['R2']!);
+    assert.equal(await follows.mark(other), 'R2<-', 'followed');
+    assert.equal(await follows.saysNewRoom(), false);
   });
 }
 

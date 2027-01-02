@@ -411,11 +411,15 @@ describe('ScheduleScreen', () => {
       const both = lessonOf('a', 'LEAD', null, 'Svenska');
       const room = lessonOf('b', 'LEAD', null, 'Matematik');
       const same = lessonOf('c', 'LEAD', null, 'Engelska');
+      const cancelled = lessonOf('d', 'LEAD', null, 'Idrott');
+      const roomless = lessonOf('e', 'LEAD', null, 'Slöjd');
       const other = { roomId: 'r-2', roomChangedFromId: 'r-1' };
       mockLessonRows = [
         { ...both, lesson: { ...both.lesson, ...other, movedFromDate: '2026-10-16', movedFromStartsAt: '2026-10-16T10:15:00+00:00' } },
         { ...room, lesson: { ...room.lesson, ...other } },
         { ...same, lesson: { ...same.lesson, roomId: 'r-1', roomChangedFromId: 'r-1' } },
+        { ...cancelled, lesson: { ...cancelled.lesson, ...other, status: 'CANCELLED' } },
+        { ...roomless, lesson: { ...roomless.lesson, roomId: null, roomChangedFromId: 'r-1' } },
       ];
       tree = await render();
       const newRoom = t('marks.newRoom');
@@ -423,12 +427,19 @@ describe('ScheduleScreen', () => {
       expect(textsIn(cardOf(`${t('schedule.openA11y', { subject: 'Svenska' })}, ${moved}, ${newRoom}`))).toContain(`${moved} · ${newRoom}`);
       expect(textsIn(cardOf(`${t('schedule.openA11y', { subject: 'Matematik' })}, ${newRoom}`))).toContain(newRoom);
       expect(textsIn(cardOf(t('schedule.openA11y', { subject: 'Engelska' })))).not.toContain(newRoom);
+      for (const subject of ['Idrott', 'Slöjd']) {
+        const cards = tree!.root.findAll((n) => isHostOf(n, 'View') && String(n.props.accessibilityLabel ?? '').includes(subject));
+        expect(cards.length).toBeGreaterThan(0);
+        for (const card of cards) expect([card.props.accessibilityLabel, ...textsIn(card)].join(' ')).not.toContain(newRoom);
+      }
     });
 
     it('reads the room by the key the lesson stands in, which is one of three to Rooms', async () => {
       tree = await render();
       const select = mockSelected.find((text) => text.includes('CalendarLessons'));
       expect(select).toContain('room:Rooms!CalendarLessons_roomId_schoolId_fkey(name)');
+      // The two the word "Ny sal" is said from.
+      expect(select).toContain('roomId, roomChangedFromId');
     });
 
     it('says nothing of a move on a cancelled lesson', async () => {

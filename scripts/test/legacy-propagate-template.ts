@@ -268,6 +268,8 @@ export async function propagateTemplateChangeLegacy(
           moved++;
           written.add(calendarLesson.id);
           if (after.teacherId !== before.teacherId || coChanged) await teach(calendarLesson.id);
+        } else if (verdict.roomId === after.roomId && after.roomId !== before.roomId) {
+          await tx.calendarLesson.updateMany({ where: { id: calendarLesson.id, roomChangedFromId: { not: null } }, data: { roomChangedFromId: null } });
         }
         continue;
       }
@@ -286,6 +288,8 @@ export async function propagateTemplateChangeLegacy(
         moved++;
         movedIds.push(row.id);
         if (closure !== null) cancelled++;
+      } else if (verdict.roomId === after.roomId && after.roomId !== before.roomId) {
+        await tx.calendarLesson.updateMany({ where: { id: row.id, roomChangedFromId: { not: null } }, data: { roomChangedFromId: null } });
       }
       continue;
     }

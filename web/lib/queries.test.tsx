@@ -645,6 +645,8 @@ describe("useTeacherLessons", () => {
       { ...early, assignmentRole: "SUBSTITUTE" },
       { ...late, assignmentRole: "PRIMARY" },
     ]);
+    // The week says "Ny sal" from these two of the lesson: a column left out of the select is a word the page never draws.
+    expect(argsFor("CalendarLessonTeachers", "select")[0]![0]).toMatch(/\broomId\b[^)]*\broomChangedFromId\b/);
     // The date window filters the joined lesson, not the assignment row.
     expect(argsFor("CalendarLessonTeachers", "gte")).toEqual([["lesson.date", "2026-08-10"]]);
     expect(argsFor("CalendarLessonTeachers", "lte")).toEqual([["lesson.date", "2026-08-14"]]);

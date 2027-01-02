@@ -1546,8 +1546,8 @@ describe('CalendarLessonsService', () => {
         type: 'LESSON_ROOM_CHANGED',
         meta: { subjectName: 'Mathematics', startsAt: '2026-08-10T08:00:00.000Z' },
         email: {
-          subject: 'Ny sal: Mathematics mån 10 aug 10:00',
-          body: 'Mathematics mån 10 aug 10:00 har flyttat till en annan sal.\n\nSe schemat i Rastra Schema.',
+          subject: 'Ändrad sal: Mathematics mån 10 aug 10:00',
+          body: 'Salen för Mathematics mån 10 aug 10:00 har ändrats.\n\nSe schemat i Rastra Schema.',
         },
       });
     });
@@ -1609,6 +1609,9 @@ describe('CalendarLessonsService', () => {
           data: { roomId: ROOM_ID, roomChangedFromId: null, note: 'Projector broken' },
         }),
       );
+      // The row changed, so the screens are told; no room changed, so nobody is sent a notice of one.
+      expect(realtime.notifyLessonChanged).toHaveBeenCalledWith(tx, LESSON_ID);
+      expect(notifications.notifyUsers).not.toHaveBeenCalled();
     });
 
     it('clears the room without running any availability checks', async () => {

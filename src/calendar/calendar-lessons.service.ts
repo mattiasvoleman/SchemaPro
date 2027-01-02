@@ -910,11 +910,14 @@ export class CalendarLessonsService {
     });
 
     if (options.broadcastLesson !== false) await this.realtime.notifyLessonChanged(tx, id);
-    await this.notifyLessonAudience(tx, lesson, {
-      type: 'LESSON_ROOM_CHANGED',
-      teacherIds: lesson.teachers.map((t) => t.teacherId),
-      actorId: options.actorId,
-    });
+    // A note written on a lesson that stays where it is says nothing about the room.
+    if (lesson.roomId !== dto.roomId) {
+      await this.notifyLessonAudience(tx, lesson, {
+        type: 'LESSON_ROOM_CHANGED',
+        teacherIds: lesson.teachers.map((t) => t.teacherId),
+        actorId: options.actorId,
+      });
+    }
     this.logger.log(`Lesson room changed [lesson=${id}]`);
     const board = boardOf(lesson);
     return { updated, announce: () => this.boardChanged(board) };

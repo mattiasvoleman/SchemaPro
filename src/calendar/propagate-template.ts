@@ -877,6 +877,8 @@ export async function propagateTemplateChange(
   let writes: RowWrite[] = [];
   // The rows moved for their date that the change leaves on their days and still writes: a room, a closure, a teacher (movedRowUnder).
   let stays: StayWrite[] = [];
+  // A4b: rows that stay, already in the room the lesson takes now. Not written for their room, and not a new room any more.
+  const ordinary: string[] = [];
   // 'publish': the teacher assignments the rows are to lose and to get, and, with `teachersOnly`, the rows that lose or get any.
   let teachers: TeacherWrites = { rewrite: [], create: [] };
   let taught: string[] = [];
@@ -951,6 +953,7 @@ export async function propagateTemplateChange(
     }
     if (verdict?.kind === 'STAYS') {
       const row = calendarLesson as PublishRow & MarkedRow;
+      if (verdict.roomId === after.roomId && after.roomId !== (before.roomId ?? null)) ordinary.push(row.id);
       const newRoom = verdict.roomId !== (row.roomId ?? null);
       const newOriginRoom = verdict.movedFromRoomId !== (row.movedFromRoomId ?? null);
       let closure: 'teacher' | 'room' | null = null;
@@ -1052,7 +1055,7 @@ export async function propagateTemplateChange(
   let gone = new Set<string>();
   if (!ahead) {
     const retaught = !publishing && coChanged ? futureLessons.map((row) => row.id) : taught;
-    const touched = [...new Set([...writes.map((row) => row.id), ...stays.map((row) => row.id), ...stale, ...retaught])];
+    const touched = [...new Set([...writes.map((row) => row.id), ...stays.map((row) => row.id), ...ordinary, ...stale, ...retaught])];
     const held = touched.length > 0 ? await holdLessonRows(tx, touched) : new Set<string>();
     if (held.size < touched.length) {
       gone = new Set(touched.filter((id) => !held.has(id)));
@@ -1125,6 +1128,12 @@ export async function propagateTemplateChange(
     await writeRows(tx, writes, publishing ? { kind: 'publish', roomId: after.roomId, kept: keptTeachersJson(after) } : { kind: 'update', roomId: after.roomId, keepRooms: options.onlyDrift === true });
   }
   if (stays.length > 0) await writeStayed(tx, stays, after.roomId, publishing ? keptTeachersJson(after) : null);
+  if (ordinary.length > 0) {
+    await tx.$executeRaw(Prisma.sql`
+      UPDATE "CalendarLessons" SET "roomChangedFromId" = NULL, "updatedAt" = ${new Date().toISOString()}::timestamptz
+       WHERE "id" = ANY(${ordinary}::uuid[]) AND "roomChangedFromId" IS NOT NULL AND "roomId" = ${after.roomId}::uuid
+    `);
+  }
   let leftOpen = 0;
   if (publishing) {
     if (options.teacherWrites) appendWrites(options.teacherWrites, teachers);

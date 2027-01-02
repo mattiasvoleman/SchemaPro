@@ -328,6 +328,21 @@ describe('planMoves: where the rows of a lesson that was moved go', () => {
     expect(plan.writes.map((write) => write.roomId)).toEqual(written ? ['room-2'] : []);
   });
 
+  it('writes a moved row that stays in the room it was given for the day, where that is the restored lesson’s: the mark is taken off', () => {
+    const row = monday('r1', '2026-11-11', {
+      startsAt: new Date('2026-11-11T09:00:00Z'),
+      endsAt: new Date('2026-11-11T10:00:00Z'),
+      roomId: 'room-2',
+      movedFromDate: new Date('2026-11-09T00:00:00Z'),
+      movedFromStartsAt: new Date('2026-11-09T07:00:00Z'),
+      movedFromEndsAt: new Date('2026-11-09T08:00:00Z'),
+      movedFromRoomId: 'room-3',
+      roomChangedFromId: 'room-3',
+    });
+    const plan = planMoves([row], moved({}, { roomId: 'room-2' }), STOCKHOLM, NOW);
+    expect(plan.writes).toEqual([expect.objectContaining({ id: 'r1', roomId: 'room-2', staysMoved: true, movedFromRoomId: 'room-3' })]);
+  });
+
   describe('NO TWIN: a row that changes day is not carried beside a row of the lesson that stays (propagateTemplateChange does the same)', () => {
     const thursday = (id: string, date: string) => monday(id, date, { startsAt: new Date(`${date}T14:00:00Z`), endsAt: new Date(`${date}T15:00:00Z`) });
     // The lesson is restored from Thursday to Wednesday: Thursday 12 November lands on Wednesday 11 November, and so does Thursday 19 on the 18th.
