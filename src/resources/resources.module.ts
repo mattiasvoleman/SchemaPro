@@ -30,6 +30,7 @@ import { LunchSittingsService } from './lunch-sittings.service';
 import { FrameTimesService } from './frame-times.service';
 import { SchoolBreaksController } from './school-breaks.controller';
 import { SchoolBreaksService } from './school-breaks.service';
+import { CalendarModule } from '../calendar/calendar.module';
 import { TeacherWorkRulesController } from './teacher-work-rules.controller';
 import { TeacherWorkRulesService } from './teacher-work-rules.service';
 import { NationalTimplansController } from './national-timplans.controller';
@@ -53,6 +54,8 @@ import { NationalTimplansService } from './national-timplans.service';
  * Nothing in this module writes those tables — nothing in the API role can.
  */
 @Module({
+  // A lov taken back puts lessons back with the materialiser (school-break-opening.ts).
+  imports: [CalendarModule],
   controllers: [
     RoomTypesController,
     RoomPreferencesController,

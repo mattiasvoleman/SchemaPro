@@ -989,10 +989,12 @@
     <em>Ligger inom</em> (annandag påsk inom påsklovet), <em>Utanför läsåret</em>
     eller <em>Bara helg</em>. Lov som skolan har men filen saknar tas aldrig bort.
     Under tabellen står hur många publicerade lektioner som tas bort ur
-    kalendern när lovet sparas, räknat av servern innan något skrivs, och extra
-    och ditflyttade lektioner bland dem räknas upp. Extra lektioner kommer inte
-    tillbaka. En lektion som flyttats dit läggs tillbaka på sin egen dag när
-    veckan publiceras igen.
+    kalendern när lovet sparas, räknat av servern innan något skrivs, och extra,
+    ditflyttade och loggade lektioner bland dem räknas upp. Extra lektioner
+    kommer inte tillbaka. En lektion som flyttats dit läggs tillbaka på sin egen
+    dag när veckan publiceras igen. När en rad flyttar ett lov kan du välja att
+    lägga tillbaka lektionerna på de dagar som öppnas, och att skicka ett besked
+    till dem det gäller. Båda rutorna är ibockade.
   </p>
   <h4>Vad ett lov tar bort ur kalendern</h4>
   <p>
@@ -1016,13 +1018,39 @@
       kvar.</li>
   </ul>
   <p>
+    Innan du sparar ett lov för hand, och innan du tar bort ett, visar sidan vad
+    det gör med kalendern: hur många lektioner som tas bort, vilka av dem som har
+    vikarie, flyttade elever eller lektionslogg, eller var extra eller
+    ditflyttade, vad som står kvar och hur många lektioner som kan läggas
+    tillbaka. Servern räknar på samma sätt som sparningen gör, och ingenting
+    skrivs förrän du bekräftar.
+  </p>
+  <p>
     En inbokad vikarie, också för en rastvakt, får besked om att passet är
     avbokat. En vikariefråga till kollegor som inte längre har någon lektion
-    stängs, och de som inte hade svarat får veta att den inte behövs. Klassernas
-    elever och vårdnadshavare och lektionernas lärare får inget besked. Att
-    korta ned eller ta bort ett lov ger inte tillbaka något. Pågår en
-    publicering när lovet sparas väntar sparningen på den, och hinner den inte
-    får du försöka igen.
+    stängs, och de som inte hade svarat får veta att den inte behövs.
+  </p>
+  <h4>Lägga tillbaka lektionerna</h4>
+  <p>
+    Tar du bort, flyttar eller kortar ett lov öppnas dagar. Rutan
+    <span class="ui">Lägg tillbaka lektionerna på de dagar som öppnas</span> är
+    ibockad, och då fylls dagarna i samma tryck: i Utkast ur det publicerade
+    schemat, i Direkt ur grundschemat, som
+    <span class="ui">Fyll på publicerat schema</span> gör. Det gäller klasser som
+    lovet stängde dagen för, dagar från och med i morgon och dagar som redan har
+    publicerats. Pågår en överlämning mellan två lärare fylls inget i för det
+    läsåret, och sidan säger det. Är läraren eller salen upptagen, eller gäller en
+    avbokning, läggs lektionen tillbaka som inställd. Extra och ditflyttade
+    lektioner, vikarier och lektionsloggar kommer inte tillbaka.
+  </p>
+  <h4>Besked</h4>
+  <p>
+    Rutan för besked är ibockad. Elever, vårdnadshavare och lärare för de
+    lektioner som togs bort eller lades tillbaka får då ett besked var, hur mycket
+    som än ändrades: vilket lov det gäller och mellan vilka dagar. Den som sparar
+    får inget, och en dag utan publicerat schema ger inget besked. Pågår en
+    publicering när lovet sparas väntar sparningen på den, och hinner den inte får
+    du försöka igen.
   </p>
 
   <h3 id="s32"><span class="num">3.2</span>Ämnen</h3>

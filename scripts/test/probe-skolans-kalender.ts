@@ -26,10 +26,20 @@
  *   (ki) AN EXPEDITION AND A LÄSARE are refused, and nothing is taken;
  *   (kj) A PUBLICATION AT THE SAME TIME LEAVES NO LESSON ON THE DAY, whichever of the two goes first: the lov waits
  *        for a publication that has the lock, and a publication waits for the lov and then reads it.
- *   (kk) A RECIPIENT'S ROW SOMEBODY ELSE HOLDS costs five seconds and not the transaction: the write answers 409
- *        WRITE_CONFLICT with nothing saved and nothing taken;
+ *   (kk) A LESSON SOMEBODY ELSE HOLDS costs five seconds and not the transaction: the write answers 409
+ *        WRITE_CONFLICT with nothing saved and nothing taken. A VIKARIE'S ROW SOMEBODY HOLDS costs the notices alone;
  *   (kl) A REGISTER SAVED WHILE THE LOV TAKES THE LESSON is waited for and then refuses the write (409
  *        WRITE_CONFLICT): the register is never deleted with its lesson.
+ *   (km) A LOV TAKEN BACK FILLS ITS DAYS AGAIN, AND EACH PERSON IS TOLD ONCE: the pupil, the guardian and the teacher
+ *        get one notice for the closing and one for the opening; the preview counts what the removal then does, and
+ *        writes nothing; the fill is logged as a refill;
+ *   (kn) NARROWED, MOVED OR ASKED NOT TO: a narrowed lov fills the day it let go and no other; fill=false and
+ *        notify=false leave the day empty and tell nobody;
+ *   (ko) A DAY THAT HAS BEGUN, A DAY NOTHING WAS PUBLISHED FOR AND A RUNNING HANDOVER are left, each said;
+ *   (kp) A RECIPIENT'S ROW THAT SOMEBODY HOLDS costs the notices, not the save;
+ *   (kq) IN UTKAST the days are filled from what is published, never from the draft;
+ *   (kr) A RASTVAKTSPASS DECIDED WHILE A LOV IS SAVED waits for it and is read with it: no decision is left on the closed day;
+ *   (ks) A COLLEAGUE'S YES WHILE A LOV EMPTIES THE QUESTION waits for it and is told the question has ended.
  */
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
@@ -38,6 +48,9 @@ import { Client } from 'pg';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { CalendarService } from '../../src/calendar/calendar.service';
+import { CoverRequestsService } from '../../src/cover/cover-requests.service';
+import { CoverService } from '../../src/cover/cover.service';
+import { SupervisionCoverService } from '../../src/cover/supervision-cover.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { createPgAdapter } from '../../src/database/pool-config';
 import { PrismaService } from '../../src/database/prisma.service';
@@ -250,11 +263,16 @@ async function checks(owner: PrismaClient, api: PrismaService, slug: string): Pr
     while (new Date(`${iso}T12:00:00Z`).getUTCDay() !== 1) iso = day(iso, 1);
     return iso;
   };
+  const profiles = new Map<string, AuthenticatedUser>();
   const profileAdmin = async (adminProfile: 'FULL' | 'REKTOR' | 'SCHEMALAGGARE' | 'EXPEDITION' | 'LASARE'): Promise<AuthenticatedUser> => {
+    const known = profiles.get(adminProfile);
+    if (known) return known;
     const row = await owner.user.create({
       data: { schoolId: s, authId: randomUUID(), role: 'SCHOOL_ADMIN', adminProfile, firstName: adminProfile, lastName: 'Probe', email: `${adminProfile.toLowerCase()}-p@${slug}.test` },
     });
-    return { authId: row.authId, role: Role.SCHOOL_ADMIN, userId: row.id, schoolId: s, adminProfile };
+    const made: AuthenticatedUser = { authId: row.authId, role: Role.SCHOOL_ADMIN, userId: row.id, schoolId: s, adminProfile };
+    profiles.set(adminProfile, made);
+    return made;
   };
   const [absent, substitute, colleague] = [await person('TEACHER', 'franvarande'), await person('TEACHER', 'vikarie'), await person('TEACHER', 'kollega')];
   const area = await owner.supervisionArea.create({ data: { schoolId: s, name: 'Gården' } });
@@ -263,7 +281,7 @@ async function checks(owner: PrismaClient, api: PrismaService, slug: string): Pr
   });
 
   /** A day with everything a lov takes: two lessons (one covered, one asked about), lunch, rast and a decided pass. */
-  const furnish = async (iso: string) => {
+  const furnish = async (iso: string, sender?: string) => {
     const absence = await owner.teacherAbsence.create({ data: { schoolId: s, userId: absent.id, startsAt: await local(iso, '00:00'), endsAt: await local(iso, '23:59') } });
     const covered = await lesson(g7.id, iso);
     const asked = await lesson(g7.id, iso);
@@ -271,7 +289,7 @@ async function checks(owner: PrismaClient, api: PrismaService, slug: string): Pr
     await owner.teacherAbsenceCover.create({
       data: { schoolId: s, absenceId: absence.id, calendarLessonId: covered.id, absentTeacherId: absent.id, decision: 'SUBSTITUTE', substituteId: substitute.id, removedTeachers: [{ teacherId: absent.id, role: 'LEAD' }] },
     });
-    const question = await owner.coverRequest.create({ data: { schoolId: s, expiresAt: new Date(Date.now() + 86_400_000) } });
+    const question = await owner.coverRequest.create({ data: { schoolId: s, expiresAt: new Date(Date.now() + 86_400_000), ...(sender ? { requestedByUserId: sender } : {}) } });
     await owner.coverRequestLesson.create({ data: { schoolId: s, requestId: question.id, absenceId: absence.id, calendarLessonId: asked.id } });
     await owner.coverRequestRecipient.create({ data: { schoolId: s, requestId: question.id, userId: colleague.id } });
     const meal = { schoolId: s, studentGroupId: g7.id, date: new Date(`${iso}T00:00:00Z`), startsAt: await local(iso, '11:00'), endsAt: await local(iso, '11:30') };
@@ -415,12 +433,12 @@ async function checks(owner: PrismaClient, api: PrismaService, slug: string): Pr
     return { status: (error as { getStatus?: () => number }).getStatus?.(), code: answer?.code, message: error instanceof Error ? error.message : String(error) };
   };
 
-  await check('(kk) a recipient’s locked row costs five seconds: 409 WRITE_CONFLICT, and nothing saved or taken', async () => {
-    const iso = monday(120);
-    await furnish(iso);
+  await check('(kk) a lesson somebody holds costs five seconds and saves nothing; a vikarie’s locked row costs the notices and not the save', async () => {
+    const iso = monday(183);
+    const { lessonIds } = await furnish(iso);
     const lovBefore = await breakCount();
     await ownerTransaction(async (client) => {
-      await client.query('SELECT 1 FROM "Users" WHERE "id" = $1 FOR UPDATE', [substitute.id]);
+      await client.query('SELECT 1 FROM "CalendarLessons" WHERE "id" = $1 FOR UPDATE', [lessonIds[0]]);
       const started = Date.now();
       const refused = await telling.applyCalendar({ academicYearId: year.id, breaks: [{ name: 'Låst', startDate: iso, endDate: iso }] }, asAdmin).then(
         () => assert.fail('the write went through'),
@@ -432,29 +450,311 @@ async function checks(owner: PrismaClient, api: PrismaService, slug: string): Pr
     });
     assert.equal(await breakCount(), lovBefore);
     assert.deepEqual(await held(iso), { lessons: 2, lunches: 1, rasts: 1, passes: 1 });
+
+    await owner.notification.deleteMany({ where: { schoolId: s } });
+    await ownerTransaction(async (client) => {
+      await client.query('SELECT 1 FROM "Users" WHERE "id" = $1 FOR UPDATE', [substitute.id]);
+      const saved = await telling.applyCalendar({ academicYearId: year.id, breaks: [{ name: 'Låst vikarie', startDate: iso, endDate: iso }] }, asAdmin);
+      assert.deepEqual([saved.removedCalendarLessons, saved.notificationsFailed], [2, true]);
+    });
+    assert.deepEqual(await held(iso), { lessons: 0, lunches: 0, rasts: 0, passes: 0 });
+    assert.equal(await owner.notification.count({ where: { userId: substitute.id } }), 0);
   });
 
-  await check('(kl) a register saved while the lov takes the lesson refuses the write and keeps the register', async () => {
-    const iso = monday(130);
-    const marked = await lesson(g7.id, iso);
-    const pupil = await owner.user.create({
-      data: { schoolId: s, authId: randomUUID(), role: 'STUDENT', firstName: 'Elev', lastName: 'Probe', email: `elev-${slug}@probe.test`, studentGroupId: g7.id },
+  await check('(kl) a register saved while the lov takes the lesson refuses the write and keeps the register, under each profile’s row rules', async () => {
+    for (const [at, adminProfile] of (['FULL', 'REKTOR', 'SCHEMALAGGARE'] as const).entries()) {
+      const caller = await profileAdmin(adminProfile);
+      // A Monday of its own for each: FOR UPDATE leaves out, without a word, a row the policies keep from the caller.
+      const iso = day(monday(190), at);
+      const marked = await lesson(g7.id, iso);
+      const pupil = await owner.user.create({
+        data: { schoolId: s, authId: randomUUID(), role: 'STUDENT', firstName: 'Elev', lastName: 'Probe', email: `elev-${at}-${slug}@probe.test`, studentGroupId: g7.id },
+      });
+      let saving: Promise<ReturnType<typeof conflict> | 'saved'> | undefined;
+      await ownerTransaction(async (client) => {
+        await client.query(
+          `INSERT INTO "AttendanceRecords" ("id", "schoolId", "calendarLessonId", "studentId", "status", "recordedById", "recordedAt", "updatedAt") VALUES (gen_random_uuid(), $1, $2, $3, 'PRESENT', $4, now(), now())`,
+          [s, marked.id, pupil.id, teacher.id],
+        );
+        saving = service.applyCalendar({ academicYearId: year.id, breaks: [{ name: `Närvaro ${adminProfile}`, startDate: iso, endDate: iso }] }, caller).then(() => 'saved' as const, conflict);
+        await waiting(client, 'transactionid');
+        await client.query('COMMIT');
+      });
+      const answer = await saving!;
+      assert.notEqual(answer, 'saved');
+      assert.deepEqual([(answer as ReturnType<typeof conflict>).status, (answer as ReturnType<typeof conflict>).code], [409, 'WRITE_CONFLICT'], (answer as ReturnType<typeof conflict>).message);
+      assert.equal(await owner.attendanceRecord.count({ where: { calendarLessonId: marked.id } }), 1);
+      assert.equal(await owner.calendarLesson.count({ where: { id: marked.id } }), 1);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // A lov taken back: what it opens is filled in again, and each person is told once.
+  // ---------------------------------------------------------------------------
+
+  const filling = new SchoolBreaksService(api, notices, new CalendarService(api));
+  const family = async (role: 'STUDENT' | 'GUARDIAN', key: string, studentGroupId?: string) =>
+    owner.user.create({ data: { schoolId: s, authId: randomUUID(), role, firstName: key, lastName: 'Probe', email: `${key}@${slug}.test`, ...(studentGroupId ? { studentGroupId } : {}) } });
+  const pupil = await family('STUDENT', 'elev', g9.id);
+  const guardian = await family('GUARDIAN', 'vardnadshavare');
+  await owner.guardianStudent.create({ data: { schoolId: s, guardianId: guardian.id, studentId: pupil.id } });
+  await owner.masterLesson.updateMany({ where: { schoolId: s }, data: { teacherId: teacher.id } });
+  await owner.schoolBreak.deleteMany({ where: { schoolId: s } });
+
+  const notes = async (userId: string) =>
+    (await owner.notification.findMany({ where: { userId, type: 'SCHEDULE_CHANGED' }, orderBy: { createdAt: 'asc' }, select: { meta: true } })).map((row) => row.meta as Record<string, unknown>);
+  const three = [pupil.id, guardian.id, teacher.id];
+  const publishWeek = (from: string) => publications.legacyPublish({ academicYearId: year.id, fromDate: from, toDate: day(from, 4) }, asAdmin);
+  const lovOn = async (name: string, from: string, to: string) =>
+    (await filling.applyCalendar({ academicYearId: year.id, breaks: [{ name, startDate: from, endDate: to }] }, asAdmin)).items[0]!.id!;
+
+  await check('(km) a lov taken back fills its days again, and the pupil, the guardian and the teacher are told once for each save', async () => {
+    const mon = monday(130);
+    const tue = day(mon, 1);
+    await publishWeek(mon);
+    await owner.notification.deleteMany({ where: { schoolId: s } });
+
+    const saved = await filling.applyCalendar({ academicYearId: year.id, breaks: [{ name: 'Sportlov', startDate: mon, endDate: tue }] }, asAdmin);
+    assert.deepEqual([saved.removedCalendarLessons, saved.restoredLessons, saved.notified, saved.notificationsFailed], [2, 0, 3, false]);
+    for (const userId of three) {
+      assert.deepEqual(await notes(userId), [{ change: 'LOV', subjectName: 'Sportlov', date: mon, closedFrom: mon, closedTo: tue }]);
+    }
+    const lovId = saved.items[0]!.id!;
+
+    const rowsBefore = await owner.timetablePublication.count({ where: { schoolId: s } });
+    const preview = await filling.preview({ academicYearId: year.id, breaks: [], removeIds: [lovId] }, asAdmin);
+    assert.deepEqual([preview.restoredLessons, preview.removedCalendarLessons, preview.notified, preview.notRestored], [2, 0, 3, []]);
+    assert.deepEqual([await onDay(mon), await onDay(tue), await breakCount()], [0, 0, 1], 'the preview wrote nothing');
+    assert.equal(await owner.timetablePublication.count({ where: { schoolId: s } }), rowsBefore);
+    assert.equal(await owner.notification.count({ where: { schoolId: s, type: 'SCHEDULE_CHANGED' } }), 3);
+
+    const removed = await filling.remove(lovId, asAdmin);
+    assert.deepEqual([removed.restoredLessons, removed.removedCalendarLessons, removed.notified, removed.notificationsFailed], [2, 0, 3, false]);
+    assert.deepEqual([await onDay(mon), await onDay(tue)], [1, 1]);
+    for (const userId of three) {
+      const own = await notes(userId);
+      assert.equal(own.length, 2);
+      assert.deepEqual(own[1], { change: 'LOV', subjectName: 'Sportlov', date: mon, openedFrom: mon, openedTo: tue });
+    }
+    const refill = await owner.timetablePublication.findFirstOrThrow({ where: { schoolId: s, kind: 'REFILL' }, orderBy: { publishedAt: 'desc' } });
+    assert.deepEqual([refill.publishMode, refill.created, refill.validFrom.toISOString().slice(0, 10), refill.validTo.toISOString().slice(0, 10)], ['DIRECT', 2, mon, tue]);
+  });
+
+  await check('(kn) a narrowed lov fills the day it let go and no other, and fill=false and notify=false do neither', async () => {
+    // Two classes on one day: a lov for the whole school narrowed to åk 9 lets go of åk 7 only, with its lunch.
+    const both = monday(140);
+    const seven = await owner.masterLesson.create({
+      data: { schoolId: s, academicYearId: year.id, subjectId: subject.id, studentGroupId: g7.id, teacherId: colleague.id, dayOfWeek: 1, startTime: new Date('1970-01-01T09:00:00Z'), endTime: new Date('1970-01-01T09:45:00Z') },
     });
-    let saving: Promise<ReturnType<typeof conflict> | 'saved'> | undefined;
-    await ownerTransaction(async (client) => {
-      await client.query(
-        `INSERT INTO "AttendanceRecords" ("id", "schoolId", "calendarLessonId", "studentId", "status", "recordedById", "recordedAt", "updatedAt") VALUES (gen_random_uuid(), $1, $2, $3, 'PRESENT', $4, now(), now())`,
-        [s, marked.id, pupil.id, teacher.id],
-      );
-      saving = service.applyCalendar({ academicYearId: year.id, breaks: [{ name: 'Närvaro', startDate: iso, endDate: iso }] }, asAdmin).then(() => 'saved' as const, conflict);
-      await waiting(client, 'transactionid');
-      await client.query('COMMIT');
+    const sitting = (studentGroupId: string) => ({ schoolId: s, academicYearId: year.id, studentGroupId, dayOfWeek: 1, startTime: new Date('1970-01-01T11:00:00Z'), endTime: new Date('1970-01-01T11:30:00Z') });
+    await owner.lunchSitting.createMany({ data: [sitting(g7.id), sitting(g9.id)] });
+    const rast = await owner.rast.create({ data: { schoolId: s, name: 'Förmiddagsrast', minGradeLevel: 7, maxGradeLevel: 9, dayOfWeek: 1, startTime: new Date('1970-01-01T10:00:00Z'), endTime: new Date('1970-01-01T10:20:00Z') } });
+    await publishWeek(both);
+    const mondayOf = (studentGroupId: string) => ({ schoolId: s, studentGroupId, date: new Date(`${both}T00:00:00Z`) });
+    const of = async (studentGroupId: string) => {
+      const where = mondayOf(studentGroupId);
+      return [await owner.calendarLesson.count({ where }), await owner.calendarLunch.count({ where }), await owner.calendarRast.count({ where })];
+    };
+    assert.deepEqual([await of(g7.id), await of(g9.id)], [[1, 1, 1], [1, 1, 1]]);
+    const whole = await lovOn('Hela skolan', both, both);
+    assert.deepEqual([await of(g7.id), await of(g9.id)], [[0, 0, 0], [0, 0, 0]]);
+    const toNine = await filling.update(whole, { minGradeLevel: 9, maxGradeLevel: 9 }, asAdmin);
+    assert.deepEqual([toNine.restoredLessons, toNine.notRestored], [1, []]);
+    assert.deepEqual([await of(g7.id), await of(g9.id)], [[1, 1, 1], [0, 0, 0]]);
+    await filling.remove(whole, asAdmin, { fill: false, notify: false });
+    // A class whose day was never closed is left alone, its lesson, meal and rast: what it has stays when a lov of åk 7 goes,
+    await publishWeek(both);
+    const sevenOnly = async () =>
+      (await filling.applyCalendar({ academicYearId: year.id, breaks: [{ name: 'Åk 7', startDate: both, endDate: both, minGradeLevel: 7, maxGradeLevel: 7 }] }, asAdmin)).items[0]!.id!;
+    assert.equal((await filling.remove(await sevenOnly(), asAdmin)).restoredLessons, 1);
+    assert.deepEqual([await of(g7.id), await of(g9.id)], [[1, 1, 1], [1, 1, 1]]);
+    // and what it has not got stays away.
+    const again7 = await sevenOnly();
+    await owner.calendarLesson.deleteMany({ where: mondayOf(g9.id) });
+    await owner.calendarLunch.deleteMany({ where: mondayOf(g9.id) });
+    await owner.calendarRast.deleteMany({ where: mondayOf(g9.id) });
+    const sevenBack = await filling.remove(again7, asAdmin);
+    assert.deepEqual([sevenBack.restoredLessons, await of(g7.id), await of(g9.id)], [1, [1, 1, 1], [0, 0, 0]]);
+    await owner.masterLesson.delete({ where: { id: seven.id } });
+    await owner.lunchSitting.deleteMany({ where: { schoolId: s } });
+    await owner.rast.delete({ where: { id: rast.id } });
+
+    const mon = monday(176);
+    const tue = day(mon, 1);
+    await publishWeek(mon);
+    const lovId = await lovOn('Lov', mon, tue);
+    const narrowed = await filling.update(lovId, { startDate: tue }, asAdmin);
+    assert.deepEqual([narrowed.restoredLessons, narrowed.removedCalendarLessons], [1, 0]);
+    assert.deepEqual([await onDay(mon), await onDay(tue)], [1, 0]);
+
+    await owner.notification.deleteMany({ where: { schoolId: s } });
+    const untold = await filling.remove(lovId, asAdmin, { notify: false });
+    assert.deepEqual([untold.restoredLessons, untold.notified], [1, 0]);
+    assert.deepEqual([await onDay(tue), await owner.notification.count({ where: { schoolId: s } })], [1, 0]);
+
+    const again = await lovOn('Igen', tue, tue);
+    await owner.notification.deleteMany({ where: { schoolId: s } });
+    const empty = await filling.remove(again, asAdmin, { fill: false });
+    assert.deepEqual([empty.restoredLessons, empty.notified, empty.notRestored], [0, 0, []]);
+    assert.deepEqual([await onDay(tue), await owner.notification.count({ where: { schoolId: s } })], [0, 0]);
+  });
+
+  await check('(ko) a day that has begun, one nothing was published for and a running handover are left, each said', async () => {
+    const begun = await lovOn('I dag', D, D);
+    const first = await filling.remove(begun, asAdmin);
+    assert.deepEqual(first.notRestored, [{ reason: 'BEGUN', from: D, to: D }]);
+
+    const unpublished = monday(160);
+    // A publication that was refused published nothing, whatever days it asked for.
+    await owner.timetablePublication.create({
+      data: { schoolId: s, academicYearId: year.id, kind: 'PUBLISH', outcome: 'REFUSED', publishMode: 'DIRECT', validFrom: new Date(`${unpublished}T00:00:00Z`), validTo: new Date(`${day(unpublished, 4)}T00:00:00Z`) },
     });
-    const answer = await saving!;
-    assert.notEqual(answer, 'saved');
-    assert.deepEqual([(answer as ReturnType<typeof conflict>).status, (answer as ReturnType<typeof conflict>).code], [409, 'WRITE_CONFLICT'], (answer as ReturnType<typeof conflict>).message);
-    assert.equal(await owner.attendanceRecord.count({ where: { calendarLessonId: marked.id } }), 1);
-    assert.equal(await owner.calendarLesson.count({ where: { id: marked.id } }), 1);
+    const never = await lovOn('Opublicerad', unpublished, unpublished);
+    const second = await filling.remove(never, asAdmin);
+    assert.deepEqual([second.restoredLessons, second.notRestored], [0, [{ reason: 'NOT_PUBLISHED', from: unpublished, to: unpublished }]]);
+    assert.equal(await onDay(unpublished), 0);
+
+    const mon = monday(147);
+    await publishWeek(mon);
+    const lovId = await lovOn('Under överlämning', mon, mon);
+    const handover = await owner.teacherHandover.create({
+      data: { schoolId: s, academicYearId: year.id, fromTeacherId: teacher.id, toTeacherId: colleague.id, fromDate: new Date(`${mon}T00:00:00Z`), status: 'RUNNING' },
+    });
+    try {
+      const third = await filling.remove(lovId, asAdmin);
+      assert.deepEqual([third.restoredLessons, third.notRestored], [0, [{ reason: 'HANDOVER_DIRECT', from: mon, to: mon }]]);
+      assert.equal(await onDay(mon), 0);
+    } finally {
+      await owner.teacherHandover.delete({ where: { id: handover.id } });
+    }
+  });
+
+  await check('(kp) a recipient’s row that somebody holds costs the notices, not the save', async () => {
+    const mon = monday(154);
+    await publishWeek(mon);
+    await owner.notification.deleteMany({ where: { schoolId: s } });
+    const holder = new Client({ connectionString: requiredEnv('PROBE_OWNER_URL') });
+    await holder.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT 1 FROM "Users" WHERE "id" = $1 FOR UPDATE', [pupil.id]);
+      const saved = await filling.applyCalendar({ academicYearId: year.id, breaks: [{ name: 'Låst', startDate: mon, endDate: mon }] }, asAdmin);
+      assert.deepEqual([saved.removedCalendarLessons, saved.notificationsFailed], [1, true]);
+      assert.equal(await onDay(mon), 0);
+      assert.equal(await owner.notification.count({ where: { schoolId: s, type: 'SCHEDULE_CHANGED' } }), 0);
+    } finally {
+      await holder.query('ROLLBACK').catch(() => undefined);
+      await holder.end();
+    }
+    assert.equal(await owner.schoolBreak.count({ where: { schoolId: s, name: 'Låst' } }), 1, 'the save stands');
+  });
+
+  await check('(ku) in Direkt the fill’s own log row publishes nothing: a week no publication reaches stays empty', async () => {
+    const first = monday(56);
+    const second = day(first, 7);
+    const fourth = day(first, 21);
+    await publishWeek(first);
+    await publishWeek(fourth);
+    const whole = await lovOn('Fyra veckor', first, day(fourth, 4));
+    const studyDay = await lovOn('Studiedag', second, second);
+    const removed = await filling.remove(whole, asAdmin, { notify: false });
+    assert.deepEqual([await onDay(first), await onDay(second), await onDay(fourth)], [1, 0, 1]);
+    assert.deepEqual([...new Set(removed.notRestored.map((left) => left.reason))], ['NOT_PUBLISHED']);
+    // The row of that fill runs from the first day laid to the last, over the weeks between.
+    const again = await filling.remove(studyDay, asAdmin, { notify: false });
+    assert.deepEqual([again.restoredLessons, again.notRestored], [0, [{ reason: 'NOT_PUBLISHED', from: second, to: second }]]);
+    assert.equal(await onDay(second), 0);
+  });
+
+  await check('(kv) an avbokning on a day between the opened ones is not applied again', async () => {
+    const mon = monday(104);
+    const tue = day(mon, 1);
+    const thu = day(mon, 3);
+    await publishWeek(mon);
+    const opens = [await lovOn('Måndag', mon, mon), await lovOn('Torsdag', thu, thu)];
+    // On Tuesday, and holding nothing: the lesson there stands for one moved in after the avbokning was made.
+    const batch = await owner.cancellationBatch.create({
+      data: { schoolId: s, academicYearId: year.id, name: 'Prao', cause: 'EVENT', fromDate: new Date(`${tue}T00:00:00Z`), toDate: new Date(`${tue}T00:00:00Z`), scope: 'SCHOOL' },
+    });
+    // One save moves both to the weekend, and so opens Monday and Thursday with Tuesday between them.
+    const weekend = [day(mon, 5), day(mon, 6)];
+    const moved = await filling.applyCalendar(
+      { academicYearId: year.id, breaks: opens.map((id, at) => ({ id, name: at === 0 ? 'Måndag' : 'Torsdag', startDate: weekend[at]!, endDate: weekend[at]! })) },
+      asAdmin,
+    );
+    assert.equal(moved.restoredLessons, 1);
+    const standing = await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s, studentGroupId: g9.id, date: new Date(`${tue}T00:00:00Z`) } });
+    assert.equal(standing.status, 'SCHEDULED');
+    await owner.cancellationBatch.delete({ where: { id: batch.id } });
+    await owner.schoolBreak.deleteMany({ where: { id: { in: opens } } });
+  });
+
+  await check('(kw) a saved calendar with fill=false moves a lov and fills nothing', async () => {
+    const mon = monday(63);
+    await publishWeek(mon);
+    const id = await lovOn('Flyttas', mon, mon);
+    const saturday = day(mon, 5);
+    const moved = await filling.applyCalendar({ academicYearId: year.id, breaks: [{ id, name: 'Flyttas', startDate: saturday, endDate: saturday }], fill: false }, asAdmin);
+    assert.deepEqual([moved.updated, moved.restoredLessons, moved.notRestored, await onDay(mon)], [1, 0, [], 0]);
+    await owner.schoolBreak.delete({ where: { id } });
+  });
+
+  await check('(kq) in Utkast the days are filled from what is published, never from the draft', async () => {
+    await owner.publicationSettings.upsert({ where: { schoolId: s }, create: { schoolId: s, publishMode: 'DRAFT' }, update: { publishMode: 'DRAFT' } });
+    const mon = monday(168);
+    await publications.publish({ academicYearId: year.id, validFrom: mon, validTo: day(mon, 4), acknowledgeWarnings: true }, asAdmin);
+    // A lesson the draft has and no publication: on Wednesday, which the published grundschema leaves free.
+    await owner.masterLesson.create({
+      data: { schoolId: s, academicYearId: year.id, subjectId: subject.id, studentGroupId: g9.id, dayOfWeek: 3, startTime: new Date('1970-01-01T13:00:00Z'), endTime: new Date('1970-01-01T13:45:00Z') },
+    });
+    const lovId = await lovOn('Utkastlov', mon, day(mon, 2));
+    const removed = await filling.remove(lovId, asAdmin);
+    assert.deepEqual([removed.restoredLessons, removed.notRestored], [2, []]);
+    assert.deepEqual([await onDay(mon), await onDay(day(mon, 1)), await onDay(day(mon, 2))], [1, 1, 0]);
+    const refill = await owner.timetablePublication.findFirstOrThrow({ where: { schoolId: s, kind: 'REFILL' }, orderBy: { publishedAt: 'desc' } });
+    assert.equal(refill.publishMode, 'DRAFT');
+  });
+
+  // ---------------------------------------------------------------------------
+  // What waits for a lov reads it.
+  // ---------------------------------------------------------------------------
+
+  const covers = new CoverService(api, { notifyCoverBoardChanged: () => undefined, notifyLessonsChanged: () => undefined, notifyCalendarChanged: () => undefined } as never, notices, {} as never);
+  const passes = new SupervisionCoverService(api, covers);
+  const requests = new CoverRequestsService(api, covers, notices, { notifyCoverBoardChanged: () => undefined } as never);
+  const refusalCode = (error: unknown) => conflict(error).code ?? conflict(error).message;
+
+  await check('(kr) a rastvaktspass decided while a lov is saved is read with the lov', async () => {
+    await owner.publicationSettings.deleteMany({ where: { schoolId: s } });
+    const iso = monday(120);
+    const absence = await owner.teacherAbsence.create({ data: { schoolId: s, userId: absent.id, startsAt: await local(iso, '00:00'), endsAt: await local(iso, '23:59') } });
+    let saving: Promise<unknown> | undefined;
+    let deciding: Promise<string> | undefined;
+    await holding('SchoolBreaks', async (client) => {
+      saving = service.applyCalendar({ academicYearId: year.id, breaks: [{ name: 'Pass och lov', startDate: iso, endDate: iso }] }, asAdmin);
+      await waiting(client, 'relation');
+      deciding = passes.decide(shift.id, iso, { absenceId: absence.id, kind: 'SUBSTITUTE', substituteId: substitute.id, expected: 'OPEN' }, asAdmin).then(() => 'decided', refusalCode);
+      await waiting(client, 'advisory');
+    });
+    await saving;
+    assert.equal(await deciding, 'SUPERVISION_COVER_NOT_AFFECTED');
+    assert.equal(await owner.supervisionCover.count({ where: { schoolId: s, date: new Date(`${iso}T00:00:00Z`) } }), 0);
+  });
+
+  await check('(ks) a colleague’s yes while a lov empties the question is told it has ended', async () => {
+    const iso = monday(124);
+    const { question } = await furnish(iso, admin.id);
+    let saving: Promise<unknown> | undefined;
+    let answering: Promise<string> | undefined;
+    await holding('SchoolBreaks', async (client) => {
+      saving = service.applyCalendar({ academicYearId: year.id, breaks: [{ name: 'Fråga och lov', startDate: iso, endDate: iso }] }, asAdmin);
+      await waiting(client, 'relation');
+      answering = requests.accept(question.id, as(colleague, Role.TEACHER)).then(() => 'accepted', refusalCode);
+      await waiting(client, 'advisory');
+    });
+    await saving;
+    assert.equal(await answering, 'COVER_REQUEST_GONE');
+    assert.equal((await owner.coverRequest.findUniqueOrThrow({ where: { id: question.id } })).status, 'CLOSED');
   });
 }
 

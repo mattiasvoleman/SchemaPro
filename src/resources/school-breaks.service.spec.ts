@@ -327,7 +327,7 @@ describe('SchoolBreaksService', () => {
 
       await service.create(dto(), user);
 
-      expect(prisma.withRls).toHaveBeenCalledWith(user, expect.any(Function), { timeoutMs: 30_000 });
+      expect(prisma.withRls).toHaveBeenCalledWith(user, expect.any(Function), { timeoutMs: 60_000 });
       expect(tx.schoolBreak.create).toHaveBeenCalledWith({
         data: {
           schoolId: SCHOOL_ID,
@@ -1034,11 +1034,19 @@ describe('SchoolBreaksService', () => {
   });
 
   describe('what a write tells and answers', () => {
-    let notifyUsers: jest.Mock;
+    let notifyMany: jest.Mock;
 
     beforeEach(() => {
-      notifyUsers = jest.fn(async () => 1);
-      service = new SchoolBreaksService(prisma as unknown as PrismaService, { deliver: jest.fn(), notifyUsers } as unknown as NotificationsService);
+      notifyMany = jest.fn(async () => 1);
+      service = new SchoolBreaksService(prisma as unknown as PrismaService, {
+        deliver: jest.fn(),
+        notifyMany,
+        outboxMark: () => 0,
+        outboxTruncate: jest.fn(),
+        // The family's notice (school-break-notices.ts): nobody is on these lessons' rosters.
+        recipientsPerLesson: jest.fn(async (_tx: unknown, scopes: readonly unknown[]) => scopes.map(() => [])),
+        childrenToName: jest.fn(async () => new Map()),
+      } as unknown as NotificationsService);
       givenYear();
       // The mentors and the substitute notices read through SQL of their own: nothing to answer with here.
       queryRaw.mockImplementation((...call: unknown[]) =>
@@ -1052,7 +1060,7 @@ describe('SchoolBreaksService', () => {
     });
 
     const toldOfWithdrawal = () =>
-      notifyUsers.mock.calls.map((call) => call[1] as { type: string; userIds: string[] }).filter((notice) => notice.type === 'LESSON_COVER_WITHDRAWN');
+      notifyMany.mock.calls.flatMap((call) => call[1] as { type: string; userIds: string[] }[]).filter((notice) => notice.type === 'LESSON_COVER_WITHDRAWN');
 
     it('tells the booked vikarie on a create', async () => {
       givenCalendar([lesson({ id: 'mine', substitutes: ['vik'] })]);
@@ -1078,7 +1086,7 @@ describe('SchoolBreaksService', () => {
       givenCalendar([]);
       await service.update(BREAK_ID, { name: 'Vinterlov' }, testUser());
       await service.applyCalendar({ academicYearId: YEAR_ID, breaks: [{ name: 'Sportlov', startDate: '2027-02-22', endDate: '2027-02-26' }] }, testUser());
-      expect(prisma.withRls.mock.calls.map((call) => call[2])).toEqual([{ timeoutMs: 30_000 }, { timeoutMs: 30_000 }]);
+      expect(prisma.withRls.mock.calls.map((call) => call[2])).toEqual([{ timeoutMs: 60_000 }, { timeoutMs: 60_000 }]);
     });
 
     it('counts every läsår’s lov as closed already when a calendar is saved', async () => {
@@ -1091,6 +1099,36 @@ describe('SchoolBreaksService', () => {
 
       expect(result.removedCalendarLessons).toBe(0);
       expect(survivors).toHaveLength(1);
+    });
+
+    it('writes the notices again once the save has committed, when they could not be written in it', async () => {
+      const told = jest.fn(async () => 1).mockRejectedValueOnce(new Error('canceling statement due to lock timeout'));
+      service = new SchoolBreaksService(prisma as unknown as PrismaService, {
+        deliver: jest.fn(),
+        notifyMany: told,
+        outboxMark: () => 0,
+        outboxTruncate: jest.fn(),
+        recipientsPerLesson: jest.fn(async (_tx: unknown, scopes: readonly unknown[]) => scopes.map(() => ['pupil'])),
+        childrenToName: jest.fn(async () => new Map()),
+      } as unknown as NotificationsService);
+      givenCalendar([lesson({ id: 'mine' })]);
+
+      const result = await service.create(dto(), testUser());
+
+      expect(result.notificationsFailed).toBe(false);
+      expect(told).toHaveBeenCalledTimes(2);
+      expect(prisma.withRls).toHaveBeenCalledTimes(2);
+    });
+
+    it('previews under the school’s publication lock, as the save it stands for', async () => {
+      await service.preview({ academicYearId: YEAR_ID, breaks: [] }, testUser());
+      expect(queryRaw.mock.calls.some((call) => LOCK.test(rawSql(call)))).toBe(true);
+    });
+
+    it('refuses to preview the removal of another läsår’s lov as of an unknown one', async () => {
+      tx.schoolBreak.findMany.mockResolvedValue([storedBreak({ academicYearId: 'another-year' })]);
+      await expect(service.preview({ academicYearId: YEAR_ID, breaks: [], removeIds: [BREAK_ID] }, testUser())).rejects.toBeInstanceOf(NotFoundException);
+      expect(tx.schoolBreak.delete).not.toHaveBeenCalled();
     });
 
     it('bounds the waits for a lock, and answers 409 WRITE_CONFLICT when one runs out', async () => {
@@ -1132,16 +1170,16 @@ describe('SchoolBreaksService', () => {
   });
 
   describe('remove', () => {
-    it('deletes by id and leaves the calendar alone', async () => {
+    it('takes the publication lock, deletes by id and takes no lesson', async () => {
       tx.schoolBreak.delete.mockResolvedValue(storedBreak());
 
-      await expect(service.remove(BREAK_ID, testUser())).resolves.toBeUndefined();
+      await expect(service.remove(BREAK_ID, testUser())).resolves.toMatchObject({ removedCalendarLessons: 0, restoredLessons: 0, notified: 0 });
 
       expect(tx.schoolBreak.delete).toHaveBeenCalledWith({
         where: { id: BREAK_ID },
       });
-      // Deleting the lov cannot bring back what it deleted, and inventing
-      // lessons to fill the gap is not this endpoint's business.
+      expect(queryRaw.mock.calls.filter((call) => LOCK.test(rawSql(call)))).toHaveLength(1);
+      // A lov removed takes nothing: what it opens is filled by school-break-opening.ts, never taken.
       expect(tx.calendarLesson.deleteMany).not.toHaveBeenCalled();
     });
 
@@ -1222,7 +1260,11 @@ describe('SchoolBreaksService', () => {
 
     beforeEach(() => {
       deliver = jest.fn();
-      service = new SchoolBreaksService(prisma as unknown as PrismaService, { deliver } as unknown as NotificationsService);
+      service = new SchoolBreaksService(prisma as unknown as PrismaService, {
+        deliver,
+        // The notice of the save (school-break-notices.ts): nobody is on these lessons' rosters.
+        recipientsPerLesson: jest.fn(async (_tx: unknown, scopes: readonly unknown[]) => scopes.map(() => [])),
+      } as unknown as NotificationsService);
       queryRaw.mockImplementation((...call: unknown[]) =>
         Promise.resolve(
           rawSql(call).includes(TELL) || LESSON_LOCK.test(rawSql(call)) ? [] : LOCK.test(rawSql(call)) ? [{ mode: 'DIRECT' }] : lockingRead(YEARS, years, call),

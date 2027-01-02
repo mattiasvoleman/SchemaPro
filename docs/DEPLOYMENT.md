@@ -10799,7 +10799,7 @@ A booked vikarie is told (`LESSON_COVER_WITHDRAWN`, one notice for the lessons o
 
 ### 94.2 Locks and refusals
 
-A create, an update and a saved calendar take the school's publication lock exclusively as their first statement, so no publication and no other grundschema write lands between what they read and what they delete. A save made while a publication runs waits at most ten seconds and is then answered 409 `PUBLISH_IN_PROGRESS`; a write that arrives while a lov is being saved waits for it, or is answered the same after five. A dry run takes no lock. Once it has the lock, such a write waits at most five seconds for a row somebody else holds (a recipient's, a lesson's) and then answers 409 `WRITE_CONFLICT` with nothing saved. The lessons are locked in id order before they are deleted, and a delete that takes fewer rows than were read answers the same, so a register saved at that moment refuses the write rather than being deleted with its lesson.
+A create, an update and a saved calendar take the school's publication lock exclusively as their first statement, so no publication and no other grundschema write lands between what they read and what they delete. A save made while a publication runs waits at most ten seconds and is then answered 409 `PUBLISH_IN_PROGRESS`; a write that arrives while a lov is being saved waits for it, or is answered the same after five. A dry run takes no lock. Once it has the lock, such a write waits at most five seconds for a row somebody else holds (a lesson's, a question's) and then answers 409 `WRITE_CONFLICT` with nothing saved; a recipient's row costs the notices alone (§95.3). The lessons are locked in id order before they are deleted, and a delete that takes fewer rows than were read answers the same, so a register saved at that moment refuses the write rather than being deleted with its lesson.
 
 ### 94.3 Order and rollback
 
@@ -10807,4 +10807,36 @@ Merge. The web reads the new field where the API gives it. Rollback: revert the 
 
 ### 94.4 Tests
 
-`src/resources/school-break-closing.spec.ts` and `school-breaks.service.spec.ts`, and the web's `components/schedule/removed-lessons.test.tsx` and the specs of Lov & studiedagar. On a real database: `scripts/test/probe-skolans-kalender.ts`, with each profile that may save a lov against the row rules (kh, ki), a publication at the same time in both orders (kj), a locked recipient (kk) and a register saved at the same moment (kl).
+`src/resources/school-break-closing.spec.ts` and `school-breaks.service.spec.ts`, and the web's `components/schedule/removed-lessons.test.tsx` and the specs of Lov & studiedagar. On a real database: `scripts/test/probe-skolans-kalender.ts`, with each profile that may save a lov against the row rules (kh, ki), a publication at the same time in both orders (kj), a held lesson and a held vikarie (kk) and a register saved at the same moment (kl).
+
+## 95. A lov removed or narrowed fills its days again, and says so once
+
+No migration.
+
+### 95.1 The rule
+
+Every write of a lov, a removal among them, answers with what it did. `fill` and `notify` on a create, an update, a removal (`?fill=false`, `?notify=false`) and a saved calendar both default to true.
+
+A day is *opened* for a class when a lov removed, moved or narrowed closed it and no lov of the school closes it now. With `fill`, an opened day is laid again in the same transaction when it has not begun (from tomorrow on the school's clock), a publication reaches it (Utkast: the published snapshot of that day; Direkt: the day lies within the dates of a publication of the läsår, where the log row of an earlier fill does not count, and the grundschema is laid) and no teacher handover runs in the läsår. Only the opened classes are laid, and the bulk avbokningar and activities in force are asked of each run of opened days, not of the days between two. A day left is named in `notRestored` with its reason (`BEGUN`, `NOT_PUBLISHED`, `HANDOVER` in Utkast, `HANDOVER_DIRECT` in Direkt, where the way to the days afterwards is a publication and not "Fyll på"). A lesson whose teacher or room is taken, or that a bulk avbokning or activity in force takes, is laid as inställd (`restoredCancelled`). A fill is one row in the publication log (`REFILL`), written when it laid at least one lesson; a lunch or a rast laid alone writes none. Extra and moved-in lessons, vikarier and lektionsloggar do not come back.
+
+With `notify`, the pupils, guardians and teachers of the lessons the write took or laid get one `SCHEDULE_CHANGED` notice each (`meta.change: 'LOV'`, the names of the lov and the first and last day of each side). When the notices cannot be written the answer says `notificationsFailed`, and `notified` is then the number who should have had one. The one who saves is not told, and a lesson laid as inställd does not count as back. An app from before this release reads the lov's name into its weekly-schedule sentence.
+
+### 95.2 The preview
+
+`POST /school-breaks/preview` takes the rows to write and the ids to remove, walks the same road as the save with `fill` and `notify` on, and rolls it back. Its numbers are those the save then answers with, unless the calendar changed in between. It takes the school's publication lock for as long as it runs, as the save does. The web asks it before a save or a removal by hand; a gateway without the route is saved to at once.
+
+### 95.3 Locks and refusals
+
+The removal and the preview take the publication lock exclusively as their first statement, as the other writes of §94 do, and wait as long as they do for a row after it. The notices are written in a savepoint that waits at most five seconds for a row: a locked recipient costs the notices and not the save, which writes them again after it has committed, and answers `notificationsFailed` when that fails too. A write has 60 seconds.
+
+A decision on a rastvaktspass takes the shared publication lock first, so one made while a lov is saved reads the lov. A colleague's yes to a question the lov emptied while it waited answers `COVER_REQUEST_GONE`.
+
+`DELETE /school-breaks/:id` answers 200 with the effects; it answered 204.
+
+### 95.4 Order and rollback
+
+Merge. The web and the app read the new fields and the new text where the API gives them. Rollback: revert the merge; lessons laid by a fill stay.
+
+### 95.5 Tests
+
+`src/resources/school-break-opening.spec.ts`, `school-break-notices.spec.ts` and `school-breaks.service.spec.ts`, the web's specs of Lov & studiedagar and of the notice text, and the app's `notificationText.test.ts`. On a real database: `scripts/test/probe-skolans-kalender.ts`, (km)–(ks) and (ku)–(kw).

@@ -12,4 +12,17 @@ function calendar(context: GatewayContext): unknown {
   return { dryRun: body.dryRun !== false, created: 0, updated: 0, unchanged: 0, removedCalendarLessons: 0, items: [] };
 }
 
-export const schoolBreakRoutes: GatewayRoute[] = [route("POST", "/api/v1/school-breaks/calendar", calendar)];
+/**
+ * What a removal or a save by hand would do (POST /api/v1/school-breaks/preview). Lessons to put back and people to tell, so that the delete dialog the crawl
+ * opens is tried with both of its choices in it.
+ */
+function preview(context: GatewayContext): unknown {
+  if (!context.person) return new Reply(401, { message: "Unauthorized" });
+  if (context.person.persona !== "admin") return new Reply(403, { message: "Forbidden resource" });
+  return { removedCalendarLessons: 0, restoredLessons: 24, restoredCancelled: 0, notRestored: [], notified: 31, notificationsFailed: false };
+}
+
+export const schoolBreakRoutes: GatewayRoute[] = [
+  route("POST", "/api/v1/school-breaks/calendar", calendar),
+  route("POST", "/api/v1/school-breaks/preview", preview),
+];

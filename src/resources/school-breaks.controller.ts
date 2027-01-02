@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  ParseBoolPipe,
   ParseUUIDPipe,
   Patch,
   Post,
@@ -21,6 +22,7 @@ import { RolesGuard } from '../auth/roles.guard';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import {
   SchoolBreaksService,
+  type SchoolBreakEffects,
   type SchoolBreakResponse,
   type SchoolBreakWriteResult,
   type SchoolCalendarResult,
@@ -28,6 +30,7 @@ import {
 import {
   ApplySchoolCalendarDto,
   CreateSchoolBreakDto,
+  PreviewSchoolBreaksDto,
   UpdateSchoolBreakDto,
 } from './dto/school-break.dto';
 
@@ -87,6 +90,19 @@ export class SchoolBreaksController {
     return this.breaks.applyCalendar(dto, user);
   }
 
+  /**
+   * `POST /api/v1/school-breaks/preview` — what a save would close, take, put
+   * back and tell, with nothing written: the save's own walk, rolled back.
+   */
+  @Post('preview')
+  @HttpCode(HttpStatus.OK)
+  preview(
+    @Body() dto: PreviewSchoolBreaksDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<SchoolBreakEffects> {
+    return this.breaks.preview(dto, user);
+  }
+
   @Patch(':id')
   update(
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
@@ -96,12 +112,14 @@ export class SchoolBreaksController {
     return this.breaks.update(id, dto, user);
   }
 
+  /** `?fill=false` leaves the opened days empty, `?notify=false` tells nobody; both default true. */
   @Delete(':id')
-  @HttpCode(HttpStatus.NO_CONTENT)
-  async remove(
+  remove(
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @CurrentUser() user: AuthenticatedUser,
-  ): Promise<void> {
-    await this.breaks.remove(id, user);
+    @Query('fill', new ParseBoolPipe({ optional: true })) fill?: boolean,
+    @Query('notify', new ParseBoolPipe({ optional: true })) notify?: boolean,
+  ): Promise<SchoolBreakEffects> {
+    return this.breaks.remove(id, user, { fill, notify });
   }
 }

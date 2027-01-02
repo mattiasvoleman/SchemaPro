@@ -79,6 +79,16 @@ export class CreateSchoolBreakDto {
   @Min(0)
   @Max(12)
   maxGradeLevel?: number | null;
+
+  /** Put lessons back on the days this opens, where they are published and have not begun. Default true. */
+  @IsOptional()
+  @IsBoolean()
+  fill?: boolean;
+
+  /** Tell pupils, guardians and teachers what this closed and opened, one notice each. Default true. */
+  @IsOptional()
+  @IsBoolean()
+  notify?: boolean;
 }
 
 /**
@@ -119,6 +129,16 @@ export class UpdateSchoolBreakDto {
   @Min(0)
   @Max(12)
   maxGradeLevel?: number | null;
+
+  /** Put lessons back on the days this opens, where they are published and have not begun. Default true. */
+  @IsOptional()
+  @IsBoolean()
+  fill?: boolean;
+
+  /** Tell pupils, guardians and teachers what this closed and opened, one notice each. Default true. */
+  @IsOptional()
+  @IsBoolean()
+  notify?: boolean;
 }
 
 /**
@@ -183,4 +203,35 @@ export class ApplySchoolCalendarDto {
   @IsOptional()
   @IsBoolean()
   dryRun?: boolean;
+
+  /** Put lessons back on the days this opens, where they are published and have not begun. Default true. */
+  @IsOptional()
+  @IsBoolean()
+  fill?: boolean;
+
+  /** Tell pupils, guardians and teachers what this closed and opened, one notice each. Default true. */
+  @IsOptional()
+  @IsBoolean()
+  notify?: boolean;
+}
+
+/**
+ * The same change a save would make, asked about first: rows as the calendar
+ * takes them (with an `id` to move one), and ids to remove.
+ */
+export class PreviewSchoolBreaksDto {
+  @IsUUID('4')
+  academicYearId!: string;
+
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => CalendarBreakDto)
+  breaks!: CalendarBreakDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsUUID('4', { each: true })
+  removeIds?: string[];
 }

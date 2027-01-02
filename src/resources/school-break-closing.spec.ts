@@ -32,7 +32,7 @@ const lesson = (
   movedFromDate: extra.movedFrom ? date(extra.movedFrom) : null,
   subject: { name: 'Matematik' },
   studentGroup: { name: '8A', gradeLevel: extra.grade === undefined ? 8 : extra.grade },
-  teachers: (extra.substitutes ?? []).map((teacherId) => ({ teacherId })),
+  teachers: (extra.substitutes ?? []).map((teacherId) => ({ teacherId, role: 'SUBSTITUTE' })),
 });
 
 const meal = (id: string, day: string, grade: number | null = 8) => ({ id, date: date(day), studentGroup: { gradeLevel: grade } });
@@ -176,15 +176,15 @@ describe('closeDays', () => {
   });
 
   it('tells a booked vikarie the pass is off, while the lesson can still be read', async () => {
-    givenLessons([lesson('a', '2027-02-23', { substitutes: ['vik'] }), lesson('b', '2027-02-24')]);
+    givenLessons([lesson('a', '2027-02-23', { substitutes: ['vik'] }), { ...lesson('b', '2027-02-24'), teachers: [{ teacherId: 'lead', role: 'LEAD' }] }]);
 
     await close([lov('2027-02-22', '2027-02-26')]);
 
     expect(notices).toEqual([expect.objectContaining({ type: 'LESSON_COVER_WITHDRAWN', userIds: ['vik'] })]);
     expect(order.indexOf('notify LESSON_COVER_WITHDRAWN')).toBeLessThan(order.indexOf('delete calendarLesson'));
-    // Only the vikarie's rows are read with the lesson: a lesson's own teacher is not told here.
+    // Every teacher is read with the lesson, for the one notice of the save (school-break-notices.ts); the withdrawal is the vikarie's alone.
     const [asked] = tx.calendarLesson.findMany.mock.calls[0]!;
-    expect(asked.select.teachers).toEqual({ where: { role: 'SUBSTITUTE' }, select: { teacherId: true } });
+    expect(asked.select.teachers).toEqual({ select: { teacherId: true, role: true } });
   });
 
   it('tells a vikarie of a whole week in one notice', async () => {

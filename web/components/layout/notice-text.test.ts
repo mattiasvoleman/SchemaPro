@@ -414,3 +414,30 @@ describe("the notice of a week's vikariepass that an Ångra took away, told as o
     expect(noticeHref(row("LESSON_COVER_WITHDRAWN", { subjectName: "Matematik", startsAt: week.startsAt, groupName: "7A", roomName: "B204" }), "TEACHER")).toBeUndefined();
   });
 });
+
+describe("the notice of a lov saved, moved or removed", () => {
+  const day = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString();
+  const lov = { change: "LOV", subjectName: "Sportlov", date: "2027-02-22" };
+
+  it("names the lov and the days that lost lessons", () => {
+    const meta = { ...lov, closedFrom: "2027-02-22", closedTo: "2027-02-26" };
+    expect(say("sv", row("SCHEDULE_CHANGED", meta))).toBe(`Sportlov: lektioner ${day("2027-02-22")} – ${day("2027-02-26")} har tagits bort ur schemat.`);
+    expect(say("en", row("SCHEDULE_CHANGED", meta))).toBe(`Sportlov: lessons ${day("2027-02-22")} – ${day("2027-02-26")} have been removed from the schedule.`);
+  });
+
+  it("names the days that got them back, one day said once", () => {
+    const meta = { ...lov, openedFrom: "2027-02-22", openedTo: "2027-02-22" };
+    expect(say("sv", row("SCHEDULE_CHANGED", meta))).toBe(`Sportlov: lektioner ${day("2027-02-22")} har lagts tillbaka i schemat.`);
+    expect(say("en", row("SCHEDULE_CHANGED", meta))).toBe(`Sportlov: lessons ${day("2027-02-22")} are back in the schedule.`);
+  });
+
+  it("names both when a moved lov took and gave", () => {
+    const meta = { ...lov, closedFrom: "2027-03-01", closedTo: "2027-03-02", openedFrom: "2027-02-22", openedTo: "2027-02-23" };
+    expect(say("sv", row("SCHEDULE_CHANGED", meta))).toBe(
+      `Sportlov: lektioner ${day("2027-03-01")} – ${day("2027-03-02")} har tagits bort ur schemat, och lektioner ${day("2027-02-22")} – ${day("2027-02-23")} har lagts tillbaka.`,
+    );
+    expect(say("en", row("SCHEDULE_CHANGED", meta))).toBe(
+      `Sportlov: lessons ${day("2027-03-01")} – ${day("2027-03-02")} have been removed from the schedule, and lessons ${day("2027-02-22")} – ${day("2027-02-23")} are back.`,
+    );
+  });
+});

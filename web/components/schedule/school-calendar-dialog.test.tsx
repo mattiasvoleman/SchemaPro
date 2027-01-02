@@ -235,11 +235,75 @@ describe("the school calendar dialog", () => {
   });
 });
 
+describe("Fyll i och säg till", () => {
+  it("offers to tell when lessons are taken, and sends only a choice turned off", async () => {
+    const user = userEvent.setup();
+    open();
+    expect(screen.queryByLabelText("fill")).toBeNull();
+    await user.click(screen.getByLabelText("notify"));
+    await user.click(screen.getByRole("button", { name: /^save/ }));
+    await waitFor(() => expect(queries.apply).toHaveBeenCalledTimes(1));
+    const body = queries.apply.mock.calls[0]![0] as Record<string, unknown>;
+    expect(body.notify).toBe(false);
+    expect(body).not.toHaveProperty("fill");
+  });
+
+  it("offers to fill when a lov is moved, on until turned off", async () => {
+    const user = userEvent.setup();
+    open([lov({ name: "Höstlov", startDate: "2026-11-09", endDate: "2026-11-13" })]);
+    await user.click(screen.getByRole("checkbox", { name: /proposals/ }));
+    const fill = screen.getByLabelText("fill") as HTMLInputElement;
+    expect(fill.checked).toBe(true);
+    await user.click(fill);
+    await user.click(screen.getByRole("button", { name: /^save/ }));
+    await waitFor(() => expect(queries.apply).toHaveBeenCalledTimes(1));
+    expect(queries.apply.mock.calls[0]![0]).toMatchObject({ fill: false });
+  });
+
+  it("sends neither choice while both stand", async () => {
+    const user = userEvent.setup();
+    open();
+    await user.click(screen.getByRole("button", { name: /^save/ }));
+    await waitFor(() => expect(queries.apply).toHaveBeenCalledTimes(1));
+    const body = queries.apply.mock.calls[0]![0] as Record<string, unknown>;
+    expect(body).not.toHaveProperty("notify");
+    expect(body).not.toHaveProperty("fill");
+  });
+});
+
+describe("Rutorna när dialogen öppnas igen", () => {
+  it("starts over with both on, though the dialog stays mounted while it is closed", async () => {
+    const user = userEvent.setup();
+    const moved = [lov({ name: "Höstlov", startDate: "2026-11-09", endDate: "2026-11-13" })];
+    const dialog = (shown: boolean) => <SchoolCalendarDialog open={shown} onOpenChange={vi.fn()} year={YEAR} breaks={moved} onSaved={vi.fn()} />;
+    const view = render(dialog(true));
+    await user.click(screen.getByRole("checkbox", { name: /proposals/ }));
+    await user.click(screen.getByLabelText("fill"));
+    await user.click(screen.getByLabelText("notify"));
+
+    view.rerender(dialog(false));
+    view.rerender(dialog(true));
+
+    expect((screen.getByLabelText("fill") as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("notify") as HTMLInputElement).checked).toBe(true);
+    await user.click(screen.getByRole("button", { name: /^save/ }));
+    await waitFor(() => expect(queries.apply).toHaveBeenCalledTimes(1));
+    expect(queries.apply.mock.calls[0]![0]).not.toHaveProperty("fill");
+    expect(queries.apply.mock.calls[0]![0]).not.toHaveProperty("notify");
+  });
+});
+
 describe("Vad som läses upp före sparningen", () => {
   it("says that extra and moved lessons are listed below, and only then", () => {
     queries.count = { data: { ...COUNTED, removedExtraOrMovedLessons: [{ date: "2027-02-23", startTime: "08:00", subjectName: "Matematik", groupName: "8A", kind: "EXTRA" }] }, isPending: false, isError: false };
     open();
     expect(screen.getByRole("status")).toHaveTextContent(/willSave\(\d+\|14\) listed\(1\)/);
+  });
+
+  it("says that lessons with a log are listed too", () => {
+    queries.count = { data: { ...COUNTED, removedLoggedLessons: [{ date: "2027-02-23", startTime: "08:00", subjectName: "Matematik", groupName: "8A", kind: "LOG" }] }, isPending: false, isError: false };
+    open();
+    expect(screen.getByRole("status")).toHaveTextContent(/effects\.listedLogged\(1\)/);
   });
 
   it("says nothing of a list that is not there", () => {

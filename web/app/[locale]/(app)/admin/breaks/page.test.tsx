@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+import { ApiError } from "@/lib/api";
 import BreaksPage from "./page";
 
 // Radix needs these in jsdom to open a Select or a Dialog — environment, not
@@ -188,10 +190,11 @@ let state = freshState();
  * The answer is the whole subject of half this file — the removed-lesson count
  * exists nowhere else.
  */
-const { createMock, updateMock, removeMock } = vi.hoisted(() => ({
+const { createMock, updateMock, removeMock, previewMock } = vi.hoisted(() => ({
   createMock: vi.fn(),
   updateMock: vi.fn(),
   removeMock: vi.fn(),
+  previewMock: vi.fn(),
 }));
 
 /** The year's credits (tillgodoräknad tid) and their three writes. */
@@ -224,6 +227,7 @@ vi.mock("@/lib/queries", async (importOriginal) => ({
     create: { mutateAsync: createMock, isPending: false },
     update: { mutateAsync: updateMock, isPending: false },
     remove: { mutateAsync: removeMock, isPending: false },
+    preview: { mutateAsync: previewMock, isPending: false },
   }),
 }));
 
@@ -299,6 +303,8 @@ beforeEach(() => {
   createMock.mockReset().mockResolvedValue(savedAs(HOSTLOV, 0));
   updateMock.mockReset().mockResolvedValue(savedAs(HOSTLOV, 0));
   removeMock.mockReset().mockResolvedValue(undefined);
+  // Nothing on the calendar to take or give back: the save goes straight through.
+  previewMock.mockReset().mockResolvedValue({ removedCalendarLessons: 0 });
 });
 
 describe("Lovlistan", () => {
@@ -487,7 +493,7 @@ describe("Vad som sägs när lektioner försvinner", () => {
     expect(box.className).not.toContain("sr-only");
   });
 
-  it("says on the delete confirm that the lessons do not come back", async () => {
+  it("says on the delete confirm what the removal is about", async () => {
     // Not tCommon("deleteConfirmBody") — "åtgärden kan inte ångras" is true of
     // the row and silent about the part that matters.
     render(<BreaksPage />);
@@ -513,8 +519,192 @@ describe("Vad som sägs när lektioner försvinner", () => {
     await user.click(screen.getByRole("button", { name: "deleteNamed(Höstlov)" }));
     await user.click(screen.getByRole("button", { name: "delete" }));
 
-    expect(removeMock).toHaveBeenCalledWith("b-host");
+    expect(removeMock).toHaveBeenCalledWith({ id: "b-host" });
     expect(notice().textContent).toBe("");
+  });
+});
+
+/** A preview with something on the calendar to take, give back and tell of. */
+const PREVIEW = {
+  removedCalendarLessons: 12,
+  lessonsWithSubstitute: 2,
+  restoredLessons: 30,
+  notRestored: [{ reason: "NOT_PUBLISHED", from: "2027-03-01", to: "2027-03-02" }],
+  notified: 88,
+};
+
+describe("Vad som sägs innan något sparas", () => {
+  const fillIn = async () => {
+    const user = await openCreate();
+    fireEvent.change(screen.getByLabelText("name"), { target: { value: "Sportlov" } });
+    fillDates("2027-02-22", "2027-02-26");
+    await user.click(screen.getByRole("button", { name: "save" }));
+    return user;
+  };
+
+  it("reads the preview of the very change, and shows it before anything is written", async () => {
+    previewMock.mockResolvedValue(PREVIEW);
+    render(<BreaksPage />);
+    await fillIn();
+
+    expect(previewMock).toHaveBeenCalledWith({
+      academicYearId: "y1",
+      breaks: [{ name: "Sportlov", kind: "HOLIDAY", startDate: "2027-02-22", endDate: "2027-02-26", minGradeLevel: null, maxGradeLevel: null }],
+    });
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).toContain("removedPreview(12)");
+    expect(dialog.textContent).toContain("substitutes(2)");
+    expect(dialog.textContent).toContain("restoredPreview(30)");
+    expect(dialog.textContent).toContain("notRestored.NOT_PUBLISHED(1 mars–2 mars)");
+    expect(createMock).not.toHaveBeenCalled();
+    // Both choices are on until turned off.
+    expect((within(dialog).getByLabelText("fill") as HTMLInputElement).checked).toBe(true);
+    expect((within(dialog).getByLabelText("notify(88)") as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("puts the sentences in a region that was there with the form, so that they are read out, and leaves focus on the button", async () => {
+    previewMock.mockResolvedValue({ ...PREVIEW, removedExtraOrMovedLessons: [{ date: "2027-02-23", startTime: "08:00", subjectName: "Matematik", groupName: "8A", kind: "EXTRA" }] });
+    render(<BreaksPage />);
+    const user = await openCreate();
+    const region = within(screen.getByRole("dialog")).getByRole("status");
+    expect(region.textContent).toBe("");
+    fireEvent.change(screen.getByLabelText("name"), { target: { value: "Sportlov" } });
+    fillDates("2027-02-22", "2027-02-26");
+    await user.click(screen.getByRole("button", { name: "save" }));
+
+    expect(region.isConnected).toBe(true);
+    expect(region.textContent).toContain("removedPreview(12)");
+    // The rows stand beside the region, which says only that they are there.
+    expect(region.textContent).toContain("listed(1)");
+    expect(region.textContent).not.toContain("Matematik");
+    expect(screen.getByRole("dialog").textContent).toContain("Matematik");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "save" }));
+  });
+
+  it("sends nothing about the choices left on, and only an off", async () => {
+    previewMock.mockResolvedValue(PREVIEW);
+    render(<BreaksPage />);
+    let user = await fillIn();
+    await user.click(screen.getByRole("button", { name: "save" }));
+    expect(createMock).toHaveBeenCalledWith({ academicYearId: "y1", name: "Sportlov", kind: "HOLIDAY", startDate: "2027-02-22", endDate: "2027-02-26", minGradeLevel: null, maxGradeLevel: null });
+
+    createMock.mockClear();
+    user = await fillIn();
+    await user.click(screen.getByLabelText("fill"));
+    await user.click(screen.getByLabelText("notify(88)"));
+    await user.click(screen.getByRole("button", { name: "save" }));
+    expect(createMock).toHaveBeenCalledWith(expect.objectContaining({ fill: false, notify: false }));
+  });
+
+  it("goes back to the form from the preview, and reads it again on the next save", async () => {
+    previewMock.mockResolvedValue(PREVIEW);
+    render(<BreaksPage />);
+    const user = await fillIn();
+    await user.click(screen.getByRole("button", { name: "effects.back" }));
+    expect(screen.getByLabelText("name")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "save" }));
+    expect(previewMock).toHaveBeenCalledTimes(2);
+    expect(createMock).not.toHaveBeenCalled();
+  });
+
+  it("saves at once from a gateway that has no preview", async () => {
+    previewMock.mockRejectedValue(new ApiError(404, "Cannot POST"));
+    render(<BreaksPage />);
+    await fillIn();
+    expect(createMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not save when the preview is refused, and says why", async () => {
+    previewMock.mockRejectedValue(new ApiError(409, "Conflict"));
+    render(<BreaksPage />);
+    await fillIn();
+    expect(createMock).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalled();
+  });
+
+  it("says what removing gives back before the lov goes, and what it did after", async () => {
+    previewMock.mockResolvedValue(PREVIEW);
+    removeMock.mockResolvedValue({ removedCalendarLessons: 0, restoredLessons: 30, notified: 88 });
+    render(<BreaksPage />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "deleteNamed(Höstlov)" }));
+
+    expect(previewMock).toHaveBeenCalledWith({ academicYearId: "y1", breaks: [], removeIds: ["b-host"] });
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(dialog.textContent).toContain("restoredPreview(30)"));
+    await user.click(within(dialog).getByLabelText("fill"));
+    await user.click(screen.getByRole("button", { name: "delete" }));
+
+    expect(removeMock).toHaveBeenCalledWith({ id: "b-host", fill: false });
+    const said = screen.getByRole("status").textContent ?? "";
+    expect(said).toContain("effects.removedBreak(Höstlov)");
+    expect(said).toContain("restored(30)");
+    expect(said).toContain("notified(88)");
+    expect(said).not.toContain("substitutes");
+  });
+
+  it("does not say anyone was told when the notices could not be written", async () => {
+    previewMock.mockResolvedValue(PREVIEW);
+    removeMock.mockResolvedValue({ removedCalendarLessons: 0, restoredLessons: 30, notified: 88, notificationsFailed: true });
+    render(<BreaksPage />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "deleteNamed(Höstlov)" }));
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(dialog.textContent).toContain("restoredPreview(30)"));
+    await user.click(screen.getByRole("button", { name: "delete" }));
+
+    const said = screen.getByRole("status").textContent ?? "";
+    expect(said).toContain("notificationsFailed");
+    expect(said).not.toContain("notified(88)");
+  });
+
+  const extra = { date: "2027-02-23", startTime: "08:00", subjectName: "Matematik", groupName: "8A", kind: "EXTRA" };
+
+  it("keeps the rows of lessons out of what is read aloud, and says there that they are listed", async () => {
+    const lists = { removedExtraOrMovedLessons: [extra], removedLoggedLessons: [{ ...extra, kind: "LOG" }] };
+    previewMock.mockResolvedValue({ ...PREVIEW, ...lists });
+    removeMock.mockResolvedValue({ removedCalendarLessons: 2, ...lists });
+    render(<BreaksPage />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "deleteNamed(Höstlov)" }));
+
+    const dialog = await screen.findByRole("dialog");
+    const asked = within(dialog).getByRole("status");
+    await waitFor(() => expect(asked.textContent).toContain("listed(1)"));
+    expect(asked.textContent).toContain("listedLogged(1)");
+    expect(within(asked).queryByRole("listitem")).toBeNull();
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(2);
+
+    await user.click(screen.getByRole("button", { name: "delete" }));
+    const after = screen.getByRole("status");
+    expect(after.textContent).toContain("effects.removedBreak(Höstlov)");
+    expect(after.textContent).not.toContain("listed");
+    expect(within(after).queryByRole("listitem")).toBeNull();
+    expect(within(after.parentElement!).getAllByRole("listitem")).toHaveLength(2);
+  });
+
+  it("describes the confirm view by its sentences and not by its rows", async () => {
+    previewMock.mockResolvedValue({ ...PREVIEW, removedExtraOrMovedLessons: [extra] });
+    render(<BreaksPage />);
+    await fillIn();
+    const dialog = screen.getByRole("dialog");
+    const described = document.getElementById(dialog.getAttribute("aria-describedby")!)!;
+    expect(described.textContent).toContain("removedPreview(12)");
+    expect(described.textContent).toContain("listed(1)");
+    expect(within(described).queryByRole("listitem")).toBeNull();
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(1);
+  });
+
+  it("holds the delete until the preview has answered, and lets go when there is none", async () => {
+    let answer: (value: unknown) => void = () => {};
+    previewMock.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    render(<BreaksPage />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "deleteNamed(Höstlov)" }));
+    const confirm = screen.getByRole("button", { name: "delete" }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    answer({ removedCalendarLessons: 0 });
+    await waitFor(() => expect(confirm.disabled).toBe(false));
   });
 });
 

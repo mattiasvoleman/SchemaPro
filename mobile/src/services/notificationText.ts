@@ -174,6 +174,16 @@ function sentence(entry: NotificationRow, t: Translate, locale: Locale): string 
       return t('notifications.text.lessonRoomChanged', { subject: str('subjectName'), when: when('startsAt') });
     case 'SCHEDULE_CHANGED': {
       const subject = str('subjectName');
+      // A lov saved, moved or removed: its name, and the first and last of the days that lost lessons or got them back.
+      if (meta['change'] === 'LOV') {
+        const period = (from: string, to: string): string => {
+          const day = (key: string): string => (/^\d{4}-\d{2}-\d{2}$/.test(str(key)) ? formatShortDate(str(key), locale) : str(key));
+          return str(from) === str(to) ? day(from) : `${day(from)} – ${day(to)}`;
+        };
+        if (!meta['openedFrom']) return t('notifications.text.lovClosed', { subject, period: period('closedFrom', 'closedTo') });
+        if (!meta['closedFrom']) return t('notifications.text.lovOpened', { subject, period: period('openedFrom', 'openedTo') });
+        return t('notifications.text.lovChanged', { subject, closed: period('closedFrom', 'closedTo'), opened: period('openedFrom', 'openedTo') });
+      }
       // One lesson added for its date, or taken away again (G6): never "moved".
       if (meta['change'] === 'ADDED') return t('notifications.text.extraLessonAdded', { subject, when: when('startsAt') });
       if (meta['change'] === 'REMOVED') return t('notifications.text.extraLessonRemoved', { subject, when: when('startsAt') });

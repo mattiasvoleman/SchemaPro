@@ -552,7 +552,14 @@ describe('CoverRequestsService', () => {
 
     it('says the sender is gone, not that the request has ended, when it is invisible to their claims (a role changed to teacher)', async () => {
       tx.coverRequestLesson.findMany.mockResolvedValue([]);
+      tx.coverRequest.findUnique.mockResolvedValue(null);
       expect(await codeOf(service.accept(REQUEST, teacher))).toBe('COVER_REQUEST_SENDER_GONE');
+      expect(tx.coverRequest.update).not.toHaveBeenCalled();
+    });
+
+    it('says the request has ended, when its lessons went while the yes waited (a lov takes them and closes it)', async () => {
+      tx.coverRequestLesson.findMany.mockResolvedValue([]);
+      expect(await codeOf(service.accept(REQUEST, teacher))).toBe('COVER_REQUEST_GONE');
       expect(tx.coverRequest.update).not.toHaveBeenCalled();
     });
 
