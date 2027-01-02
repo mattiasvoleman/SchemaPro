@@ -10685,25 +10685,25 @@ The migration stays. Revert the code of the merge; the column is then neither wr
 
 `src/calendar/room-writers.inventory.spec.ts` and the marks' specs in web and app. On a real database: section 800 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-ny-sal.ts`.
 
-## 94. The pupils who left are ended with their last school day
+## 93. The pupils who left are ended with their last school day
 
 No migration. The activation is unchanged: its graduates stay active, in no class.
 
-### 94.1 The rule
+### 93.1 The rule
 
 - **Who is listed.** Nothing records that a pupil graduated, so it is read off the class history (`src/users/left-school.ts`): an active pupil in no class, with no start planned, whose latest segment is in a läsår the active one was rolled from and held to that läsår's last day, in a class from which the successor links do not reach the active läsår and whose grade is at or above the next year's graduating grade. That is the label the activation gives, asked again afterwards. A pupil who goes a year again has a class; one taken out of a class during the year is not listed.
 - **Who may read it.** `GET /api/v1/users/students/left-school` answers ids by läsår (and which of them the elevregister knows), `…/counts` the numbers alone. Both are the Personal area's, refused in the service: a GET asks no area in the guard. The first records the pupils as read (ROSTER).
 - **Ending them.** `POST /api/v1/users/students/bulk-update` takes `leftOn` with `isActive: false`, refused pupil by pupil where `PATCH /users/:id` refuses it (a dry run too), and written for the whole set in one statement. Nothing is sent to the guardians, whose accounts are not touched.
 - **The elevregister.** The sync makes a pupil active again only where it ended the pupil itself. One ended here is a conflict row (*avslutad i Rastra*) in the sync's list while the register keeps them, which is not a change and does not hold the automatic apply.
 
-### 94.2 Order
+### 93.2 Order
 
 The API first, then the web and nothing else: the web of the release before does not send `leftOn` and does not read the lists.
 
-### 94.3 Rollback
+### 93.3 Rollback
 
 Revert the code of the merge. A `leftOn` already written stays on the person's deactivation period.
 
-### 94.4 Tests
+### 93.4 Tests
 
 `src/users/left-school.spec.ts`, the `bulkUpdateStudents` and `leftSchool` groups of `users.service.spec.ts`, `web/components/people/left-school.test.tsx` and the activation steps in `admin/years/page.test.tsx`.
