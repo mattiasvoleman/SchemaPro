@@ -160,7 +160,8 @@ export async function loadBoardStore(tx: PrismaClient, schoolId: string, items: 
         else alike.set(key, { data, ids: [id] });
       }
       for (const { data, ids } of alike.values()) {
-        const { count } = await tx.calendarLesson.updateMany({ where: { id: { in: ids } }, data });
+        // Named field by field, so that a room can never be among them without being read (room-writers.inventory.spec); what is undefined is not written.
+        const { count } = await tx.calendarLesson.updateMany({ where: { id: { in: ids } }, data: { status: data.status, cancelCause: data.cancelCause, note: data.note } });
         if (count !== ids.length) throw gone();
       }
       if (off.length > 0) {
