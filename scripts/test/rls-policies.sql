@@ -46409,7 +46409,7 @@ DECLARE
   api_may constant text[] := ARRAY[
     'app.ack_enabled()', 'app.ack_remind_after_days()', 'app.ack_mentee_ids()', 'app.ack_asks_open(uuid, uuid)', 'app.ack_is_author(uuid)',
     'app.ack_my_request_ids()', 'app.ack_mentee_request_ids()', 'app.ack_authored_request_ids()', 'app.ack_status(uuid[])',
-    'app.ack_open_pairs(uuid)', 'app.ack_confirm(uuid)', 'app.ack_remind_queue(integer)', 'app.ack_remind_request(uuid)',
+    'app.ack_open_pairs(uuid)', 'app.ack_confirm(uuid, boolean)', 'app.ack_decline(uuid)', 'app.ack_consent_asks()', 'app.ack_remind_queue(integer)', 'app.ack_remind_request(uuid)',
     'app.ack_stop_reminder(uuid)', 'app.ack_reminder_mirrored(uuid)', 'app.ack_usage(integer)'];
   def record;
   holds boolean;
@@ -46453,8 +46453,9 @@ BEGIN
     END LOOP;
   END LOOP;
 
-  -- Functions: the owner's six are nobody's; the API's role runs the rest; no other role runs any. Twenty-two in all
-  -- (20270119090000 added the delivery's mark, the usage, and the one place the limits' numbers are written).
+  -- Functions: the owner's six are nobody's; the API's role runs the rest; no other role runs any. Twenty-four in all
+  -- (20270119090000 added the delivery's mark, the usage, and the one place the limits' numbers are written;
+  -- 20270514091000 the no and the consent questions).
   IF (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'app' AND p.proname LIKE 'ack\_%') <> cardinality(owner_only || api_may) THEN
     RAISE EXCEPTION 'kvittens 374: the app schema has % ack_ functions, not the %', (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'app' AND p.proname LIKE 'ack\_%'), cardinality(owner_only || api_may);
   END IF;
@@ -46470,6 +46471,18 @@ BEGIN
     IF has_function_privilege('app_authenticated', fn::regprocedure, 'EXECUTE') <> (fn = ANY (api_may)) THEN
       RAISE EXCEPTION 'kvittens 374: the API''s role % run %', CASE WHEN fn = ANY (api_may) THEN 'may not' ELSE 'may' END, fn;
     END IF;
+  END LOOP;
+
+  -- The two rules of a consent question the functions above call are the owner's: definer functions nobody runs.
+  FOREACH fn IN ARRAY ARRAY['app.consent_list_watchers(uuid, uuid, uuid)', 'app.consent_question_ended(uuid, uuid, uuid)', 'app.consent_question_settled(uuid, uuid, uuid)'] LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = fn::regprocedure AND prosecdef
+                      AND EXISTS (SELECT 1 FROM unnest(proconfig) c WHERE c LIKE 'search_path=%')) THEN
+      RAISE EXCEPTION 'kvittens 374: % is not a definer function with a search path of its own', fn;
+    END IF;
+    FOREACH r IN ARRAY ARRAY['anon', 'authenticated', 'service_role', 'app_authenticated'] LOOP
+      CONTINUE WHEN NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r);
+      IF has_function_privilege(r, fn::regprocedure, 'EXECUTE') THEN RAISE EXCEPTION 'kvittens 374: % may run %', r, fn; END IF;
+    END LOOP;
   END LOOP;
 
   -- What the policies compare with is built once per statement, as an initplan over the caller's own
@@ -54426,10 +54439,10 @@ BEGIN
   INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (req3, school, lst2);
   PERFORM app.checklist_close_list(lst2);
   PERFORM pg_temp.cl_as('g1');
-  PERFORM app.ack_confirm(req3);
+  PERFORM pg_temp.cl_refuses(format('SELECT app.ack_confirm(%L)', req3), 'KV409', 'an answer to an ended list');
   PERFORM pg_temp.cl_as('full');
-  PERFORM pg_temp.cl_expect('432 a confirmation never fails for a list''s sake, and a closed list takes none', (SELECT count(*)::text FROM "ConsentEntries" WHERE "listId" = lst2), '0');
-  IF (SELECT "ackedAt" FROM "AckReceipts" WHERE "requestId" = req3) IS NULL THEN RAISE EXCEPTION 'checklistor 432: the guardian''s confirmation was lost with the closed list'; END IF;
+  PERFORM pg_temp.cl_expect('432 an ended list takes no answer', (SELECT count(*)::text FROM "ConsentEntries" WHERE "listId" = lst2), '0');
+  IF (SELECT "ackedAt" FROM "AckReceipts" WHERE "requestId" = req3) IS NOT NULL THEN RAISE EXCEPTION 'checklistor 432: an answer to an ended list was kept'; END IF;
   -- A closed list takes no new link either (granskning #288, A3): the service refuses it with a code, and so does the database.
   req3 := gen_random_uuid();
   INSERT INTO "AckRequests" (id, "schoolId", title, body, rule) VALUES (req3, school, 'Samtycke: efter stängningen', 'Text', 'ALL');
@@ -54588,7 +54601,8 @@ DECLARE
   tables constant text[] := ARRAY['InstructionTemplates', 'InstructionProofs', 'ConsentLists', 'ConsentEntries', 'ConsentAsks'];
   owner_only constant text[] := ARRAY[
     'app.checklist_templates_stamp()', 'app.instruction_proofs_stamp()', 'app.consent_lists_stamp()', 'app.consent_entries_stamp()',
-    'app.consent_asks_guard()', 'app.consent_from_kvittens()'];
+    'app.consent_asks_guard()', 'app.consent_from_kvittens()', 'app.consent_list_watchers(uuid, uuid, uuid)',
+    'app.consent_question_ended(uuid, uuid, uuid)', 'app.consent_question_settled(uuid, uuid, uuid)'];
   api_may constant text[] := ARRAY[
     'app.checklist_taught_ids()', 'app.checklist_visible_ids()', 'app.checklist_class_ids()', 'app.checklist_mentee_class_ids()',
     'app.checklist_protected_ids(uuid[])', 'app.checklist_void_proof(uuid, text)', 'app.checklist_close_list(uuid)'];
@@ -54633,7 +54647,7 @@ BEGIN
     END LOOP;
   END LOOP;
 
-  -- Functions: the owner's six are nobody's; the API's role runs the other seven; no other role runs any. Thirteen in all.
+  -- Functions: the owner's eight are nobody's; the API's role runs the other seven; no other role runs any. Fifteen in all.
   IF (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
        WHERE n.nspname = 'app' AND (p.proname LIKE 'checklist\_%' OR p.proname LIKE 'instruction\_%' OR p.proname LIKE 'consent\_%')) <> cardinality(owner_only || api_may) THEN
     RAISE EXCEPTION 'checklistor 433: the app schema has % checklist functions, not the %',
@@ -61471,6 +61485,9 @@ INSERT INTO tl_may VALUES ('F', 'app.coming_pairs_written(p_groups uuid[], p_sub
 -- What a guardian reads of a child's attendance (20270424090000): a lesson nobody marked is "not reported" only when it had a teacher to mark it, and an
 -- administrator who teaches is one.
 INSERT INTO tl_may VALUES ('F', 'app.guardian_child_attendance(p_student uuid, p_from date, p_to date)');
+-- A consent taken back (20270514091000) is told to the list's maker when they are an administrator under Drift or teach or mentor the pupil, and an
+-- administrator who teaches is asked the mark (section 820o, rls-owner-checks.sql).
+INSERT INTO tl_may VALUES ('F', 'app.consent_list_watchers(p_list uuid, p_school uuid, p_pupil uuid)');
 -- Ring hem (20270513090000): the numbers are a teacher's to ask, and an administrator who teaches is asked the mark (section 810 proves both).
 INSERT INTO tl_may VALUES ('F', 'app.call_home_contacts(p_student uuid)');
 
@@ -64939,7 +64956,8 @@ END $$;
 
 -- 510b. What the migration did NOT touch: every other arm of CrisisReports, and the 25 policies that stay with the administrator's arm for the same
 -- table and verb, are their text on main (the md5 of USING and WITH CHECK together); and those administrator arms ask the school, the role and for a
--- write the administrator's area, and nothing the mark could change.
+-- write the administrator's area, and nothing the mark could change. The four insert arms of AckReceipts and ConsentEntries have since been
+-- changed by 20270514091000 (a new row starts unanswered, and the staff write no retraction); their sums are of the text after it.
 CREATE TEMP TABLE tk_stay (tbl text, pol text, cmd "char", roles text, m text, admin_pol text, admin_m text) ON COMMIT DROP;
 INSERT INTO tk_stay VALUES
   ('CrisisAlarms', 'crisis_alarms_teacher_select', 'r', 'app_authenticated', 'e0298151a18368899dd5107682bd4d16', 'crisis_alarms_admin_select', 'd2772076d09a09c3527128976677ffa7'),
@@ -64954,12 +64972,12 @@ INSERT INTO tk_stay VALUES
   ('AbsenceReports', 'absence_reports_mentor_leave_insert', 'a', 'app_authenticated', 'cad00d0f11bb4157c3620397901d9975', 'absence_reports_admin_insert', '698e8dd7b50c3a30bbac1eb44e21cce9'),
   ('AbsenceWatchFindings', 'absence_watch_findings_mentor_select', 'r', 'app_authenticated', 'c64be10d09d9fdfcf6ddaea0ccbaf391', 'absence_watch_findings_admin_select', 'd2772076d09a09c3527128976677ffa7'),
   ('AckReceipts', 'ack_receipts_teacher_select', 'r', 'app_authenticated', '12f0ad29b0e81821980551c9c5b1049b', 'ack_receipts_admin_select', 'd2772076d09a09c3527128976677ffa7'),
-  ('AckReceipts', 'ack_receipts_teacher_insert', 'a', 'app_authenticated', '5858ce5b8ca2b0a8d506b0f690291a87', 'ack_receipts_admin_insert', '481e2c9778e33ec31fa8b600feac4d56'),
+  ('AckReceipts', 'ack_receipts_teacher_insert', 'a', 'app_authenticated', 'ce0cc32bdcbf03d0e4454fbb2fb9dd13', 'ack_receipts_admin_insert', 'd1840935b9584683ee0074d184768fbe'),
   ('AckRequests', 'ack_requests_teacher_select', 'r', 'app_authenticated', 'fdfc508a42e32d5fa0c49d42055ffbb8', 'ack_requests_admin_select', 'd2772076d09a09c3527128976677ffa7'),
   ('LessonPupilMoves', 'lesson_pupil_moves_teacher_select', 'r', 'app_authenticated', '67140519550c0f6d4db4f2bfab5748a8', 'lesson_pupil_moves_admin_select', 'd2772076d09a09c3527128976677ffa7'),
   ('ConsentAsks', 'consent_asks_teacher_insert', 'a', 'app_authenticated', 'dee13fbb570a6dd1d8f5b81aa93f5d57', 'consent_asks_admin_insert', '698e8dd7b50c3a30bbac1eb44e21cce9'),
   ('ConsentAsks', 'consent_asks_teacher_select', 'r', 'app_authenticated', '8293267f758b029371f975dd969aee51', 'consent_asks_admin_select', 'd2772076d09a09c3527128976677ffa7'),
-  ('ConsentEntries', 'consent_entries_teacher_insert', 'a', 'app_authenticated', 'd38ad50139d87a2fc4572da0e7a9cc97', 'consent_entries_admin_insert', '1a7e02ea8c319219c57584631d7919b7'),
+  ('ConsentEntries', 'consent_entries_teacher_insert', 'a', 'app_authenticated', 'eb91a413e24eb91e163c199503d169a8', 'consent_entries_admin_insert', 'de66e9ba6ce4651c5a5d2436e700afcc'),
   ('ConsentEntries', 'consent_entries_teacher_select', 'r', 'app_authenticated', '3996a58a3112b434d1872f8b02b53e75', 'consent_entries_admin_select', 'd2772076d09a09c3527128976677ffa7'),
   ('ConsentLists', 'consent_lists_teacher_insert', 'a', 'app_authenticated', '28ed19d5936cfb7ce75427c19a82b764', 'consent_lists_admin_insert', '13b365aff5c3985ddcc7cca98a5a7be5'),
   ('ConsentLists', 'consent_lists_teacher_select', 'r', 'app_authenticated', 'd107657cc84af39b7a47505cbe860e8a', 'consent_lists_admin_select', 'd2772076d09a09c3527128976677ffa7'),
@@ -65092,7 +65110,8 @@ BEGIN
 END $$;
 
 -- 510d. The one new function, app.teaches_like(role, mark): what it is (a plain, immutable SQL SELECT the planner inlines, no definer, no path), who may call it
--- (nobody: every function that asks it runs as the owner), who asks it (the six that ask it of a row, and no policy), and that it asks no more than the role.
+-- (nobody: every function that asks it runs as the owner), who asks it (the seven that ask it of a row, and no policy), and that it asks no more than the role.
+-- The seventh is app.consent_list_watchers (20270514091000), which asks it of the list's maker.
 DO $$
 DECLARE
   f constant regprocedure := 'app.teaches_like("UserRole", boolean)'::regprocedure;
@@ -65110,8 +65129,8 @@ BEGIN
   END IF;
   SELECT string_agg(q.oid::regprocedure::text, ', ' ORDER BY q.oid::regprocedure::text COLLATE "C") INTO askers FROM pg_proc q
    WHERE q.pronamespace IN ('app'::regnamespace, 'public'::regnamespace, 'sign_in'::regnamespace) AND q.prosrc LIKE '%teaches_like%' AND q.oid <> f;
-  IF askers IS DISTINCT FROM 'app.absence_stats_lessons(uuid,date,date,timestamp with time zone), app.absence_watch_digest_plan(uuid,"AbsenceWatchGroup",date,date,date), app.absence_watch_mentees(uuid,date), app.guardian_child_attendance(uuid,date,date), app.leave_mentors(uuid,uuid,date,date), app.reporting_lessons(uuid,date,date,timestamp with time zone)' THEN
-    RAISE EXCEPTION 'tk 510d: app.teaches_like is asked by % (the six that ask it of a row)', askers;
+  IF askers IS DISTINCT FROM 'app.absence_stats_lessons(uuid,date,date,timestamp with time zone), app.absence_watch_digest_plan(uuid,"AbsenceWatchGroup",date,date,date), app.absence_watch_mentees(uuid,date), app.consent_list_watchers(uuid,uuid,uuid), app.guardian_child_attendance(uuid,date,date), app.leave_mentors(uuid,uuid,date,date), app.reporting_lessons(uuid,date,date,timestamp with time zone)' THEN
+    RAISE EXCEPTION 'tk 510d: app.teaches_like is asked by % (the seven that ask it of a row)', askers;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_policy q WHERE (coalesce(pg_get_expr(q.polqual, q.polrelid), '') || coalesce(pg_get_expr(q.polwithcheck, q.polrelid), '')) LIKE '%teaches_like%') THEN
     RAISE EXCEPTION 'tk 510d: a policy asks app.teaches_like, which only a function that runs as the owner may';
@@ -75444,5 +75463,255 @@ BEGIN
        FROM pg_proc p WHERE p.oid = 'app.call_home_contacts(uuid)'::regprocedure));
 
   RAISE NOTICE 'ut 810: % checks', current_setting('vo.checks');
+END $$;
+ROLLBACK;
+
+
+-- ---------------------------------------------------------------------------
+-- Section 820: a guardian's no to a consent question (20270514091000). Fixtures: rls-checklistor-school. The reminder and who
+-- is told of a consent taken back are 820o's (rls-owner-checks.sql).
+--
+--   p1 (7A) has g1 and g2, p2 (7A) has g1, p3 (7B) has g3; t2 mentors 7A. 'full' makes the lists.
+-- ---------------------------------------------------------------------------
+
+-- A question about a consent: a list for 7A of the caller's own, a request of the rule ALL for the pairs 'p1:g1,...', linked.
+CREATE FUNCTION pg_temp.nj_ask(p_title text, p_pairs text) RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE
+  school uuid := app.current_school_id();
+  lst uuid := gen_random_uuid();
+  req uuid := gen_random_uuid();
+  pair text;
+BEGIN
+  UPDATE "AckSettings" SET enabled = true;
+  IF NOT FOUND THEN INSERT INTO "AckSettings" ("schoolId", enabled) VALUES (school, true); END IF;
+  INSERT INTO "ConsentLists" (id, "schoolId", "studentGroupId", title, body) VALUES (lst, school, pg_temp.clf('c7a'), p_title, 'Text');
+  INSERT INTO "AckRequests" (id, "schoolId", title, body, rule) VALUES (req, school, 'Samtycke: ' || p_title, 'Text', 'ALL');
+  FOREACH pair IN ARRAY string_to_array(p_pairs, ',') LOOP
+    INSERT INTO "AckReceipts" ("requestId", "schoolId", "studentId", "guardianId")
+    VALUES (req, school, pg_temp.clf(split_part(pair, ':', 1)), pg_temp.clf(split_part(pair, ':', 2)));
+  END LOOP;
+  INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (req, school, lst);
+  PERFORM set_config('app.test_nj_list', lst::text, true);
+  RETURN req;
+END $$;
+-- The rows of a pupil on a list, oldest first: kind/source, and * when a no has been taken back.
+CREATE FUNCTION pg_temp.nj_rows(p_list uuid, p_pupil text) RETURNS text LANGUAGE sql AS $$
+  SELECT coalesce(string_agg(e.kind::text || '/' || e.source::text || CASE WHEN e."retractedAt" IS NULL THEN '' ELSE '*' END, ',' ORDER BY e."recordedAt", e.id), '')
+    FROM "ConsentEntries" e WHERE e."listId" = p_list AND e."studentId" = pg_temp.clf(p_pupil)
+$$;
+-- The answers of the guardian's receipts, per pupil: y yes, n no, - none.
+CREATE FUNCTION pg_temp.nj_receipts(p_request uuid) RETURNS text LANGUAGE sql AS $$
+  SELECT string_agg(substr(s.email, 4, 2) || ':' || substr(g.email, 4, 2) || '=' ||
+                    CASE WHEN r."ackedAt" IS NOT NULL THEN 'y' WHEN r."declinedAt" IS NOT NULL THEN 'n' ELSE '-' END, ' ' ORDER BY s.email, g.email)
+    FROM "AckReceipts" r JOIN "Users" s ON s.id = r."studentId" JOIN "Users" g ON g.id = r."guardianId" WHERE r."requestId" = p_request
+$$;
+CREATE FUNCTION pg_temp.nj_asks() RETURNS text LANGUAGE sql AS $$
+  SELECT coalesce(string_agg(a.request_id::text || ':' || a.open::text, ',' ORDER BY a.request_id), '') FROM app.ack_consent_asks() a
+$$;
+
+BEGIN;
+SELECT pg_temp.cl_as('full');
+DO $$
+DECLARE
+  school uuid;
+  req uuid;
+  plain uuid;
+  lst uuid;
+  first_no timestamptz;
+  who text;
+BEGIN
+  PERFORM pg_temp.cl_load();
+  school := pg_temp.clf('school');
+  req := pg_temp.nj_ask('Fotografering', 'p1:g1,p1:g2,p2:g1');
+  lst := current_setting('app.test_nj_list')::uuid;
+  plain := gen_random_uuid();
+  INSERT INTO "AckRequests" (id, "schoolId", title, body, rule) VALUES (plain, school, 'Utflykt', 'Vi åker.', 'ALL');
+  INSERT INTO "AckReceipts" ("requestId", "schoolId", "studentId", "guardianId") VALUES (plain, school, pg_temp.clf('p1'), pg_temp.clf('g1'));
+
+  -- Which requests are consent questions is told to the guardians asked, and to nobody else.
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM pg_temp.cl_expect('820 g1 sees the consent question, open, and not the ordinary message', pg_temp.nj_asks(), req::text || ':true');
+  FOREACH who IN ARRAY ARRAY['g3', 'full', 't2', 'p1'] LOOP
+    PERFORM pg_temp.cl_as(who);
+    PERFORM pg_temp.cl_expect('820 ' || who || ' is told of no consent question', pg_temp.nj_asks(), '');
+  END LOOP;
+
+  -- Who may say no, and to what.
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM pg_temp.cl_refuses(format('SELECT app.ack_decline(%L)', plain), 'KV422', 'a no to a message that asks for no consent');
+  PERFORM pg_temp.cl_refuses(format('SELECT app.ack_decline(%L)', gen_random_uuid()), 'KV404', 'a no to a request that does not exist');
+  FOREACH who IN ARRAY ARRAY['t2', 'full', 'p1'] LOOP
+    PERFORM pg_temp.cl_as(who);
+    PERFORM pg_temp.cl_refuses(format('SELECT app.ack_decline(%L)', req), 'KV403', who || ' saying no');
+  END LOOP;
+  PERFORM pg_temp.cl_as('g3');
+  PERFORM pg_temp.cl_refuses(format('SELECT app.ack_decline(%L)', req), 'KV404', 'a guardian who was not asked');
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('820 a refused no writes nothing', pg_temp.nj_receipts(req), 'p1:g1=- p1:g2=- p2:g1=-');
+
+  -- A no: the guardian's own receipts and nobody else's, once; the list takes it at once, as a no where nothing was said.
+  PERFORM pg_temp.cl_as('g1');
+  first_no := app.ack_decline(req);
+  IF app.ack_decline(req) IS DISTINCT FROM first_no THEN RAISE EXCEPTION 'nej 820: a second no was stamped anew'; END IF;
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('820 g1''s no is for g1''s receipts', pg_temp.nj_receipts(req), 'p1:g1=n p1:g2=- p2:g1=n');
+  PERFORM pg_temp.cl_expect('820 p1 declined', pg_temp.nj_rows(lst, 'p1'), 'DECLINED/KVITTENS');
+  PERFORM pg_temp.cl_expect('820 p2 declined', pg_temp.nj_rows(lst, 'p2'), 'DECLINED/KVITTENS');
+  PERFORM pg_temp.cl_expect('820 nobody waits for the one who said no, and a no is no consent',
+    (SELECT string_agg(s.asked || '/' || s.acked || '/' || s.waiting || '/' || s.met::text, ', ' ORDER BY s.asked DESC) FROM app.ack_status(ARRAY[req]) s),
+    '2/0/1/false, 1/0/0/false');
+  PERFORM pg_temp.cl_expect('820 an ordinary no tells nobody', (SELECT count(*)::text FROM "Notifications" WHERE type = 'CONSENT_WITHDRAWN'), '0');
+
+  -- A yes after a no says that it changes the answer, and nothing happens otherwise.
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM pg_temp.cl_refuses(format('SELECT app.ack_confirm(%L)', req), 'KV412', 'a yes after a no without saying so');
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('820 the refused yes left the no', pg_temp.nj_receipts(req), 'p1:g1=n p1:g2=- p2:g1=n');
+  -- The other guardian's yes alone grants nothing while a no stands.
+  PERFORM pg_temp.cl_as('g2');
+  PERFORM app.ack_confirm(req);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('820 a yes beside a no grants nothing', pg_temp.nj_rows(lst, 'p1'), 'DECLINED/KVITTENS');
+
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_confirm(req, true);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('820 the change is a yes', pg_temp.nj_receipts(req), 'p1:g1=y p1:g2=y p2:g1=y');
+  PERFORM pg_temp.cl_expect('820 p1: both say yes now', pg_temp.nj_rows(lst, 'p1'), 'DECLINED/KVITTENS,GRANTED/KVITTENS');
+  PERFORM pg_temp.cl_expect('820 p2 likewise', pg_temp.nj_rows(lst, 'p2'), 'DECLINED/KVITTENS,GRANTED/KVITTENS');
+
+  -- A consent taken back in the app is a withdrawal, and the one who made the list is told, per pupil.
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_decline(req);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('820 p1 withdrawn', pg_temp.nj_rows(lst, 'p1'), 'DECLINED/KVITTENS,GRANTED/KVITTENS,WITHDRAWN/KVITTENS');
+  PERFORM pg_temp.cl_expect('820 p2 withdrawn', pg_temp.nj_rows(lst, 'p2'), 'DECLINED/KVITTENS,GRANTED/KVITTENS,WITHDRAWN/KVITTENS');
+  PERFORM pg_temp.cl_expect('820 the maker of the list is told of each, by name and list',
+    (SELECT string_agg((n."meta" -> 'children' -> 0 ->> 'name') || '|' || (n."meta" ->> 'listTitle') || '|' || ((n."meta" ->> 'listId')::uuid = lst)::text, ', ' ORDER BY n."meta" -> 'children' -> 0 ->> 'name')
+       FROM "Notifications" n WHERE n."type" = 'CONSENT_WITHDRAWN' AND n."userId" = pg_temp.clf('full')),
+    'Checklistor Elev Ett|Fotografering|true, Checklistor Elev Två|Fotografering|true');
+
+  -- And back: a new yes is written after the withdrawal.
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_confirm(req, true);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('820 the yes stands again', pg_temp.nj_rows(lst, 'p1'), 'DECLINED/KVITTENS,GRANTED/KVITTENS,WITHDRAWN/KVITTENS,GRANTED/KVITTENS');
+  -- A second withdrawal of the same question is a new row, and so is the yes after the first.
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_decline(req);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('820 a second withdrawal', pg_temp.nj_rows(lst, 'p1'), 'DECLINED/KVITTENS,GRANTED/KVITTENS,WITHDRAWN/KVITTENS,GRANTED/KVITTENS,WITHDRAWN/KVITTENS');
+
+  -- The staff write neither a no of a guardian's nor a retraction.
+  PERFORM pg_temp.cl_refuses(format($q$INSERT INTO "ConsentEntries" ("schoolId", "listId", "studentId", kind, "givenOn", "retractedAt") VALUES (%L, %L, %L, 'DECLINED', current_date, now())$q$, school, lst, pg_temp.clf('p2')),
+                             '42501', 'a staff answer born taken back');
+  PERFORM pg_temp.cl_refuses(format($q$INSERT INTO "AckReceipts" ("requestId", "schoolId", "studentId", "guardianId", "declinedAt") VALUES (%L, %L, %L, %L, now())$q$, plain, school, pg_temp.clf('p2'), pg_temp.clf('g1')),
+                             '42501', 'a receipt born declined');
+  PERFORM pg_temp.cl_denied('UPDATE "AckReceipts" SET "declinedAt" = now()', 'saying no by the table');
+END $$;
+ROLLBACK;
+
+-- 820, two guardians who say no, a staff no, a closed list and ended custody.
+BEGIN;
+SELECT pg_temp.cl_as('full');
+DO $$
+DECLARE
+  school uuid;
+  req uuid;
+  lst uuid;
+BEGIN
+  PERFORM pg_temp.cl_load();
+  school := pg_temp.clf('school');
+
+  -- Two noes of one request write one row; it is taken back when the last of them says yes.
+  req := pg_temp.nj_ask('Två nej', 'p1:g1,p1:g2');
+  lst := current_setting('app.test_nj_list')::uuid;
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_decline(req);
+  PERFORM pg_temp.cl_as('g2');
+  PERFORM app.ack_decline(req);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('820 two noes, one row', pg_temp.nj_rows(lst, 'p1'), 'DECLINED/KVITTENS');
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_confirm(req, true);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('820 one of two noes left: the row stands', pg_temp.nj_rows(lst, 'p1'), 'DECLINED/KVITTENS');
+  PERFORM pg_temp.cl_as('g2');
+  PERFORM app.ack_confirm(req, true);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('820 no no left, and both said yes', pg_temp.nj_rows(lst, 'p1'), 'DECLINED/KVITTENS,GRANTED/KVITTENS');
+
+  -- A no the staff wrote down after the question was asked stands over the answers in the app.
+  req := pg_temp.nj_ask('Personalens nej', 'p1:g1,p1:g2');
+  lst := current_setting('app.test_nj_list')::uuid;
+  INSERT INTO "ConsentEntries" ("schoolId", "listId", "studentId", kind, "givenOn") VALUES (school, lst, pg_temp.clf('p1'), 'DECLINED', current_date);
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_confirm(req);
+  PERFORM pg_temp.cl_as('g2');
+  PERFORM app.ack_confirm(req);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('820 two yeses after the staff''s no grant nothing', pg_temp.nj_rows(lst, 'p1'), 'DECLINED/REGISTERED');
+
+  -- An ended list takes no answer and no change; the question says so.
+  req := pg_temp.nj_ask('Avslutad', 'p1:g1,p1:g2,p2:g1');
+  lst := current_setting('app.test_nj_list')::uuid;
+  PERFORM pg_temp.cl_as('g2');
+  PERFORM app.ack_confirm(req);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM app.checklist_close_list(lst);
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM pg_temp.cl_expect('820 the ended question says so', (SELECT open::text FROM app.ack_consent_asks() WHERE request_id = req), 'false');
+  PERFORM pg_temp.cl_refuses(format('SELECT app.ack_decline(%L)', req), 'KV409', 'a no to an ended list');
+  PERFORM pg_temp.cl_refuses(format('SELECT app.ack_confirm(%L)', req), 'KV409', 'a yes to an ended list');
+  PERFORM pg_temp.cl_as('g2');
+  PERFORM pg_temp.cl_refuses(format('SELECT app.ack_decline(%L)', req), 'KV409', 'a change after the list was ended');
+  PERFORM pg_temp.cl_expect('820 an answer already given is said again without a write', (SELECT count(*)::text FROM (SELECT app.ack_confirm(req)) x), '1');
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('820 the ended list kept what was answered', pg_temp.nj_receipts(req), 'p1:g1=- p1:g2=y p2:g1=-');
+  PERFORM pg_temp.cl_expect('820 and wrote nothing', pg_temp.nj_rows(lst, 'p1') || pg_temp.nj_rows(lst, 'p2'), '');
+
+  -- A no taken back while the other has not answered: nothing stands, and the no is not counted.
+  req := pg_temp.nj_ask('Ångrat nej', 'p1:g1,p1:g2');
+  lst := current_setting('app.test_nj_list')::uuid;
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_decline(req);
+  PERFORM app.ack_confirm(req, true);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('820 the no is taken back', pg_temp.nj_rows(lst, 'p1'), 'DECLINED/KVITTENS*');
+
+  -- The staff's yes is later than g1's no and stands; g2's no after it withdraws it and is told.
+  req := pg_temp.nj_ask('Papper efter nej', 'p1:g1,p1:g2');
+  lst := current_setting('app.test_nj_list')::uuid;
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_decline(req);
+  PERFORM pg_temp.cl_as('full');
+  INSERT INTO "ConsentEntries" ("schoolId", "listId", "studentId", kind, "givenOn") VALUES (school, lst, pg_temp.clf('p1'), 'GRANTED', current_date);
+  PERFORM pg_temp.cl_as('g2');
+  PERFORM app.ack_decline(req);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('820 a no after the staff''s yes', pg_temp.nj_rows(lst, 'p1'), 'DECLINED/KVITTENS,GRANTED/REGISTERED,WITHDRAWN/KVITTENS');
+  PERFORM pg_temp.cl_expect('820 and it is told', (SELECT count(*)::text FROM "Notifications" n WHERE n."type" = 'CONSENT_WITHDRAWN' AND n."meta" ->> 'listId' = lst::text), '1');
+
+  -- A withdrawal is not taken back because the one who made it may no longer answer: g3 is asked beside g1 and g2 and says nothing.
+  INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES (school, pg_temp.clf('g3'), pg_temp.clf('p1'));
+  req := pg_temp.nj_ask('Vårdnad efter återkallande', 'p1:g1,p1:g2,p1:g3');
+  lst := current_setting('app.test_nj_list')::uuid;
+  INSERT INTO "ConsentEntries" ("schoolId", "listId", "studentId", kind, "givenOn") VALUES (school, lst, pg_temp.clf('p1'), 'GRANTED', current_date);
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_decline(req);
+  PERFORM pg_temp.cl_as('full');
+  DELETE FROM "GuardianStudents" WHERE "guardianId" = pg_temp.clf('g1') AND "studentId" = pg_temp.clf('p1');
+  PERFORM pg_temp.cl_as('g2');
+  PERFORM app.ack_confirm(req);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('820 the withdrawal stands when custody has ended', pg_temp.nj_rows(lst, 'p1'), 'GRANTED/REGISTERED,WITHDRAWN/KVITTENS');
+  INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES (school, pg_temp.clf('g1'), pg_temp.clf('p1'));
+  DELETE FROM "GuardianStudents" WHERE "guardianId" = pg_temp.clf('g3') AND "studentId" = pg_temp.clf('p1');
+
+  -- A guardian whose custody has ended answers nothing.
+  req := pg_temp.nj_ask('Vårdnaden upphör', 'p1:g1,p1:g2');
+  DELETE FROM "GuardianStudents" WHERE "guardianId" = pg_temp.clf('g2') AND "studentId" = pg_temp.clf('p1');
+  PERFORM pg_temp.cl_as('g2');
+  PERFORM pg_temp.cl_refuses(format('SELECT app.ack_decline(%L)', req), 'KV410', 'a no after custody has ended');
 END $$;
 ROLLBACK;

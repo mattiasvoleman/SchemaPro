@@ -473,6 +473,7 @@ describe('ConsentService', () => {
         note: 'Ringde',
         recordedByName: 'Tora Lind',
         recordedAt: '2026-10-06T08:00:00.000Z',
+        retractedAt: null,
       });
       expect(anna.entry).toEqual(anna.history[0]);
       expect(anna.ask).toBeNull();
@@ -738,6 +739,28 @@ describe('ConsentService', () => {
       const { rows } = await service.detail('l-1', admin);
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({ className: null, inClass: false, state: 'GRANTED', canWrite: true });
+    });
+  });
+
+  describe('a no that was changed to a yes', () => {
+    it('stays in the history and decides nothing', async () => {
+      const { tx, service } = setup();
+      school(tx);
+      tx['consentEntry']!['findMany']!.mockResolvedValue([
+        // The no was recorded last and taken back: the earlier yes is what stands.
+        entry('e-n', 'p-2', 'DECLINED', '2026-10-06T08:00:00Z', { source: 'KVITTENS', recordedById: null, givenBy: null, retractedAt: new Date('2026-10-07T08:00:00Z') }),
+        entry('e-y', 'p-2', 'GRANTED', '2026-10-05T08:00:00Z'),
+        entry('e-m', 'p-5', 'DECLINED', '2026-10-06T08:00:00Z', { source: 'KVITTENS', recordedById: null, givenBy: null, retractedAt: new Date('2026-10-07T08:00:00Z') }),
+      ]);
+      const { rows } = await service.detail('l-1', admin);
+      const bo = rows.find((row) => row.studentId === 'p-2')!;
+      expect(bo).toMatchObject({ state: 'GRANTED', entry: { id: 'e-y', retractedAt: null } });
+      expect(bo.history.map((e) => [e.id, e.retractedAt])).toEqual([
+        ['e-n', '2026-10-07T08:00:00.000Z'],
+        ['e-y', null],
+      ]);
+      // A pupil whose only answer was taken back has none.
+      expect(rows.find((row) => row.studentId === 'p-5')).toMatchObject({ state: 'MISSING', entry: null });
     });
   });
 
@@ -1079,6 +1102,8 @@ describe('ConsentService', () => {
         studentIds: ['p-2', 'p-5'],
       });
       expect(user).toBe(admin);
+      // Kvittens is told that it is a question about a consent: its words ask for an answer.
+      expect(ack.createThen.mock.calls[0]![3]).toEqual({ consent: true });
       // The link is written by the callback, with the transaction Kvittens opened, and not before.
       expect(tx['consentAsk']!['createMany']).toHaveBeenCalledTimes(1);
       expect(tx['consentAsk']!['createMany']).toHaveBeenCalledWith({ data: [{ ackRequestId: 'req-9', schoolId: 'school-1', listId: 'l-1' }] });

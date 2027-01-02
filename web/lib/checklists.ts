@@ -214,9 +214,11 @@ export interface ConsentEntryView {
   givenOn: string;
   givenBy: string | null;
   note: string | null;
-  /** Null for a confirmation in the app. */
+  /** Null for an answer in the app. */
   recordedByName: string | null;
   recordedAt: string;
+  /** A guardian's no that was changed to a yes: it stays in the history and decides nothing. */
+  retractedAt: string | null;
 }
 
 export interface ConsentAskView {
@@ -591,6 +593,15 @@ export function unansweredIds(rows: readonly ConsentRow[]): string[] {
 export function stillWritable(chosen: readonly string[], rows: readonly ConsentRow[]): string[] {
   const known = new Set(writableIds(rows));
   return chosen.filter((id) => known.has(id));
+}
+
+/**
+ * The days of the noes given in Rastra that stand for the chosen pupils: the
+ * pupil's latest counting answer is a guardian's no, whatever waits after it.
+ */
+export function appNoDates(rows: readonly Pick<ConsentRow, "studentId" | "entry">[], chosen: readonly string[]): string[] {
+  const wanted = new Set(chosen);
+  return rows.flatMap((row) => (wanted.has(row.studentId) && row.entry?.source === "KVITTENS" && row.entry.kind !== "GRANTED" ? [row.entry.givenOn] : []));
 }
 
 /** What POST /ask takes: the chosen pupils, or nothing for every pupil with no answer. */

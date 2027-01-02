@@ -381,6 +381,8 @@ describe('PupilOnboardingService.read', () => {
     });
     expect((await service.read(PUPIL, admin)).consents).toEqual([{ listId: 'k-new', title: 'Simning' }]);
     expect(tx['consentList']!['findMany']!.mock.calls[0]![0].where).toEqual({ schoolId: 'school-1', studentGroupId: 'c7a', closedAt: null });
+    // An answer that has been taken back is no answer: the pupil it belonged to is still to be asked.
+    expect(tx['consentEntry']!['findMany']!.mock.calls[0]![0].where).toEqual({ schoolId: 'school-1', studentId: PUPIL, listId: { in: expect.any(Array) }, retractedAt: null });
   });
 
   it('is read in the läslogg as the pupil and their guardians, and the pupil as a group’s', async () => {

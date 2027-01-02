@@ -28,9 +28,9 @@ export const LIST_BODY_MAX = 1700;
 export const TICK_MAX = 300;
 export const ASK_MAX = 2000;
 
-/** What the guardian reads under the list's text: that a confirmation is the consent, and that it can be taken back. */
+/** What the guardian reads under the list's text: that it asks for an answer, and until when the answer can be changed. */
 export const CONSENT_FOOTER =
-  'Genom att bekräfta ger du ditt samtycke. Du kan ta tillbaka det när som helst genom att kontakta skolan.';
+  'Svara om du samtycker. Du kan ändra svaret tills skolan avslutar listan. Därefter tar du tillbaka ett samtycke genom att kontakta skolan.';
 export const CONSENT_TITLE_PREFIX = 'Samtycke: ';
 
 export const CHECKLIST_NOT_FOUND = 'CHECKLIST_NOT_FOUND';

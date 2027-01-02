@@ -2,10 +2,15 @@
 
 import { useCallback, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import { isUnanswered } from "@/lib/absence-desk";
 import { api } from "@/lib/api";
 import {
+  itemsOf,
   withConfirmedPages,
+  withDeclinedPages,
+  withReadPages,
   type AckConfirmed,
+  type AckDeclined,
   type AckCreated,
   type AckDetail,
   type AckListItem,
@@ -64,6 +69,34 @@ const BASE = "/api/v1/acknowledgements";
 const pageOf = (path: string, after: string | undefined) => (after ? `${path}?after=${encodeURIComponent(after)}` : path);
 
 type Pages<T> = InfiniteData<AckPage<T>, string | undefined>;
+
+/** How long a press waits for the gateway, and the read after a press with no answer for the list. */
+export const ANSWER_WITHIN_MS = 15_000;
+
+/**
+ * A press that came to nothing the gateway said. OFFLINE: the browser has no network and nothing was sent.
+ * LOST: no answer of the gateway's own, and the message read again does not show what was pressed.
+ * LOST_UNREAD: no answer, and the message could not be read again either.
+ */
+export class PressFailure extends Error {
+  constructor(readonly kind: "OFFLINE" | "LOST" | "LOST_UNREAD") {
+    super(kind);
+    this.name = "PressFailure";
+  }
+}
+
+/** What the call answers, or a rejection when the time runs out; the call is then cancelled where it can be. */
+function inTime<T>(call: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const gaveUp = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error("No answer in time."));
+    }, ANSWER_WITHIN_MS);
+  });
+  return Promise.race([call(controller.signal), gaveUp]).finally(() => clearTimeout(timer));
+}
 
 /**
  * A list read a page at a time: the first page is the query, and `fetchNextPage` asks for the one after
@@ -199,8 +232,40 @@ export function useAckActions() {
       void queryClient.invalidateQueries({ queryKey: ACK_KEYS.usage });
     },
   });
+  // The message read again off the page that holds it and written into the pages loaded; undefined: it cannot be read.
+  const readBack = async (id: string): Promise<AckMine | undefined> => {
+    const held = itemsOf(queryClient.getQueryData<Pages<AckMine>>(ACK_KEYS.mine));
+    const at = held.findIndex((one) => one.id === id);
+    // The page after the message above it starts with this one, whatever has come in since.
+    const after = at > 0 ? held[at - 1]!.id : undefined;
+    const page = await inTime(() => api.get<AckPage<AckMine>>(pageOf(`${BASE}/mine`, after))).catch(() => undefined);
+    const read = page?.items.find((one) => one.id === id);
+    if (read) queryClient.setQueryData<Pages<AckMine>>(ACK_KEYS.mine, (data) => (data ? withReadPages(data, read) : data));
+    return read;
+  };
+  // One press on a message. With no answer of the gateway's own what was pressed may have been saved, so the
+  // message is read again before anything is said of it, and saved counts as saved.
+  const pressed = async <T>(id: string, yes: boolean, call: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+    if (navigator.onLine === false) throw new PressFailure("OFFLINE");
+    try {
+      return await inTime(call);
+    } catch (error) {
+      if (!isUnanswered(error)) throw error;
+      const read = await readBack(id);
+      if (!read) throw new PressFailure("LOST_UNREAD");
+      if (yes ? read.ackedAt === null : read.answer !== "NO") throw new PressFailure("LOST");
+      return (yes ? { ackedAt: read.ackedAt } : { declinedAt: read.answeredAt }) as T;
+    }
+  };
+  // A refusal says the list on screen is stale. Not so a press that was not sent or got no answer: the message
+  // has been read by itself, and a read of the whole list would drop the older pages.
+  const readAfterRefusal = (error: unknown) => {
+    if (!(error instanceof PressFailure)) void queryClient.invalidateQueries({ queryKey: ACK_KEYS.mine });
+  };
   const confirm = useMutation({
-    mutationFn: (id: string) => api.post<AckConfirmed>(`${BASE}/${id}/confirm`),
+    // Never held back until the network returns: an answer is given now or not at all.
+    networkMode: "always",
+    mutationFn: (id: string) => pressed(id, true, (signal) => api.post<AckConfirmed>(`${BASE}/${id}/confirm`, undefined, signal)),
     // The gateway answers the time of the first confirmation, also to a second tap: write it into the pages
     // loaded, since the request may be on any of them.
     onSuccess: (done, id) =>
@@ -208,7 +273,7 @@ export function useAckActions() {
         data ? withConfirmedPages(data, id, done.ackedAt) : data,
       ),
     // 404 and 409 say the list on screen is stale: the request is no longer the guardian's.
-    onError: () => void queryClient.invalidateQueries({ queryKey: ACK_KEYS.mine }),
+    onError: readAfterRefusal,
   });
   const stopReminder = useMutation({
     mutationFn: (id: string) => api.post<AckReminderStopped>(`${BASE}/${id}/stop-reminder`),
@@ -220,5 +285,22 @@ export function useAckActions() {
       void queryClient.invalidateQueries({ queryKey: ACK_KEYS.detail(id) });
     },
   });
-  return { updateSettings, create, confirm, stopReminder };
+  // A yes or a no to a consent question. A yes says that it is one, and `change` that it takes back the guardian's own no.
+  const answer = useMutation({
+    networkMode: "always",
+    mutationFn: ({ id, yes, change }: { id: string; yes: boolean; change: boolean }): Promise<AckConfirmed | AckDeclined> =>
+      pressed<AckConfirmed | AckDeclined>(id, yes, (signal) =>
+        yes
+          ? api.post<AckConfirmed>(`${BASE}/${id}/confirm`, { consent: true, ...(change ? { change: true } : {}) }, signal)
+          : api.post<AckDeclined>(`${BASE}/${id}/decline`, undefined, signal),
+      ),
+    onSuccess: (done, { id }) =>
+      queryClient.setQueryData<InfiniteData<AckPage<AckMine>, string | undefined>>(ACK_KEYS.mine, (data) => {
+        if (!data) return data;
+        return "ackedAt" in done ? withConfirmedPages(data, id, done.ackedAt) : withDeclinedPages(data, id, done.declinedAt);
+      }),
+    // A list ended meanwhile, an answer from another device: the card on screen is read again.
+    onError: readAfterRefusal,
+  });
+  return { updateSettings, create, confirm, answer, stopReminder };
 }

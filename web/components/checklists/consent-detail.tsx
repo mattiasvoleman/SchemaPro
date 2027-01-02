@@ -8,6 +8,7 @@ import { useConsentDetail } from "@/lib/checklists-queries";
 import {
   CHECKLIST_NOT_FOUND,
   CONSENT_KINDS,
+  appNoDates,
   namesOfIds,
   setChosen,
   stillWritable,
@@ -147,6 +148,7 @@ export function ConsentDetailView({
         listId: id,
         entryKind,
         studentIds: chosen,
+        appNoes: appNoDates(detail.rows, chosen),
         onDone: (written) => {
           say(t(`detail.written.${entryKind}`, { count: written }));
           setPicked([]);
@@ -353,7 +355,7 @@ export function ConsentDetailView({
                               {row.history.map((entry) => (
                                 <li key={entry.id}>
                                   <span className="font-medium">
-                                    {t(`state.${entry.kind}`)} {day(entry.givenOn)}
+                                    {t(entry.retractedAt ? "detail.retracted" : `state.${entry.kind}`)} {day(entry.givenOn)}
                                   </span>
                                   <span className="text-muted-foreground">
                                     {" · "}

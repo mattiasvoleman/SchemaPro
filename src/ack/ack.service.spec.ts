@@ -1,9 +1,10 @@
-import { ConflictException, ForbiddenException, HttpStatus, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, HttpStatus, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
 import type { PrismaService } from '../database/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import { AckService } from './ack.service';
+import { requestedEntries } from './ack-notices';
 
 const admin = testUser({ schoolId: 'school-1', userId: 'admin-1' });
 const teacher = testUser({ schoolId: 'school-1', userId: 'teacher-1', role: 'TEACHER' as never });
@@ -294,6 +295,19 @@ describe('AckService', () => {
       expect(tx['ackRequest']!['createMany']!.mock.calls[0]![0].data[0].id).toBe(created.id);
     });
 
+    it.each([
+      [true, { consent: true }],
+      [false, {}],
+    ])('tells the guardians what kind of message it is: a consent question (%s) says so in the notice, which the push is worded from', async (consent, extra) => {
+      const { tx, notifications, service } = setup();
+      ready(tx);
+      const { created } = await service.createThen(dto, admin, async () => undefined, { consent });
+      expect(notifications.notifyUsers).toHaveBeenCalledTimes(1);
+      const notice = notifications.notifyUsers.mock.calls[0]![1];
+      expect(notice.meta).toEqual({ requestId: created.id, title: dto.title, ...extra });
+      expect(notice.email).toEqual(requestedEntries(created.id, dto.title, consent).email);
+    });
+
     it('does not run the callback when the request is refused before it is written', async () => {
       const { tx, service } = setup();
       const then = jest.fn();
@@ -446,6 +460,18 @@ describe('AckService', () => {
       expect(tx['ackReceipt']!['findMany']).not.toHaveBeenCalled();
     });
 
+    it('says whether the request is a question about a consent list', async () => {
+      const { tx, service } = setup();
+      tx['ackRequest']!['findUnique']!.mockResolvedValue(request);
+      tx['ackReceipt']!['findMany']!.mockResolvedValue([]);
+      raw(tx, { 'app.ack_status': [], 'app.ack_open_pairs': [] });
+      tx['consentAsk']!['findFirst']!.mockResolvedValue(null);
+      expect((await service.detail(REQ, admin)).consent).toBe(false);
+      tx['consentAsk']!['findFirst']!.mockResolvedValue({ listId: 'list-1' });
+      expect((await service.detail(REQ, admin)).consent).toBe(true);
+      expect(tx['consentAsk']!['findFirst']).toHaveBeenLastCalledWith({ where: { ackRequestId: REQ }, select: { listId: true } });
+    });
+
     it('says WRITTEN, with no time for the mail, while the delivery has not said the e-mail and the push were taken', async () => {
       const { tx, service } = setup();
       tx['ackRequest']!['findUnique']!.mockResolvedValue({ ...request, reminderMirroredAt: null });
@@ -491,6 +517,41 @@ describe('AckService', () => {
       ]);
       // PEOPLE for the pupils and the guardians, GUARDIANS for whose guardian is whose.
       expect(tx.$executeRaw).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('detail of a consent question', () => {
+    it('says that a guardian who answered no has declined, and when', async () => {
+      const { tx, service } = setup();
+      tx['ackRequest']!['findUnique']!.mockResolvedValue({
+        id: REQ,
+        authorId: 'teacher-1',
+        title: 'Foto',
+        body: 'Text',
+        rule: 'ALL',
+        authorName: 'Mentor A',
+        createdAt: new Date('2026-11-02T08:00:00Z'),
+        remindAt: null,
+        reminderSentAt: null,
+        reminderOutcome: null,
+        reminderMirroredAt: null,
+      });
+      tx['ackReceipt']!['findMany']!.mockResolvedValue([
+        {
+          studentId: 'p-1',
+          guardianId: 'g-1',
+          ackedAt: null,
+          declinedAt: new Date('2026-11-02T10:00:00Z'),
+          remindedAt: null,
+          student: { firstName: 'Elev', lastName: 'Ett', studentGroup: { name: '7A' } },
+          guardian: { firstName: 'Vård', lastName: 'Ett' },
+        },
+      ]);
+      raw(tx, { 'app.ack_status': [{ request_id: REQ, student_id: 'p-1', asked: 1, acked: 0, waiting: 0, met: false }], 'app.ack_open_pairs': [{ student_id: 'p-1', guardian_id: 'g-1' }] });
+      const [pupil] = (await service.detail(REQ, admin)).pupils;
+      expect(pupil!.guardians).toEqual([
+        { id: 'g-1', name: 'Vård Ett', state: 'DECLINED', ackedAt: null, declinedAt: '2026-11-02T10:00:00.000Z', remindedAt: null },
+      ]);
     });
   });
 
@@ -615,6 +676,117 @@ describe('AckService', () => {
       expect(tx['ackRequest']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ take: 3, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] }));
       await service.mine(guardian, { after: 'r-2', limit: 2 });
       expect(tx['ackRequest']!['findMany']).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: { id: 'r-2' }, skip: 1 }));
+    });
+  });
+
+  describe('mine: a consent question', () => {
+    const request = (id: string, receipts: Array<{ ackedAt: Date | null; declinedAt: Date | null }>) => ({
+      id,
+      title: `T ${id}`,
+      body: 'Text',
+      rule: 'ALL',
+      authorName: 'Mentor A',
+      createdAt: new Date('2026-11-02T08:00:00Z'),
+      receipts: receipts.map((r, n) => ({ studentId: `p-${n}`, ...r, student: { firstName: 'Elev', lastName: 'Barn' } })),
+    });
+    const at = (hour: number) => new Date(`2026-11-03T${hour}:00:00Z`);
+
+    it('says which ask for a consent, what was answered and whether the list still takes answers', async () => {
+      const { tx, service } = setup();
+      tx['ackRequest']!['findMany']!.mockResolvedValue([
+        request('plain', [{ ackedAt: at(10), declinedAt: null }]),
+        request('open', [{ ackedAt: null, declinedAt: null }]),
+        request('no', [
+          { ackedAt: null, declinedAt: at(12) },
+          { ackedAt: at(9), declinedAt: null },
+        ]),
+        request('ended', [{ ackedAt: at(11), declinedAt: null }]),
+      ]);
+      raw(tx, {
+        'app.ack_consent_asks': [
+          { request_id: 'open', open: true },
+          { request_id: 'no', open: true },
+          { request_id: 'ended', open: false },
+        ],
+      });
+      const { items } = await service.mine(guardian);
+      expect(items.map((m) => [m.id, m.consent, m.answer, m.answeredAt, m.closed, m.ackedAt])).toEqual([
+        ['plain', false, 'YES', '2026-11-03T10:00:00.000Z', false, '2026-11-03T10:00:00.000Z'],
+        ['open', true, null, null, false, null],
+        // A no about one child is the request's answer, and nothing reads as confirmed.
+        ['no', true, 'NO', '2026-11-03T12:00:00.000Z', false, null],
+        ['ended', true, 'YES', '2026-11-03T11:00:00.000Z', true, '2026-11-03T11:00:00.000Z'],
+      ]);
+    });
+
+    it('asks the database about consents only when there is something to ask about', async () => {
+      const { tx, service } = setup();
+      tx['ackRequest']!['findMany']!.mockResolvedValue([]);
+      await service.mine(guardian);
+      expect(tx.$queryRaw).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('decline', () => {
+    it('answers the time the database stamped, and asks it for a no', async () => {
+      const { tx, service } = setup();
+      raw(tx, { 'app.ack_decline': [{ at: new Date('2026-11-03T10:00:00Z') }] });
+      expect(await service.decline(REQ, guardian)).toEqual({ declinedAt: '2026-11-03T10:00:00.000Z' });
+    });
+
+    it.each([
+      ['KV403', ForbiddenException, 'ACK_NOT_A_GUARDIAN'],
+      ['KV404', NotFoundException, 'ACK_NOT_FOUND'],
+      ['KV409', ConflictException, 'ACK_CONSENT_LIST_CLOSED'],
+      ['KV410', ConflictException, 'ACK_CUSTODY_ENDED'],
+      ['KV412', ConflictException, 'ACK_ANSWER_CHANGE_NEEDED'],
+      ['KV422', UnprocessableEntityException, 'ACK_NOT_A_CONSENT_ASK'],
+    ])('answers %s with its own code, to a no and to a yes', async (state, type, code) => {
+      const { tx, service } = setup();
+      tx.$queryRaw.mockRejectedValue(sqlState(state));
+      for (const answer of [() => service.decline(REQ, guardian), () => service.confirm(REQ, guardian, false, true)]) {
+        const error = await answer().catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(type);
+        expect((error as { response: { code: string } }).response.code).toBe(code);
+      }
+    });
+
+    it('tells the database that a yes is a change only when the request says so', async () => {
+      const { tx, service } = setup();
+      const asked: unknown[][] = [];
+      tx.$queryRaw.mockImplementation((_strings: unknown, ...values: unknown[]) => {
+        asked.push(values);
+        return Promise.resolve([{ at: new Date('2026-11-03T10:00:00Z') }]);
+      });
+      await service.confirm(REQ, guardian, false, true);
+      await service.confirm(REQ, guardian, true, true);
+      expect(asked).toEqual([
+        [REQ, false],
+        [REQ, true],
+      ]);
+    });
+  });
+
+  describe('confirm: a question about a consent', () => {
+    const written = (tx: ReturnType<typeof setup>['tx']) => tx.$queryRaw.mock.calls.map(([strings]) => sqlOf(strings)).filter((sql) => sql.includes('app.ack_confirm'));
+
+    it('takes no yes that does not say it is one, with or without a change, and writes nothing', async () => {
+      const { tx, service } = setup();
+      raw(tx, { 'app.ack_consent_asks': [{}], 'app.ack_confirm': [{ at: new Date('2026-11-03T10:00:00Z') }] });
+      for (const change of [false, true]) {
+        const error = await service.confirm(REQ, guardian, change).catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(BadRequestException);
+        expect((error as { response: { code: string } }).response.code).toBe('CONSENT_ANSWER_REQUIRED');
+      }
+      expect(written(tx)).toHaveLength(0);
+    });
+
+    it('takes one that says so, without asking what kind of message it is', async () => {
+      const { tx, service } = setup();
+      raw(tx, { 'app.ack_confirm': [{ at: new Date('2026-11-03T10:00:00Z') }] });
+      expect(await service.confirm(REQ, guardian, false, true)).toEqual({ ackedAt: '2026-11-03T10:00:00.000Z' });
+      expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(written(tx)).toHaveLength(1);
     });
   });
 

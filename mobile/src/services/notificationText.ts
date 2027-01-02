@@ -259,10 +259,19 @@ function sentence(entry: NotificationRow, t: Translate, locale: Locale): string 
       // left out, and the sentence says "a message" instead of ending on a
       // colon.
       const title = typeof meta['title'] === 'string' ? meta['title'].trim() : '';
+      // A question about a consent asks for an answer, not a confirmation.
+      const consent = meta['consent'] === true;
       if (entry.type === 'ACK_REQUESTED') {
-        return title ? t('acks.notice.requested', { title }) : t('acks.notice.requestedNoTitle');
+        if (!title) return t(consent ? 'acks.notice.consentRequestedNoTitle' : 'acks.notice.requestedNoTitle');
+        return t(consent ? 'acks.notice.consentRequested' : 'acks.notice.requested', { title });
       }
-      return title ? t('acks.notice.reminder', { title }) : t('acks.notice.reminderNoTitle');
+      if (!title) return t(consent ? 'acks.notice.consentReminderNoTitle' : 'acks.notice.reminderNoTitle');
+      return t(consent ? 'acks.notice.consentReminder' : 'acks.notice.reminder', { title });
+    }
+    case 'CONSENT_WITHDRAWN': {
+      // A guardian took a consent back in the app: to whoever made the list, with the pupil named before it.
+      const title = typeof meta['listTitle'] === 'string' ? meta['listTitle'].trim() : '';
+      return title ? t('acks.notice.consentWithdrawn', { title }) : t('acks.notice.consentWithdrawnNoTitle');
     }
     case 'LEAVE_CONSENT_REQUESTED':
     case 'LEAVE_CONSENT_REMINDER':

@@ -466,7 +466,7 @@ describe('the rows of a table that is about a pupil', () => {
   it("hides, in the two tables of Checklistor, the pupil's state: what a guardian decided, who gave it and the note, and a proof's note and reason, and nothing of the act (granskning #288, M1)", () => {
     const hidden = (table: string) => files.find((file) => file.table === table)!.dump.pupil!;
     expect(hidden('InstructionProofs')).toEqual({ column: 'studentId', hides: ['note', 'voidReason'] });
-    expect(hidden('ConsentEntries')).toEqual({ column: 'studentId', hides: ['kind', 'givenOn', 'givenBy', 'note'] });
+    expect(hidden('ConsentEntries')).toEqual({ column: 'studentId', hides: ['kind', 'givenOn', 'givenBy', 'note', 'retractedAt'] });
     // The act is who ticked or wrote, and the template or list: never in a hidden column.
     for (const file of files.filter((item) => ['InstructionProofs', 'ConsentEntries'].includes(item.table))) {
       for (const act of ['instructorId', 'recordedById', 'voidedById', 'templateId', 'listId', 'instructedOn', 'recordedAt', 'source']) expect(file.dump.pupil!.hides).not.toContain(act);
@@ -482,7 +482,7 @@ describe('the rows of a table that is about a pupil', () => {
     expect(emptyPupilPart(proofs, teachers, new Set([TEACHER]))).toBe(3);
     expect(teachers[0]).toEqual({ studentId: null, instructedOn: '2026-11-02', instructorId: TEACHER, note: null, voidReason: null });
     expect(emptyPupilPart(answers, mentors, new Set([TEACHER]))).toBe(5);
-    expect(mentors[0]).toEqual({ studentId: null, kind: null, givenOn: null, givenBy: null, note: null, recordedById: TEACHER });
+    expect(mentors[0]).toEqual({ studentId: null, kind: null, givenOn: null, givenBy: null, note: null, retractedAt: null, recordedById: TEACHER });
     expect(emptyPupilPart(proofs, [pupils[0]!], new Set([OTHER]))).toBe(0);
     expect(emptyPupilPart(answers, [pupils[1]!], new Set([OTHER]))).toBe(0);
     expect(pupils[0]).toEqual(proof());

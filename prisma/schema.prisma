@@ -143,6 +143,8 @@ enum NotificationType {
   FIXED_CLEANINGS_PAUSE
   /// Kommande has changed in the eight weeks it opens with: one a day to the pupil and the guardians, when the school has it on (20270425090000).
   COMING_DIGEST
+  /// To whoever made a consent list, and otherwise the class's mentors: a guardian took a consent back in the app (20270514091000). In the inbox only.
+  CONSENT_WITHDRAWN
 }
 
 /// A decision on an absent rastvakt's pass (20261210090000).
@@ -7507,14 +7509,16 @@ model AckRequest {
 /// One guardian asked about one pupil in one request, and when they confirmed
 /// (20270117091000). The row is the snapshot of who was asked at the time: a
 /// guardian linked later is not in it, and a guardian whose link has ended
-/// stays in it and can no longer confirm. ackedAt and remindedAt are written by
-/// app.ack_confirm and app.ack_remind_request and nothing else.
+/// stays in it and can no longer confirm. ackedAt (a yes), declinedAt (a no to a
+/// consent question) and remindedAt are written by app.ack_confirm, app.ack_decline
+/// and app.ack_remind_request and nothing else.
 model AckReceipt {
   requestId  String    @db.Uuid
   studentId  String    @db.Uuid
   guardianId String    @db.Uuid
   schoolId   String    @db.Uuid
   ackedAt    DateTime? @db.Timestamptz(6)
+  declinedAt DateTime? @db.Timestamptz(6)
   remindedAt DateTime? @db.Timestamptz(6)
   createdAt  DateTime  @default(now()) @db.Timestamptz(6)
 
@@ -7822,6 +7826,8 @@ model ConsentEntry {
   ackRequestId String?            @db.Uuid
   recordedById String?            @db.Uuid
   recordedAt   DateTime           @default(now()) @db.Timestamptz(6)
+  /// A guardian's no from the app that no guardian says any more, with no yes in its place: it no longer counts (20270514091000).
+  retractedAt  DateTime?          @db.Timestamptz(6)
 
   school  School      @relation(fields: [schoolId], references: [id], onDelete: Cascade)
   list    ConsentList @relation(fields: [listId, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)

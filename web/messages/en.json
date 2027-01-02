@@ -108,6 +108,7 @@
       "COMING_TASK_NOT_YOURS": "Tests and hand-ins are added by whoever teaches the group the subject, by the class teacher, or by an administrator.",
       "COMING_TASK_STALE": "Someone else has changed the task since you opened it.",
       "COMING_TITLE_INVALID": "The title has to be a single line of 1–{max} characters.",
+      "CONSENT_ANSWER_REQUIRED": "This is a question about your consent. Answer I consent or I do not consent.",
       "CONSTRAINT_RESOURCE_MISMATCH": "The constraint must point at {resourceType, select, TEACHER {a teacher} ROOM {a room} STUDENT_GROUP {a group} other {the matching resource}}.",
       "COVERAGE_PLANNED_ADMIN_ONLY": "The pupils' planned time is read by the administrator.",
       "COVER_AVAILABILITY_NOT_FOUND": "The availability does not exist.",
@@ -5358,7 +5359,10 @@
     },
     "ack": {
       "ACK_REQUESTED": "The school asks you to confirm: {title}",
-      "ACK_REMINDER": "Reminder: the school is waiting for your confirmation of {title}"
+      "ACK_REMINDER": "Reminder: the school is waiting for your confirmation of {title}",
+      "CONSENT_WITHDRAWN": "The consent was taken back in Rastra: {title}",
+      "ACK_REQUESTED_CONSENT": "The school asks for your consent: {title}",
+      "ACK_REMINDER_CONSENT": "Reminder: the school is waiting for your answer about consent: {title}"
     },
     "lessonPupilMoved": "A pupil’s lesson ({when}) is now {subject}.",
     "lessonMoved": "The lesson ({when}) is now {subject}.",
@@ -11760,6 +11764,7 @@
       "sent": "Sent",
       "sentValue": "{moment} by {author}",
       "reminder": "Reminder",
+      "reminderHeld": "Not sent. It was due {moment}; the reminder waits as long as a no stands.",
       "reminderState": {
         "NONE": "No reminder",
         "SCHEDULED": "Goes out {moment} to whoever has not confirmed by then, also when another guardian of the same pupil has",
@@ -11797,7 +11802,9 @@
       "loadFailed": "The request could not be loaded",
       "loadFailedHint": "Nothing has changed. Try again in a moment.",
       "notFoundTitle": "The request does not exist",
-      "notFound": "It may have been removed, or it is about none of your pupils."
+      "notFound": "It may have been removed, or it is about none of your pupils.",
+      "guardianDeclined": "Answered no {moment}",
+      "pupilDeclined": "Answered no"
     },
     "guardian": {
       "listTitle": "Your messages",
@@ -11822,7 +11829,37 @@
       "emptyTitle": "No messages to confirm",
       "empty": "When the school asks you to confirm a message about your child, it shows here and you get a notice.",
       "loadFailed": "The messages could not be loaded",
-      "loadFailedHint": "Reload the page in a moment."
+      "loadFailedHint": "Reload the page in a moment.",
+      "summaryAnswer": "{count, plural, =0 {No message is waiting for you} one {# message is waiting for you} other {# messages are waiting for you}}",
+      "allRuleConsent": "The school asks all guardians to answer.",
+      "consentYes": "I consent",
+      "consentNo": "I do not consent",
+      "answering": "Saving your answer…",
+      "answeredYes": "You consent, answered {moment}",
+      "answeredNo": "You do not consent, answered {moment}",
+      "unanswered": "You have not answered.",
+      "change": "Change your answer",
+      "changeToNoTitle": "Change your answer to no?",
+      "changeToNo": "You will no longer have given your consent. The school is told.",
+      "changeToYesTitle": "Change your answer to yes?",
+      "changeToYes": "You give your consent.",
+      "closedYes": "The question is closed. Contact the school if you want to take your consent back.",
+      "closedOther": "The question is closed. Contact the school if you want to change anything.",
+      "answeredAnnounce": "Your answer is saved: {title}",
+      "answerFailedTitle": "Your answer was not saved",
+      "answerFailed": "Try again in a moment.",
+      "notSentTitle": "Your confirmation was not sent",
+      "notSent": "Check your connection and try again.",
+      "lostTitle": "We do not know if your confirmation arrived",
+      "lost": "The card shows what is saved now. Try again if that is not right.",
+      "lostUnread": "Open the page again when the network works.",
+      "answerNotSentTitle": "Your answer was not sent",
+      "answerNotSent": "Check your connection and try again.",
+      "answerLostTitle": "We do not know if your answer arrived",
+      "answerLost": "The card shows what is saved now. Try again if that is not right.",
+      "answerLostUnread": "Open the page again when the network works.",
+      "movedTitle": "Your answer was not saved",
+      "moved": "The question has been closed or got another answer since the page was read. The list is updated."
     }
   },
   "protectedIdentity": {
@@ -13707,7 +13744,7 @@
       "GRANTED": "Consent",
       "DECLINED": "Has declined",
       "WITHDRAWN": "Withdrawn",
-      "ASKED": "Asked in the app",
+      "ASKED": "Asked in Rastra",
       "MISSING": "Missing"
     },
     "templates": {
@@ -13873,7 +13910,7 @@
     },
     "newList": {
       "title": "New consent list",
-      "description": "The text is what the guardians are asked to consent to. Once the list is made you can ask them in the app, or write in answers from paper and calls.",
+      "description": "The text is what the guardians are asked to consent to. Once the list is made you can ask them in Rastra, or write in answers from paper and calls.",
       "classLabel": "Class",
       "chooseClass": "Choose a class…",
       "classHint": {
@@ -13884,7 +13921,7 @@
       "titleHint": "For example Photography autumn 2026.",
       "bodyLabel": "What the guardians are asked to consent to",
       "bodyHint": "Write it in the words the guardians will read. Do not name individual pupils.",
-      "footer": "When you ask the guardians in the app, this sentence (in Swedish) is added under the text: “Genom att bekräfta ger du ditt samtycke. Du kan ta tillbaka det när som helst genom att kontakta skolan.” It says that a confirmation is the consent and that it can be taken back by contacting the school.",
+      "footer": "When you ask the guardians in Rastra, these sentences (in Swedish) are added under the text: “Svara om du samtycker. Du kan ändra svaret tills skolan avslutar listan. Därefter tar du tillbaka ett samtycke genom att kontakta skolan.” They say that the guardian answers whether they consent, may change the answer until the list is ended, and after that takes a consent back by contacting the school.",
       "submit": "Make the list",
       "creating": "Making the list…",
       "created": "The list {title} is made.",
@@ -13905,6 +13942,7 @@
       }
     },
     "detail": {
+      "retracted": "No, taken back",
       "back": "Back to the lists",
       "class": "Class",
       "made": "Made",
@@ -13915,16 +13953,16 @@
       "closedBody": "An ended list takes no more answers. What is written stays and can be read.",
       "closedDone": "The list has ended.",
       "close": "End the list",
-      "ask": "Ask the guardians in the app",
+      "ask": "Ask the guardians in Rastra",
       "askAll": "Ask everyone who has not answered",
-      "askHelp": "The guardian gets a notice and confirms under Messages, in the app or on the web. When every guardian of a pupil has confirmed, the consent is written here by itself.",
+      "askHelp": "The guardian gets a notice and answers yes or no under Messages in Rastra. When every guardian of a pupil has answered yes, the consent is written here by itself. A no is written at once.",
       "asked": "Asked {guardians, plural, one {# guardian} other {# guardians}} about {pupils, plural, one {# pupil} other {# pupils}}.",
       "askedWithout": "{count, plural, one {# pupil has} other {# pupils have}} no guardian to ask: {names}.",
       "moreNames": "{count, number} more",
       "kvittensOffTitle": "The school has not turned Acknowledgements on",
       "kvittensOff": {
-        "admin": "That means the guardians cannot be asked in the app. Turn Acknowledgements on on the Acknowledgements page and you can ask from here. You can still write in answers from paper and calls.",
-        "teacher": "That means the guardians cannot be asked in the app. An administrator can turn Acknowledgements on. You can still write in answers from paper and calls."
+        "admin": "That means the guardians cannot be asked in Rastra. Turn Acknowledgements on on the Acknowledgements page and you can ask from here. You can still write in answers from paper and calls.",
+        "teacher": "That means the guardians cannot be asked in Rastra. An administrator can turn Acknowledgements on. You can still write in answers from paper and calls."
       },
       "chooseHint": "Choose pupils in the list to write in an answer or to ask them.",
       "chosen": "{count, plural, one {# pupil chosen} other {# pupils chosen}}",
@@ -13983,6 +14021,11 @@
       "givenByHint": "Who answered, in your own words. For example Anna's mother.",
       "noteLabel": "Note",
       "withdrawnStays": "The withdrawal is written as a new answer. The earlier consent stays in the history.",
+      "saidNo": {
+        "title": "No in Rastra",
+        "one": "A guardian answered no in Rastra on {date}. You can still record the consent.",
+        "several": "{count, plural, one {A guardian answered no in Rastra for one of the chosen pupils, on {date}.} other {A guardian answered no in Rastra for # of the chosen pupils.}} You can still record the consent."
+      },
       "submit": {
         "GRANTED": "Record consent",
         "DECLINED": "Record a no",
@@ -14000,10 +14043,10 @@
       }
     },
     "ask": {
-      "title": "Ask the guardians in the app?",
+      "title": "Ask the guardians in Rastra?",
       "chosen": "{count, plural, one {# chosen pupil.} other {# chosen pupils.}}",
       "unanswered": "Every pupil who has not answered: {count, number}.",
-      "how": "The guardians get a notice and confirm with one tap under Messages, in the app or on the web. When every guardian of a pupil has confirmed, the consent is written into the list by itself.",
+      "how": "The guardians get a notice and answer yes or no under Messages in Rastra. When every guardian of a pupil has answered yes, the consent is written into the list by itself. A no is written at once, and an answer can be changed until the list is ended.",
       "final": "The question cannot be taken back. A pupil with no guardian is not asked.",
       "submit": "Ask the guardians",
       "sending": "Sending…",
@@ -14012,7 +14055,7 @@
     "close": {
       "title": "End {title}?",
       "description": "An ended list takes no more answers. What is already written stays and can be read, but the list cannot be opened again.",
-      "guardians": "A guardian who confirms a question after the list has ended gives no answer in the list.",
+      "guardians": "The guardians can then no longer answer or change their answer in Rastra. Whoever wants to take a consent back contacts the school.",
       "submit": "End the list",
       "closing": "Ending…",
       "failed": "The list could not be ended"
@@ -14022,7 +14065,7 @@
       "registered": "Written in on {date}",
       "givenBy": "given {given} by {by}",
       "given": "given {given}",
-      "kvittens": "Confirmed in the app {date}"
+      "kvittens": "Answered in Rastra {date}"
     },
     "print": {
       "button": "Print",
@@ -14055,7 +14098,7 @@
       "CONSENT_NOT_A_CLASS": "The class does not exist at the school.",
       "CONSENT_NOT_YOUR_CLASS": "You can only make consent lists for classes you mentor.",
       "CONSENT_NOBODY_TO_ASK": "There is nobody to ask: none of the pupils has a guardian, or everyone has already answered.",
-      "ACK_DISABLED": "The school has not turned Acknowledgements on, so the guardians cannot be asked in the app.",
+      "ACK_DISABLED": "The school has not turned Acknowledgements on, so the guardians cannot be asked in Rastra.",
       "ACK_UNKNOWN_PUPIL": "One of the pupils is not at the school or has left. Reload the list and try again.",
       "ACK_NOT_YOUR_PUPIL": "You can only ask the guardians of pupils you mentor.",
       "ACK_NO_GUARDIANS": "None of the pupils has a guardian to ask.",

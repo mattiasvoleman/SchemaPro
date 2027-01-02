@@ -297,7 +297,7 @@ export const SUBJECT_ACCESS: Readonly<Record<string, PersonTableDecision>> = {
   // reason of a voided proof, and the answer (what the guardian decided, who gave it, when, and what was written beside it) are
   // empty, and only the act stays: who ticked or wrote, when, on which template or list (granskning #288, M1).
   InstructionProofs: aboutPupil(dump(['studentId', 'instructorId', 'recordedById', 'voidedById']), 'studentId', ['note', 'voidReason']),
-  ConsentEntries: aboutPupil(dump(['studentId', 'recordedById']), 'studentId', ['kind', 'givenOn', 'givenBy', 'note']),
+  ConsentEntries: aboutPupil(dump(['studentId', 'recordedById']), 'studentId', ['kind', 'givenOn', 'givenBy', 'note', 'retractedAt']),
   ConsentLists: dump(['createdById']),
   SharedTeacherMarks: dump(['teacherId']),
   // Klasslärarens schema (20270128090000): whom a class was given to and who gave it, and the drafts a klasslärare wrote

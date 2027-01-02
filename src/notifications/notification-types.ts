@@ -69,6 +69,10 @@ import type { NotificationKind } from './notifications.service';
  * (LEAVE_CONSENT_REFUSED). All three are choices for a guardian, and the in-app row
  * is always written. None of them says who applied or who refused.
  *
+ * A consent taken back in the app (CONSENT_WITHDRAWN, written by app.consent_from_kvittens): whoever made the list and still
+ * sees the pupil, or else the pupil's mentors, is told that there is something to take down. It is in the in-app inbox alone, never a push or an e-mail,
+ * and so offers no switch.
+ *
  * Fasta städningar (P4): rektor and the full administrators of a school that has not decided about the fixed cleanings are told a week before they are
  * paused (2027-01-01) and when they are (FIXED_CLEANINGS_PAUSE, written by app.fixed_cleanings_notice_at). It is delivered whatever the person chose and is offered
  * no switch, as the alarm is: a notice about a deletion that stops, which an administrator who had switched it off would never hear of. It says which of the two it is
@@ -113,6 +117,7 @@ export const NOTIFICATION_TYPES: readonly NotificationKind[] = [
   'LEAVE_CONSENT_REFUSED',
   'FIXED_CLEANINGS_PAUSE',
   'COMING_DIGEST',
+  'CONSENT_WITHDRAWN',
 ];
 
 type ChoosingRole = 'GUARDIAN' | 'STUDENT' | 'TEACHER' | 'SCHOOL_ADMIN';
@@ -208,8 +213,9 @@ export function deliveredRegardless(type: NotificationKind, meta: Record<string,
  * Never pushed: a colleague's absence is HR data, and a push is read on a lock screen. It may go as an e-mail to the school's
  * administrators (K6), which says that an absence has been reported and nothing about it (who, when, why): the names and the dates
  * are behind the login, in the inbox notice. The administrator may switch the e-mail off, like any other type's.
+ * A consent taken back (CONSENT_WITHDRAWN) names a pupil and is in the in-app inbox alone.
  */
-export const NEVER_PUSHED: ReadonlySet<NotificationKind> = new Set(['TEACHER_ABSENCE_REPORTED']);
+export const NEVER_PUSHED: ReadonlySet<NotificationKind> = new Set(['TEACHER_ABSENCE_REPORTED', 'CONSENT_WITHDRAWN']);
 
 /**
  * Pushed or mailed, never both to one person: a push to whoever has a device the push goes to, an e-mail to whoever has none. A notice that

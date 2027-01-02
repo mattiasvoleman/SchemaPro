@@ -1043,6 +1043,12 @@ export const en: Messages = {
       requestedNoTitle: 'The school asks you to confirm a message.',
       reminder: 'Reminder: the school is waiting for your confirmation of {title}',
       reminderNoTitle: 'Reminder: the school is waiting for your confirmation of a message.',
+      consentRequested: 'The school asks for your consent: {title}',
+      consentRequestedNoTitle: 'The school asks for your consent.',
+      consentReminder: 'Reminder: the school is waiting for your answer about consent: {title}',
+      consentReminderNoTitle: 'Reminder: the school is waiting for your answer about consent.',
+      consentWithdrawn: 'The consent was taken back in Rastra: {title}',
+      consentWithdrawnNoTitle: 'A consent was taken back in Rastra.',
     },
   },
 };

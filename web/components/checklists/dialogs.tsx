@@ -61,6 +61,7 @@ export function ChecklistDialog({ spec, onClose }: { spec: DialogSpec; onClose: 
               listId={spec.listId}
               kind={spec.entryKind}
               studentIds={spec.studentIds}
+              appNoes={spec.appNoes}
               onDone={(written) => {
                 spec.onDone(written);
                 onClose();

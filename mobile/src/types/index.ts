@@ -293,7 +293,8 @@ export type NotificationType =
   | 'EXTERNAL_BOOKING_CLASH'
   | 'LEAVE_CONSENT_REQUESTED'
   | 'LEAVE_CONSENT_REMINDER'
-  | 'LEAVE_CONSENT_REFUSED';
+  | 'LEAVE_CONSENT_REFUSED'
+  | 'CONSENT_WITHDRAWN';
 
 export interface NotificationRow {
   readonly id: string;

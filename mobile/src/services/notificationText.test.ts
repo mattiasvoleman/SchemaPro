@@ -438,6 +438,24 @@ const CASES: Array<[string, NotificationRow, string, string]> = [
     'Reminder: the school is waiting for your confirmation of Utflykten är på torsdag',
   ],
   [
+    'ACK_REQUESTED about a consent, which asks for an answer and not a confirmation',
+    row('ACK_REQUESTED', { requestId: 'r-1', title: 'Fotografering', consent: true }),
+    'Skolan ber om ditt samtycke: Fotografering',
+    'The school asks for your consent: Fotografering',
+  ],
+  [
+    'ACK_REMINDER about a consent',
+    row('ACK_REMINDER', { requestId: 'r-1', title: 'Fotografering', consent: true }),
+    'Påminnelse: skolan väntar på ditt svar om samtycke: Fotografering',
+    'Reminder: the school is waiting for your answer about consent: Fotografering',
+  ],
+  [
+    'CONSENT_WITHDRAWN, the pupil and the list',
+    row('CONSENT_WITHDRAWN', { listId: 'l-1', listTitle: 'Fotografering', children: [{ id: 'a', name: 'Ada Berg' }] }),
+    'Ada Berg: Samtycket har tagits tillbaka i Rastra: Fotografering',
+    'Ada Berg: The consent was taken back in Rastra: Fotografering',
+  ],
+  [
     'LEAVE_CONSENT_REQUESTED, the child and the days, never who applied',
     row('LEAVE_CONSENT_REQUESTED', { leaveRequestId: 'l-1', studentName: 'Alva Elev', startDate: '2026-11-02', endDate: '2026-11-06' }),
     'Ledighetsansökan för Alva Elev (2026-11-02 – 2026-11-06) väntar på ditt samtycke.',
@@ -463,9 +481,9 @@ describe('notificationText', () => {
     expect(notificationText(entry, translatorFor('en'), 'en')).toBe(enText);
   });
 
-  it('covers all thirty-three types the gateway writes', () => {
+  it('covers all thirty-four types the gateway writes', () => {
     const types = new Set(CASES.map(([, entry]) => entry.type));
-    expect(types.size).toBe(33);
+    expect(types.size).toBe(34);
   });
 
   describe('the three notices of Ledighetspolicy', () => {

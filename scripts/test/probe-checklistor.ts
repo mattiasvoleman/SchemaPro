@@ -26,6 +26,13 @@
  *       pupil stays withdrawn and the guardian's confirmation is not lost); asking again grants it
  *   ck  the same with the API's clock five seconds ahead of the database's when the request is made, and asking again with it five
  *       seconds behind: which came first, the withdrawal or the request, is read from one clock, the database's
+ *   co  a guardian's no to a consent question: the list and the request read it, a yes after it says that it changes the answer,
+ *       a consent taken back tells the list's maker in the inbox alone, and an ended list takes no answer and no change
+ *   cp  races of the no: two guardians at once (a yes and a no, two changes, two noes), an ended list and a no staff write
+ *       down, each under the other's open transaction
+ *   cq  the rule of a consent's state against a model of it written here: named orders of answers, then random ones with two
+ *       questions and more, custody that ends and comes, staff's answers and an ended list, compared after every step; and
+ *       (in cp) a yes staff write down under a guardian's no
  *
  * Imported by prisma-adapter-probe.ts, which hands in its `check`.
  */
@@ -168,6 +175,8 @@ export async function checklistorChecks(owner: Client, api: PrismaService, marke
   const delivery = { wants: () => true, emailConfigured: () => true, enqueue: (batch: OutboxEntry[]) => void delivered.push(...batch) };
   const notifications = new NotificationsService(api, delivery as never);
   const ack = new AckService(api, notifications);
+  /** A yes to a consent question, which says that it is one. */
+  const agree = (requestId: string, guardian: { id: string; authId: string }, change = false) => ack.confirm(requestId, asG(guardian), change, true);
   const instructions = new InstructionService(api);
   const consents = new ConsentService(api, ack);
   const names = (rows: Array<{ name: string }>) => rows.map((row) => row.name.split(' ')[0]).sort();
@@ -358,13 +367,17 @@ export async function checklistorChecks(owner: Client, api: PrismaService, marke
     const row = (name: string) => detail.rows.find((r) => r.name.startsWith(name))!;
     assert.deepEqual([row('p1').state, row('p1').ask?.guardiansWaiting, row('p2').state, row('p4').state], ['ASKED', 2, 'ASKED', 'MISSING']);
 
-    // The guardian of p2 only confirms: p2 is met; p1 still waits for the other.
-    await ack.confirm(result.requestId, asG(g1));
+    // A confirmation that says nothing about consent is refused, and nothing is written.
+    await assert.rejects(() => ack.confirm(result.requestId, asG(g1)), refusedWith(400, 'CONSENT_ANSWER_REQUIRED'));
+    assert.equal(await count(`SELECT count(*) AS n FROM "AckReceipts" WHERE "requestId" = $1 AND "ackedAt" IS NOT NULL`, [result.requestId]), 0, 'a refused confirmation was written');
+    assert.equal(await count(`SELECT count(*) AS n FROM "ConsentEntries" WHERE "listId" = $1`, [utflykt]), 0, 'a refused confirmation gave a consent');
+    // The guardian of p2 only says yes: p2 is met; p1 still waits for the other.
+    await agree(result.requestId, g1);
     detail = await consents.detail(utflykt, asT2);
     assert.deepEqual([row('p2').state, row('p2').entry?.source, row('p2').entry?.recordedByName, row('p1').state, row('p1').ask?.guardiansWaiting], ['GRANTED', 'KVITTENS', null, 'ASKED', 1]);
-    await ack.confirm(result.requestId, asG(g1));
+    await agree(result.requestId, g1);
     assert.equal(await count(`SELECT count(*) AS n FROM "ConsentEntries" WHERE "listId" = $1`, [utflykt]), 1, 'a second tap wrote a second answer');
-    await ack.confirm(result.requestId, asG(g2));
+    await agree(result.requestId, g2);
     detail = await consents.detail(utflykt, asT2);
     assert.deepEqual([row('p1').state, detail.list.counts.granted, detail.list.counts.asked], ['GRANTED', 2, 0]);
 
@@ -381,7 +394,7 @@ export async function checklistorChecks(owner: Client, api: PrismaService, marke
     assert.deepEqual([again.pupils, again.guardians], [1, 1]);
     detail = await consents.detail(utflykt, asT2);
     assert.equal(row('p2').state, 'ASKED');
-    await ack.confirm(again.requestId, asG(g1));
+    await agree(again.requestId, g1);
     detail = await consents.detail(utflykt, asT2);
     assert.equal(row('p2').state, 'GRANTED');
     assert.deepEqual((await consents.detail(utflykt, asT2)).rows.find((r) => r.name.startsWith('p2'))!.history.map((entry) => entry.kind), ['GRANTED', 'WITHDRAWN', 'GRANTED']);
@@ -438,7 +451,7 @@ export async function checklistorChecks(owner: Client, api: PrismaService, marke
       };
       await owner.query(`INSERT INTO "AckReceipts" ("requestId", "schoolId", "studentId", "guardianId") VALUES ($1, $2, $3, $4), ($1, $2, $3, $5)`, [request.requestId, s, p1.id, g1.id, g2.id]);
       await owner.query(`INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES ($1, $2, $3)`, [request.requestId, s, lopp]);
-      await Promise.all([ack.confirm(request.requestId, asG(g1)), ack.confirm(request.requestId, asG(g2))]);
+      await Promise.all([agree(request.requestId, g1), agree(request.requestId, g2)]);
       const written = await count(`SELECT count(*) AS n FROM "ConsentEntries" WHERE "listId" = $1 AND source = 'KVITTENS'`, [lopp]);
       assert.equal(written, 1, `round ${round}: two guardians confirmed at once and the answer was written ${written} times, not once`);
       await consents.close(lopp, asAdmin);
@@ -497,9 +510,9 @@ export async function checklistorChecks(owner: Client, api: PrismaService, marke
     const first = await consents.ask(photo, { studentIds: [p1.id] }, asT2);
     assert.deepEqual([first.pupils, first.guardians], [1, 2]);
     // g1 says yes in the app, rings the school and takes the consent back (the mentor writes it down), and then g2 says yes to the request that is still open.
-    await ack.confirm(first.requestId, asG(g1));
+    await agree(first.requestId, g1);
     await consents.record(photo, { studentIds: [p1.id], kind: 'WITHDRAWN', givenBy: 'Vårdnadshavare 1', note: 'Ringde.' }, asT2);
-    await ack.confirm(first.requestId, asG(g2));
+    await agree(first.requestId, g2);
     const read = async () => (await consents.detail(photo, asT2)).rows.find((r) => r.name.startsWith('p1'))!;
     assert.equal((await read()).state, 'WITHDRAWN', 'the last confirmation of the older request undid the withdrawal');
     assert.equal(await count(`SELECT count(*) AS n FROM "ConsentEntries" WHERE "listId" = $1 AND source = 'KVITTENS'`, [photo]), 0, 'a Kvittens answer was written over the withdrawal');
@@ -507,9 +520,9 @@ export async function checklistorChecks(owner: Client, api: PrismaService, marke
     // The school asks again: a request made after the withdrawal, confirmed by both, grants it again, and the history keeps all.
     const again = await consents.ask(photo, { studentIds: [p1.id] }, asT2);
     assert.equal((await read()).state, 'ASKED');
-    await ack.confirm(again.requestId, asG(g1));
+    await agree(again.requestId, g1);
     assert.equal((await read()).state, 'ASKED', 'one of two guardians was enough');
-    await ack.confirm(again.requestId, asG(g2));
+    await agree(again.requestId, g2);
     const row = await read();
     assert.equal(row.state, 'GRANTED');
     assert.deepEqual(row.history.map((entry) => entry.kind), ['GRANTED', 'WITHDRAWN']);
@@ -524,17 +537,17 @@ export async function checklistorChecks(owner: Client, api: PrismaService, marke
 
     const early = await withApiClock(5_000, () => consents.ask(photo, { studentIds: [p1.id] }, asT2));
     assert.ok((await given(early.requestId)) > 2, 'the API did not give the request its time, so this says nothing');
-    await ack.confirm(early.requestId, asG(g1));
+    await agree(early.requestId, g1);
     await consents.record(photo, { studentIds: [p1.id], kind: 'WITHDRAWN', givenBy: 'Vårdnadshavare 1', note: 'Ringde.' }, asT2);
-    await ack.confirm(early.requestId, asG(g2));
+    await agree(early.requestId, g2);
     assert.equal((await read()).state, 'WITHDRAWN', "the last confirmation of the older request undid the withdrawal, since the API's clock was ahead");
     assert.equal(await count(`SELECT count(*) AS n FROM "ConsentEntries" WHERE "listId" = $1 AND source = 'KVITTENS'`, [photo]), 0, 'a Kvittens answer was written over the withdrawal');
 
     const late = await withApiClock(-5_000, () => consents.ask(photo, { studentIds: [p1.id] }, asT2));
     assert.ok((await given(late.requestId)) < -2, 'the API did not give the request its time, so this says nothing');
     assert.equal((await read()).state, 'ASKED', "a request made after the withdrawal is open, though the API's clock was behind");
-    await ack.confirm(late.requestId, asG(g1));
-    await ack.confirm(late.requestId, asG(g2));
+    await agree(late.requestId, g1);
+    await agree(late.requestId, g2);
     assert.equal((await read()).state, 'GRANTED', "both confirmed the request made after the withdrawal, though the API's clock was behind");
   });
 
@@ -566,10 +579,10 @@ export async function checklistorChecks(owner: Client, api: PrismaService, marke
     // request: the confirmation must wait for the withdrawal (or see it), and not write an answer that is later than it.
     const first = (await consents.createList({ classId: cl1, title: 'Lås 1', body: 'Text' }, asT2)).id;
     const askedFirst = await consents.ask(first, { studentIds: [p1.id] }, asT2);
-    await ack.confirm(askedFirst.requestId, asG(g1));
+    await agree(askedFirst.requestId, g1);
     const writer = await held(t2);
     await withdraw(writer, first);
-    const confirming = ack.confirm(askedFirst.requestId, asG(g2));
+    const confirming = agree(askedFirst.requestId, g2);
     const howFirst = await settledOrBlocked(confirming, 'ack_confirm');
     await writer.query('COMMIT');
     await writer.end();
@@ -581,7 +594,7 @@ export async function checklistorChecks(owner: Client, api: PrismaService, marke
     // (2) The confirmation is made first and its transaction is not over when the withdrawal is written: the withdrawal waits, and is the later answer.
     const second = (await consents.createList({ classId: cl1, title: 'Lås 2', body: 'Text' }, asT2)).id;
     const askedSecond = await consents.ask(second, { studentIds: [p1.id] }, asT2);
-    await ack.confirm(askedSecond.requestId, asG(g1));
+    await agree(askedSecond.requestId, g1);
     const guardian = await held(g2);
     await guardian.query(`SELECT app.ack_confirm($1::uuid)`, [askedSecond.requestId]);
     const writing = consents.record(second, { studentIds: [p1.id], kind: 'WITHDRAWN' }, asT2);
@@ -618,7 +631,7 @@ export async function checklistorChecks(owner: Client, api: PrismaService, marke
     await answer(one1, p2, 'WITHDRAWN', '123100');
     const request1 = await askedAt(one1, p2, '123400');
     assert.equal((await row(one1, 'p2')).state, 'ASKED', 'a request 300 microseconds after the withdrawal was not open on the page');
-    await ack.confirm(request1, asG(g1));
+    await agree(request1, g1);
     assert.equal(await granted(one1, p2), 1, 'the database did not read the request as the later');
     assert.equal((await row(one1, 'p2')).state, 'GRANTED');
 
@@ -627,8 +640,8 @@ export async function checklistorChecks(owner: Client, api: PrismaService, marke
     const request2 = await askedAt(two, p1, '123100');
     await answer(two, p1, 'WITHDRAWN', '123400');
     assert.equal((await row(two, 'p1')).state, 'WITHDRAWN', 'a request 300 microseconds before the withdrawal was open on the page');
-    await ack.confirm(request2, asG(g1));
-    await ack.confirm(request2, asG(g2));
+    await agree(request2, g1);
+    await agree(request2, g2);
     assert.equal(await granted(two, p1), 0, 'the database read the request as the later');
     assert.equal((await row(two, 'p1')).state, 'WITHDRAWN');
 
@@ -644,6 +657,413 @@ export async function checklistorChecks(owner: Client, api: PrismaService, marke
     await answer(three, p2, 'GRANTED', '555555', '00000000-0000-4000-8000-0000000000d1');
     await answer(three, p2, 'WITHDRAWN', '555555', '00000000-0000-4000-8000-0000000000d2');
     assert.equal((await row(three, 'p2')).state, 'WITHDRAWN');
+  });
+
+  /** A connection of the API's role with the caller's login, its transaction held open. */
+  const heldAs = async (who: { authId: string }): Promise<Client> => {
+    const client = new Client({ connectionString: process.env['DATABASE_URL'] });
+    await client.connect();
+    await client.query('BEGIN');
+    await client.query(`SELECT set_config('request.jwt.claims', $1, true), set_config('app.chosen_school_id', $2, true)`, [JSON.stringify({ sub: who.authId }), s]);
+    return client;
+  };
+  const waitingOn = async (fragment: string): Promise<void> => {
+    for (let attempt = 0; attempt < 200; attempt++) {
+      if ((await owner.query(`SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE $1 AND pid <> pg_backend_pid()`, [`%${fragment}%`])).rowCount) return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.fail(`nothing waited on a lock in ${fragment}`);
+  };
+  /** Runs `work` while `who` holds a transaction of their own open, and lets go of it whatever the work does. */
+  const whileHeld = async (who: { authId: string }, work: (held: Client) => Promise<void>): Promise<void> => {
+    const held = await heldAs(who);
+    try {
+      await work(held);
+    } finally {
+      await held.query('ROLLBACK').catch(() => undefined);
+      await held.end();
+    }
+  };
+  /** A question about a consent on a list of CLP1's own, written the owner's way (the sender's limit of ten an hour is for logged-in writers). */
+  const question = async (title: string, pairs: Array<[{ id: string }, { id: string }]>) => {
+    const listId = (await consents.createList({ classId: cl1, title, body: 'Text' }, asAdmin)).id;
+    const requestId = (await one<{ id: string }>(
+      `INSERT INTO "AckRequests" ("schoolId", "authorId", title, body, rule) VALUES ($1, $2, $3, 'Text', 'ALL') RETURNING id`, [s, admin.id, `Samtycke: ${title}`])).id;
+    for (const [pupil, guardian] of pairs) {
+      await owner.query(`INSERT INTO "AckReceipts" ("requestId", "schoolId", "studentId", "guardianId") VALUES ($1, $2, $3, $4)`, [requestId, s, pupil.id, guardian.id]);
+    }
+    await owner.query(`INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES ($1, $2, $3)`, [requestId, s, listId]);
+    return { listId, requestId };
+  };
+  /** The list's answers, oldest first: kind/source, and * for one that has been taken back. */
+  const written = async (listId: string): Promise<string> =>
+    (await owner.query<{ row: string }>(
+      `SELECT kind::text || '/' || source::text || CASE WHEN "retractedAt" IS NULL THEN '' ELSE '*' END AS row
+         FROM "ConsentEntries" WHERE "listId" = $1 ORDER BY "recordedAt", id`, [listId])).rows.map((r) => r.row).join(',');
+  const told = async (listId: string): Promise<string> =>
+    (await owner.query<{ row: string }>(
+      `SELECT "userId"::text || '|' || (meta -> 'children' -> 0 ->> 'name') || '|' || (meta ->> 'listTitle') AS row
+         FROM "Notifications" WHERE type = 'CONSENT_WITHDRAWN' AND meta ->> 'listId' = $1 ORDER BY 1`, [listId])).rows.map((r) => r.row).join(',');
+
+  await check("co: a guardian's no to a consent question, read by the list and the request; a yes after it says that it changes the answer; a consent taken back tells the list's maker; an ended list takes no answer", async () => {
+    // The checks before have used the sender's ten messages of the hour.
+    await owner.query(`UPDATE "AckRequests" SET "createdAt" = "createdAt" - interval '2 hours' WHERE "schoolId" = $1`, [s]);
+    const photo = (await consents.createList({ classId: cl1, title: 'Nej och ja', body: 'Jag samtycker till fotografering.' }, asT2)).id;
+    const { requestId } = await consents.ask(photo, { studentIds: [p1.id] }, asT2);
+    const mine = async (g: { id: string; authId: string }) => (await ack.mine(asG(g))).items.find((item) => item.id === requestId)!;
+    const row = async () => (await consents.detail(photo, asT2)).rows.find((r) => r.name.startsWith('p1'))!;
+    assert.deepEqual([(await mine(g1)).consent, (await mine(g1)).answer, (await mine(g1)).closed], [true, null, false]);
+
+    // Only a question about a consent is answered no.
+    const plain = await ack.create({ title: 'Bara ett meddelande', body: 'Text', rule: 'ALL', studentIds: [p3.id] }, asAdmin);
+    await assert.rejects(() => ack.decline(plain.id, asG(g3)), refusedWith(422, 'ACK_NOT_A_CONSENT_ASK'));
+    assert.equal((await ack.mine(asG(g3))).items.find((item) => item.id === plain.id)!.consent, false);
+
+    const no = await ack.decline(requestId, asG(g1));
+    assert.equal((await ack.decline(requestId, asG(g1))).declinedAt, no.declinedAt, 'a second no was stamped anew');
+    assert.deepEqual([(await row()).state, (await row()).entry?.source], ['DECLINED', 'KVITTENS']);
+    assert.deepEqual([(await mine(g1)).answer, (await mine(g1)).answeredAt, (await mine(g1)).ackedAt], ['NO', no.declinedAt, null]);
+    const staff = (await ack.detail(requestId, asT2)).pupils.find((pupil) => pupil.id === p1.id)!;
+    assert.deepEqual([staff.met, staff.guardians.map((guardian) => guardian.state).sort(), staff.guardians.find((guardian) => guardian.id === g1.id)!.declinedAt], [false, ['DECLINED', 'WAITING'], no.declinedAt]);
+    assert.equal(await told(photo), '', 'an ordinary no told somebody');
+
+    await assert.rejects(() => agree(requestId, g1), refusedWith(409, 'ACK_ANSWER_CHANGE_NEEDED'));
+    await agree(requestId, g2);
+    assert.equal((await row()).state, 'DECLINED', 'the other guardian’s yes granted beside a no');
+    await agree(requestId, g1, true);
+    assert.equal((await row()).state, 'GRANTED');
+    assert.equal((await mine(g1)).answer, 'YES');
+
+    const queued = delivered.length;
+    await ack.decline(requestId, asG(g1));
+    assert.equal((await row()).state, 'WITHDRAWN');
+    assert.deepEqual((await row()).history.map((entry) => [entry.kind, entry.retractedAt !== null]), [['WITHDRAWN', false], ['GRANTED', false], ['DECLINED', false]]);
+    assert.equal((await consents.student(p1.id, asAdmin)).consents.find((c) => c.listId === photo)?.state, 'WITHDRAWN');
+    assert.equal(await told(photo), `${t2.id}|p1 Probe|Nej och ja`, 'the maker of the list was not told, or somebody else was');
+    assert.equal(delivered.length, queued, 'a consent taken back sent something out of Rastra');
+
+    await consents.close(photo, asT2);
+    await assert.rejects(() => agree(requestId, g1, true), refusedWith(409, 'ACK_CONSENT_LIST_CLOSED'));
+    await assert.rejects(() => ack.decline(requestId, asG(g2)), refusedWith(409, 'ACK_CONSENT_LIST_CLOSED'));
+    assert.deepEqual([(await mine(g1)).closed, (await mine(g1)).answer, (await mine(g2)).answer], [true, 'NO', 'YES']);
+  });
+
+  await check('cp: races of the no: two guardians at once, and an ended list and a no staff write down, each under the other’s open transaction', async () => {
+    const both: Array<[{ id: string }, { id: string }]> = [[p1, g1], [p1, g2]];
+    for (let round = 0; round < 5; round++) {
+      // A yes and a no, from each side in turn.
+      const mixed = await question(`Blandat ${round}`, both);
+      const [yes, no] = round % 2 === 0 ? [g1, g2] : [g2, g1];
+      await Promise.all([agree(mixed.requestId, yes!), ack.decline(mixed.requestId, asG(no!))]);
+      assert.equal(await written(mixed.listId), 'DECLINED/KVITTENS', `round ${round}: a yes and a no at once`);
+
+      // Two noes become one row; two changes at once grant once.
+      await ack.decline(mixed.requestId, asG(yes!));
+      await Promise.all([agree(mixed.requestId, g1, true), agree(mixed.requestId, g2, true)]);
+      assert.equal(await written(mixed.listId), 'DECLINED/KVITTENS,GRANTED/KVITTENS', `round ${round}: two changes at once`);
+
+      // Two noes at once after a yes: one withdrawal, told once.
+      await Promise.all([ack.decline(mixed.requestId, asG(g1)), ack.decline(mixed.requestId, asG(g2))]);
+      assert.equal(await written(mixed.listId), 'DECLINED/KVITTENS,GRANTED/KVITTENS,WITHDRAWN/KVITTENS', `round ${round}: two noes at once`);
+      assert.equal(await told(mixed.listId), `${admin.id}|p1 Probe|Blandat ${round}`, `round ${round}: the withdrawal was not told exactly once`);
+      await consents.close(mixed.listId, asAdmin);
+    }
+
+    // (1) The list is being ended when the no comes: the no waits, and is refused.
+    const ending = await question('Avslutas', both);
+    await whileHeld(admin, async (closer) => {
+      await closer.query(`SELECT app.checklist_close_list($1::uuid)`, [ending.listId]);
+      const late = ack.decline(ending.requestId, asG(g1)).then(() => 'answered', (error: unknown) => error);
+      await waitingOn('ack_decline');
+      await closer.query('COMMIT');
+      assert.ok(refusedWith(409, 'ACK_CONSENT_LIST_CLOSED')(await late), 'a no under the close was taken');
+    });
+    assert.equal(await written(ending.listId), '');
+    assert.equal(await count(`SELECT count(*) AS n FROM "AckReceipts" WHERE "requestId" = $1 AND "declinedAt" IS NOT NULL`, [ending.requestId]), 0);
+
+    // (2) The no is being made when the list is ended: the end waits for it, and the no is not later than the end.
+    const answering = await question('Svaras', both);
+    let closedAt = new Date(0);
+    await whileHeld(g1, async (guardian) => {
+      await guardian.query(`SELECT app.ack_decline($1::uuid)`, [answering.requestId]);
+      const closing = consents.close(answering.listId, asAdmin);
+      await waitingOn('checklist_close_list');
+      await guardian.query('COMMIT');
+      closedAt = new Date((await closing).closedAt);
+    });
+    const entry = await one<{ at: Date }>(`SELECT "recordedAt" AS at FROM "ConsentEntries" WHERE "listId" = $1`, [answering.listId]);
+    assert.ok(entry.at.getTime() <= closedAt.getTime(), 'a no written under the close is later than it');
+
+    // (3) Staff write a no down while the last yes comes: the yes waits, and grants nothing.
+    const paper = await question('Lapp', both);
+    await agree(paper.requestId, g1);
+    await whileHeld(admin, async (writer) => {
+      await writer.query(`INSERT INTO "ConsentEntries" ("schoolId", "listId", "studentId", kind, "givenOn") VALUES ($1, $2, $3, 'DECLINED', $4::date)`, [s, paper.listId, p1.id, today]);
+      const yes = agree(paper.requestId, g2);
+      await waitingOn('ack_confirm');
+      await writer.query('COMMIT');
+      await yes;
+    });
+    assert.equal(await written(paper.listId), 'DECLINED/REGISTERED', 'a last yes granted over the no being written down');
+
+    // (4) The other way: a guardian's no is open when staff write one down: the staff's waits, and is the later.
+    const spoken = await question('Samtal', both);
+    await whileHeld(g1, async (phone) => {
+      await phone.query(`SELECT app.ack_decline($1::uuid)`, [spoken.requestId]);
+      const recording = consents.record(spoken.listId, { studentIds: [p1.id], kind: 'DECLINED' }, asAdmin);
+      await waitingOn('ConsentEntries');
+      await phone.query('COMMIT');
+      await recording;
+    });
+    assert.equal(await written(spoken.listId), 'DECLINED/KVITTENS,DECLINED/REGISTERED');
+
+    // (5) Staff write a yes down while a guardian's no comes: the no waits, sees it, and takes it back with a word to the maker.
+    const signed = await question('Underskrift', both);
+    await whileHeld(admin, async (pen) => {
+      await pen.query(`INSERT INTO "ConsentEntries" ("schoolId", "listId", "studentId", kind, "givenOn") VALUES ($1, $2, $3, 'GRANTED', $4::date)`, [s, signed.listId, p1.id, today]);
+      const refusal = ack.decline(signed.requestId, asG(g1));
+      await waitingOn('ack_decline');
+      await pen.query('COMMIT');
+      await refusal;
+    });
+    assert.equal(await written(signed.listId), 'GRANTED/REGISTERED,WITHDRAWN/KVITTENS', 'a no under the staff’s open yes did not withdraw it');
+    assert.equal(await told(signed.listId), `${admin.id}|p1 Probe|Underskrift`);
+
+    // (6) A no holds the link it answers by to its commit: a removal of the link waits for it, and a no under a removal waits and is refused.
+    const lone = await person('STUDENT', 'cp-vardnad', { group: cl1 });
+    const linked = async () => owner.query(`INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES ($1, $2, $3)`, [s, g1.id, lone.id]);
+    const unlinked = `DELETE FROM "GuardianStudents" WHERE "guardianId" = $1 AND "studentId" = $2`;
+    await linked();
+    const held = await question('Vårdnad', [[lone, g1]]);
+    const remover = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+    await remover.connect();
+    await whileHeld(asG(g1), async (saying) => {
+      await saying.query('SELECT app.ack_decline($1::uuid)', [held.requestId]);
+      try {
+        await remover.query('BEGIN');
+        await remover.query(`SET LOCAL lock_timeout = '2s'`);
+        await assert.rejects(() => remover.query(unlinked, [g1.id, lone.id]), { code: '55P03' }, 'the link was removed under a no');
+      } finally {
+        await remover.query('ROLLBACK');
+      }
+    });
+    await remover.query('BEGIN');
+    await remover.query(unlinked, [g1.id, lone.id]);
+    // Taken hold of at once, so that a refusal that comes before it is awaited is still read below.
+    const afterwards = ack.decline(held.requestId, asG(g1)).then(() => undefined, (error: unknown) => error);
+    await waitingOn('ack_decline');
+    await remover.query('COMMIT');
+    await remover.end();
+    assert.ok(refusedWith(409, 'ACK_CUSTODY_ENDED')(await afterwards));
+    assert.equal(await written(held.listId), '', 'a no of a guardian whose link was being removed was written');
+
+    // (7) Staff's yes and then a guardian's no both wait for the list: the no is stamped before the yes, and still takes it back.
+    const queued = await question('Hinner före', both);
+    const holder = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+    await holder.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query(`SELECT pg_advisory_xact_lock(hashtextextended('consent-list:' || $1::text, 0))`, [queued.listId]);
+      const granting = consents.record(queued.listId, { studentIds: [p1.id], kind: 'GRANTED' }, asAdmin);
+      await waitingOn('ConsentEntries');
+      const refusing = ack.decline(queued.requestId, asG(g1));
+      await waitingOn('ack_decline');
+      await holder.query('COMMIT');
+      await Promise.all([granting, refusing]);
+    } finally {
+      await holder.query('ROLLBACK').catch(() => undefined);
+      await holder.end();
+    }
+    assert.equal(await written(queued.listId), 'GRANTED/REGISTERED,WITHDRAWN/KVITTENS', 'a no that waited behind the staff’s yes was lost');
+    assert.equal(await told(queued.listId), `${admin.id}|p1 Probe|Hinner före`);
+  });
+
+  // cq: what the rows of a pupil on a list must be, worked out from what has happened and from nothing the database says.
+  type Kind = 'GRANTED' | 'DECLINED' | 'WITHDRAWN';
+  type Answer = 'YES' | 'NO';
+  type Step =
+    | { do: 'ask' }
+    | { do: 'answer'; guardian: number; question: number; answer: Answer }
+    | { do: 'staff'; kind: Kind }
+    | { do: 'unlink'; guardian: number }
+    | { do: 'link'; guardian: number }
+    | { do: 'close' };
+  const modelOf = () => {
+    let now = 0;
+    const custody = [true, true, false];
+    const questions: Array<{ at: number; asked: number[]; answers: Array<{ answer: Answer; at: number; asked: number } | undefined> }> = [];
+    const rows: Array<{ kind: Kind; source: 'KVITTENS' | 'REGISTERED'; retracted: boolean; at: number }> = [];
+    const model = { custody, questions, notices: 0, closed: false, text: () => rows.map((row) => `${row.kind}/${row.source}${row.retracted ? '*' : ''}`).join(','), latest: () => [...rows].reverse().find((row) => !row.retracted), apply, shown };
+    /** Whether the step can be taken as a screen offers it; the model has then taken it. */
+    function apply(step: Step): boolean {
+      if (step.do === 'ask') {
+        const asked = [0, 1, 2].filter((guardian) => custody[guardian]);
+        if (model.closed || asked.length === 0) return false;
+        questions.push({ at: ++now, asked, answers: [] });
+        return true;
+      }
+      if (step.do === 'staff') {
+        if (model.closed) return false;
+        rows.push({ kind: step.kind, source: 'REGISTERED', retracted: false, at: ++now });
+        return true;
+      }
+      if (step.do === 'unlink' || step.do === 'link') {
+        if (custody[step.guardian] === (step.do === 'link')) return false;
+        custody[step.guardian] = step.do === 'link';
+        return true;
+      }
+      if (step.do === 'close') {
+        if (model.closed) return false;
+        model.closed = true;
+        return true;
+      }
+      const question = questions[step.question];
+      if (model.closed || !question?.asked.includes(step.guardian) || !custody[step.guardian] || question.answers[step.guardian]?.answer === step.answer) return false;
+      question.answers[step.guardian] = { answer: step.answer, at: ++now, asked: question.at };
+      // A guardian's word: the latest answer they have given on any of the questions.
+      const words = [0, 1, 2].map((guardian) => questions.map((q) => q.answers[guardian]).filter((a) => a !== undefined).sort((a, b) => b!.at - a!.at)[0]);
+      const staffYes = Math.max(0, ...rows.filter((row) => row.source === 'REGISTERED' && row.kind === 'GRANTED').map((row) => row.at));
+      const no = step.answer === 'NO' || words.some((word, guardian) => word?.answer === 'NO' && custody[guardian] && word.at > staffYes);
+      // Yes: everyone who may answer now and has been asked anything said yes last, to a question put after staff's last no.
+      const staffNo = Math.max(0, ...rows.filter((row) => row.source === 'REGISTERED' && row.kind !== 'GRANTED').map((row) => row.at));
+      const askedNow = [0, 1, 2].filter((guardian) => custody[guardian] && questions.some((q) => q.asked.includes(guardian)));
+      const yes =
+        !no &&
+        askedNow.length > 0 &&
+        askedNow.every((guardian) => {
+          const last = words[guardian];
+          return last?.answer === 'YES' && last.asked > staffNo;
+        });
+      const latest = model.latest();
+      if (no) {
+        if (!latest) rows.push({ kind: 'DECLINED', source: 'KVITTENS', retracted: false, at: ++now });
+        else if (latest.kind === 'GRANTED') {
+          rows.push({ kind: 'WITHDRAWN', source: 'KVITTENS', retracted: false, at: ++now });
+          model.notices += 1;
+        } else if (step.answer === 'NO' && latest.at < questions.at(-1)!.at) {
+          // A no given when the school has asked again since the no that counts is written again.
+          rows.push({ kind: 'DECLINED', source: 'KVITTENS', retracted: false, at: ++now });
+        }
+      } else if (yes) {
+        if (latest?.kind !== 'GRANTED') rows.push({ kind: 'GRANTED', source: 'KVITTENS', retracted: false, at: ++now });
+      } else if (!words.some((word) => word?.answer === 'NO')) {
+        for (const row of rows) if (row.source === 'KVITTENS' && row.kind !== 'GRANTED') row.retracted = true;
+      }
+      return true;
+    }
+    /** What the page says: a question newer than the row that counts, that somebody who may answer has not answered, comes before the row. */
+    function shown(): string {
+      const latest = model.latest();
+      const waited = questions.some(
+        (question) => (!latest || question.at > latest.at) && question.asked.some((guardian) => custody[guardian] && question.answers[guardian] === undefined),
+      );
+      return waited ? 'ASKED' : (latest?.kind ?? 'MISSING');
+    }
+    return model;
+  };
+  const said = (step: Step): string =>
+    step.do === 'answer' ? `g${step.guardian + 1} ${step.answer}@${step.question + 1}` : step.do === 'staff' ? `staff ${step.kind}` : step.do === 'unlink' || step.do === 'link' ? `${step.do} g${step.guardian + 1}` : step.do;
+
+  /** The steps through the services on a pupil and a list of their own, the database and the page compared with the model after each. Answers what
+   * the rows and the page (consent-state.ts over the questions and app.ack_status) say in the end. */
+  const play = async (label: string, steps: Step[]) => {
+    const pupil = await person('STUDENT', `cq-${label}`, { group: cl1 });
+    const guardians = [g1, g2, g3];
+    for (const guardian of [g1, g2]) await owner.query(`INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES ($1, $2, $3)`, [s, guardian.id, pupil.id]);
+    const listId = (await one<{ id: string }>(`INSERT INTO "ConsentLists" ("schoolId", "studentGroupId", title, body, "createdById") VALUES ($1, $2, $3, 'Text', $4) RETURNING id`, [s, cl1, `cq ${label}`, admin.id])).id;
+    const model = modelOf();
+    const requests: string[] = [];
+    const taken: string[] = [];
+    const shownNow = async () => (await consents.detail(listId, asAdmin)).rows.find((row) => row.name.startsWith(`cq-${label} `))!.state;
+    for (const step of steps) {
+      const before = step.do === 'answer' ? model.questions[step.question]?.answers[step.guardian]?.answer : undefined;
+      if (!model.apply(step)) continue;
+      taken.push(said(step));
+      if (step.do === 'ask') {
+        const requestId = (await one<{ id: string }>(`INSERT INTO "AckRequests" ("schoolId", "authorId", title, body, rule) VALUES ($1, $2, 'cq', 'Text', 'ALL') RETURNING id`, [s, admin.id])).id;
+        for (const guardian of model.questions.at(-1)!.asked) {
+          await owner.query(`INSERT INTO "AckReceipts" ("requestId", "schoolId", "studentId", "guardianId") VALUES ($1, $2, $3, $4)`, [requestId, s, pupil.id, guardians[guardian]!.id]);
+        }
+        await owner.query(`INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES ($1, $2, $3)`, [requestId, s, listId]);
+        requests.push(requestId);
+      } else if (step.do === 'answer') {
+        if (step.answer === 'YES') await agree(requests[step.question]!, guardians[step.guardian]!, before === 'NO');
+        else await ack.decline(requests[step.question]!, asG(guardians[step.guardian]!));
+      } else if (step.do === 'staff') {
+        await consents.record(listId, { studentIds: [pupil.id], kind: step.kind }, asAdmin);
+      } else if (step.do === 'unlink') {
+        await owner.query(`DELETE FROM "GuardianStudents" WHERE "guardianId" = $1 AND "studentId" = $2`, [guardians[step.guardian]!.id, pupil.id]);
+      } else if (step.do === 'link') {
+        await owner.query(`INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES ($1, $2, $3)`, [s, guardians[step.guardian]!.id, pupil.id]);
+      } else {
+        await consents.close(listId, asAdmin);
+      }
+      const where = `${label}: ${taken.join('; ')}`;
+      assert.equal(await written(listId), model.text(), `the rows after ${where}`);
+      assert.equal(await count(`SELECT count(*) AS n FROM "Notifications" WHERE type = 'CONSENT_WITHDRAWN' AND meta ->> 'listId' = $1`, [listId]), model.notices, `the notices after ${where}`);
+      assert.equal(await shownNow(), model.shown(), `the page after ${where}`);
+    }
+    const page = await shownNow();
+    // Out of the class again: the page of a later run's list reads every pupil of it.
+    await owner.query(`UPDATE "Users" SET "studentGroupId" = NULL WHERE id = $1`, [pupil.id]);
+    return { state: model.latest()?.kind ?? 'MISSING', page, notices: model.notices };
+  };
+
+  await check('cq: a consent’s state after every answer is the rule’s, in the named orders and in random ones', async () => {
+    const ask: Step = { do: 'ask' };
+    const answer = (guardian: number, answered: Answer, question: number): Step => ({ do: 'answer', guardian: guardian - 1, question: question - 1, answer: answered });
+    const staff = (kind: Kind): Step => ({ do: 'staff', kind });
+    const unlink = (guardian: number): Step => ({ do: 'unlink', guardian: guardian - 1 });
+    const link = (guardian: number): Step => ({ do: 'link', guardian: guardian - 1 });
+    const yes = [ask, answer(1, 'YES', 1), answer(2, 'YES', 1)];
+    // What happened, the steps, what the rows say in the end, what the page says, and the notices of a consent taken back.
+    const named: Array<[string, Step[], Kind | 'MISSING', string, number]> = [
+      ['a no, then a yes of both to a new question, then the other’s no to the first', [ask, answer(1, 'NO', 1), ask, answer(1, 'YES', 2), answer(2, 'YES', 2), answer(2, 'NO', 1)], 'WITHDRAWN', 'WITHDRAWN', 1],
+      ['a guardian’s latest word is no while a newer question is all but answered', [ask, ask, answer(1, 'YES', 2), answer(1, 'NO', 1), answer(2, 'YES', 2)], 'DECLINED', 'DECLINED', 0],
+      ['staff’s yes on paper after a no, then the other’s no', [ask, answer(1, 'NO', 1), staff('GRANTED'), answer(2, 'NO', 1)], 'WITHDRAWN', 'WITHDRAWN', 1],
+      ['a withdrawal, staff’s yes on paper, then the other’s no', [...yes, answer(1, 'NO', 1), staff('GRANTED'), answer(2, 'NO', 1)], 'WITHDRAWN', 'WITHDRAWN', 2],
+      ['the only one who can answer says no after a yes', [ask, answer(2, 'NO', 1), unlink(2), answer(1, 'YES', 1), answer(1, 'NO', 1)], 'WITHDRAWN', 'WITHDRAWN', 1],
+      ['yes, no and yes on two questions leaves everyone’s latest word yes', [...yes, answer(1, 'NO', 1), ask, answer(1, 'YES', 2)], 'GRANTED', 'GRANTED', 1],
+      ['a new guardian who has not answered holds a yes back', [...yes, answer(1, 'NO', 1), unlink(1), link(3), ask, answer(2, 'YES', 2)], 'WITHDRAWN', 'ASKED', 1],
+      ['a yes to the old question does not get past a new guardian who has not answered', [ask, answer(1, 'YES', 1), unlink(1), link(3), ask, answer(2, 'YES', 1)], 'MISSING', 'ASKED', 0],
+      ['an old yes is not enough after staff’s no', [ask, answer(1, 'YES', 1), staff('DECLINED'), ask, answer(2, 'YES', 2)], 'DECLINED', 'ASKED', 0],
+      ['and a yes to the question after it is', [ask, answer(1, 'YES', 1), staff('DECLINED'), ask, answer(2, 'YES', 2), answer(1, 'YES', 2)], 'GRANTED', 'GRANTED', 0],
+      ['another no after a consent taken back is not a refusal', [...yes, answer(1, 'NO', 1), answer(2, 'NO', 1)], 'WITHDRAWN', 'WITHDRAWN', 1],
+      ['a no taken back while a new guardian has not answered: the earlier consent counts again, and the page waits for the new one', [...yes, answer(2, 'NO', 1), unlink(1), link(3), ask, answer(2, 'YES', 1)], 'GRANTED', 'ASKED', 1],
+      ['a no to a new question after a no is written again, so the page does not wait for the other', [ask, answer(1, 'NO', 1), ask, answer(1, 'NO', 2)], 'DECLINED', 'DECLINED', 0],
+      ['a no to a new question after a consent taken back reads as a refusal of it', [...yes, answer(1, 'NO', 1), ask, answer(1, 'NO', 2)], 'DECLINED', 'DECLINED', 1],
+      ['a no to the old question while a newer one waits turns a consent taken back into a refusal', [...yes, answer(1, 'NO', 1), ask, answer(2, 'NO', 1)], 'DECLINED', 'DECLINED', 1],
+      ['the other’s no to the old question while nobody has answered the newer one', [ask, answer(1, 'NO', 1), ask, answer(2, 'NO', 1)], 'DECLINED', 'DECLINED', 0],
+      ['the other’s yes to a new question while the one who said no has not answered it', [ask, answer(1, 'NO', 1), ask, answer(2, 'YES', 2)], 'DECLINED', 'ASKED', 0],
+      ['a yes after the second no takes both rows of the noes back', [ask, answer(1, 'NO', 1), ask, answer(1, 'NO', 2), answer(1, 'YES', 2)], 'MISSING', 'ASKED', 0],
+    ];
+    for (const [index, [what, steps, state, page, notices]] of named.entries()) {
+      assert.deepEqual(await play(`n${index + 1}`, steps), { state, page, notices }, what);
+    }
+
+    // A generator of its own with a fixed seed, so a failure is the same every run; PROBE_CONSENT_SEED and PROBE_CONSENT_RUNS explore.
+    let seed = Number(process.env['PROBE_CONSENT_SEED'] ?? 20270102);
+    const below = (n: number): number => {
+      seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
+      return Math.floor((seed / 0x80000000) * n);
+    };
+    const runs = Number(process.env['PROBE_CONSENT_RUNS'] ?? 60);
+    for (let run = 0; run < runs; run++) {
+      const steps: Step[] = [ask];
+      let asked = 1;
+      for (let i = 0, length = 5 + below(9); i < length; i++) {
+        const pick = below(100);
+        if (pick < 10) {
+          steps.push(ask);
+          asked += 1;
+        } else if (pick < 70) steps.push({ do: 'answer', guardian: below(3), question: below(asked), answer: below(2) ? 'YES' : 'NO' });
+        else if (pick < 84) steps.push(staff((['GRANTED', 'DECLINED', 'WITHDRAWN'] as const)[below(3)]!));
+        else if (pick < 91) steps.push({ do: 'unlink', guardian: below(3) });
+        else if (pick < 98) steps.push({ do: 'link', guardian: below(3) });
+        else steps.push({ do: 'close' });
+      }
+      await play(`r${run}`, steps);
+    }
   });
 
   await sweepChecklistorSchool(owner, marker);

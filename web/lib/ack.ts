@@ -27,6 +27,9 @@ export const REMIND_DAYS_MAX = 30;
 export const ACK_DISABLED = "ACK_DISABLED";
 export const ACK_NOT_FOUND = "ACK_NOT_FOUND";
 export const ACK_CUSTODY_ENDED = "ACK_CUSTODY_ENDED";
+/** 409: the consent list is ended, or the answer on screen is no longer the one the server has. */
+export const ACK_CONSENT_LIST_CLOSED = "ACK_CONSENT_LIST_CLOSED";
+export const ACK_ANSWER_CHANGE_NEEDED = "ACK_ANSWER_CHANGE_NEEDED";
 export const ACK_UNKNOWN_PUPIL = "ACK_UNKNOWN_PUPIL";
 export const ACK_NOT_YOUR_PUPIL = "ACK_NOT_YOUR_PUPIL";
 export const ACK_NO_GUARDIANS = "ACK_NO_GUARDIANS";
@@ -132,13 +135,15 @@ export interface AckListItem {
   reminder: AckReminderState;
 }
 
-export type AckGuardianState = "CONFIRMED" | "WAITING" | "ENDED";
+/** DECLINED is a no to a consent question. */
+export type AckGuardianState = "CONFIRMED" | "DECLINED" | "WAITING" | "ENDED";
 
 export interface AckGuardianRow {
   id: string;
   name: string;
   state: AckGuardianState;
   ackedAt: string | null;
+  declinedAt: string | null;
   remindedAt: string | null;
 }
 
@@ -163,6 +168,8 @@ export interface AckDetail {
   /** When the delivery said the e-mail and the push were taken; null unless the reminder is SENT. */
   reminderMirroredAt: string | null;
   reminder: AckReminderState;
+  /** A question about a consent list, whose reminder waits while a guardian's no stands. */
+  consent: boolean;
   /** The reader may stop the reminder: it is scheduled, and they wrote the request or administer the school. */
   mayStopReminder: boolean;
   pupils: AckPupilRow[];
@@ -178,10 +185,21 @@ export interface AckMine {
   createdAt: string;
   children: Array<{ id: string; name: string }>;
   ackedAt: string | null;
+  /** A question about a consent list: answered yes or no, and changeable until the list is ended. */
+  consent: boolean;
+  /** The guardian's own answer; NO only to a consent question. */
+  answer: "YES" | "NO" | null;
+  answeredAt: string | null;
+  /** The list is ended: no answer and no change. */
+  closed: boolean;
 }
 
 export interface AckConfirmed {
   ackedAt: string;
+}
+
+export interface AckDeclined {
+  declinedAt: string;
 }
 
 export interface AckReminderStopped {
@@ -330,12 +348,14 @@ export function metIn(detail: Pick<AckDetail, "pupils">): number {
 }
 
 /**
- * Where a pupil stands: met; waiting for a guardian who can still confirm; or
- * nobody (every guardian's custody has ended and none confirmed), which the
- * reader should see as such and not as a wait that will end.
+ * Where a pupil stands: met; declined (a guardian's no to a consent question,
+ * which settles it); waiting for a guardian who can still confirm; or nobody
+ * (every guardian's custody has ended and none confirmed), which the reader
+ * should see as such and not as a wait that will end.
  */
-export function pupilStanding(pupil: Pick<AckPupilRow, "met" | "guardians">): "MET" | "WAITING" | "NOBODY" {
+export function pupilStanding(pupil: Pick<AckPupilRow, "met" | "guardians">): "MET" | "DECLINED" | "WAITING" | "NOBODY" {
   if (pupil.met) return "MET";
+  if (pupil.guardians.some((guardian) => guardian.state === "DECLINED")) return "DECLINED";
   return pupil.guardians.some((guardian) => guardian.state === "WAITING") ? "WAITING" : "NOBODY";
 }
 
@@ -363,14 +383,21 @@ export function isDone(item: Pick<AckListItem, "pupils" | "met">): boolean {
 // The guardian's list
 // ---------------------------------------------------------------------------
 
-/** How many of the guardian's messages still wait for them. */
-export function waitingFor(mine: readonly Pick<AckMine, "ackedAt">[]): number {
-  return mine.filter((one) => one.ackedAt === null).length;
+/** How many of the guardian's messages still wait for them: neither confirmed nor answered, and still open. */
+export function waitingFor(mine: readonly Pick<AckMine, "ackedAt" | "answer" | "closed">[]): number {
+  return mine.filter((one) => one.ackedAt === null && one.answer !== "NO" && !one.closed).length;
 }
 
 /** The list with a confirmation written into one request, as the gateway answered it. */
-export function withConfirmed<T extends Pick<AckMine, "id" | "ackedAt">>(mine: readonly T[], id: string, ackedAt: string): T[] {
-  return mine.map((one) => (one.id === id ? { ...one, ackedAt: one.ackedAt ?? ackedAt } : one));
+export function withConfirmed<T extends Pick<AckMine, "id" | "ackedAt" | "answer" | "answeredAt">>(mine: readonly T[], id: string, ackedAt: string): T[] {
+  return mine.map((one) =>
+    one.id === id ? { ...one, ackedAt: one.ackedAt ?? ackedAt, answer: "YES" as const, answeredAt: one.ackedAt ?? ackedAt } : one,
+  );
+}
+
+/** The list with a no written into one request, as the gateway answered it. */
+export function withDeclined<T extends Pick<AckMine, "id" | "ackedAt" | "answer" | "answeredAt">>(mine: readonly T[], id: string, declinedAt: string): T[] {
+  return mine.map((one) => (one.id === id ? { ...one, ackedAt: null, answer: "NO" as const, answeredAt: declinedAt } : one));
 }
 
 /**
@@ -378,8 +405,19 @@ export function withConfirmed<T extends Pick<AckMine, "id" | "ackedAt">>(mine: r
  * them. A page the confirmation does not touch is kept as it is.
  */
 export function withConfirmedPages<D extends { pages: ReadonlyArray<AckPage<AckMine>> }>(data: D, id: string, ackedAt: string): D {
-  const pages = data.pages.map((page) =>
-    page.items.some((one) => one.id === id) ? { ...page, items: withConfirmed(page.items, id, ackedAt) } : page,
-  );
+  return inPages(data, id, (items) => withConfirmed(items, id, ackedAt));
+}
+
+export function withDeclinedPages<D extends { pages: ReadonlyArray<AckPage<AckMine>> }>(data: D, id: string, declinedAt: string): D {
+  return inPages(data, id, (items) => withDeclined(items, id, declinedAt));
+}
+
+/** One message as the gateway just sent it, written into the page that holds it. */
+export function withReadPages<D extends { pages: ReadonlyArray<AckPage<AckMine>> }>(data: D, read: AckMine): D {
+  return inPages(data, read.id, (items) => items.map((one) => (one.id === read.id ? read : one)));
+}
+
+function inPages<D extends { pages: ReadonlyArray<AckPage<AckMine>> }>(data: D, id: string, write: (items: AckMine[]) => AckMine[]): D {
+  const pages = data.pages.map((page) => (page.items.some((one) => one.id === id) ? { ...page, items: write(page.items) } : page));
   return { ...data, pages };
 }

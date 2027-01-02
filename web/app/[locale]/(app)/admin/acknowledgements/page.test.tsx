@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
 import type { AckSettings, AckUsage } from "@/lib/ack";
-import { PUPILS, SETTINGS_OFF, SETTINGS_ON, detail, listItem, page, usage } from "@/lib/__fixtures__/ack";
+import { PUPILS, SETTINGS_OFF, SETTINGS_ON, detail, listItem, page, usage, guardian, pupilRow } from "@/lib/__fixtures__/ack";
 import en from "@/messages/en.json";
 import sv from "@/messages/sv.json";
 import AcknowledgementsPage from "./page";
@@ -306,6 +306,33 @@ describe("Kvittens, the administrator's page", () => {
 
     expect(await screen.findByText("Påminnelsen är stoppad.")).toBeInTheDocument();
     expect(api.post).toHaveBeenCalledWith(`${BASE}/r-1/stop-reminder`);
+  });
+
+  it("says that a guardian has answered no to a consent question, and counts the pupil as that", async () => {
+    const user = userEvent.setup();
+    state.detail = detail({
+      pupils: [pupilRow("p-ada", "Ada Berg", [guardian("g-sara", "Sara Berg", "DECLINED"), guardian("g-tom", "Tom Berg", "WAITING")])],
+    });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Utflykten på torsdag" }));
+
+    expect(await screen.findByText(/^Har svarat nej \d/)).toBeInTheDocument();
+    expect(screen.getByText("Har svarat nej")).toBeInTheDocument();
+  });
+
+  // Times far from today on both sides, so that no run depends on the clock.
+  it.each([
+    ["a consent question whose time has passed waits for a no", true, "2020-01-07T08:30:00.000Z", /^Inte skickad\. Tiden var .*; påminnelsen väntar så länge ett nej gäller\.$/],
+    ["a consent question whose time is to come says when", true, "2099-01-07T08:30:00.000Z", /^Skickas /],
+    ["any other message says its time", false, "2020-01-07T08:30:00.000Z", /^Skickas /],
+  ])("on the reminder: %s", async (_name, consent, remindAt, line) => {
+    const user = userEvent.setup();
+    state.detail = detail({ consent, remindAt });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Utflykten på torsdag" }));
+
+    expect(await screen.findByText("Ada Berg")).toBeInTheDocument();
+    expect(screen.getByText(line)).toBeInTheDocument();
   });
 
   describe("the day's use of the limits", () => {

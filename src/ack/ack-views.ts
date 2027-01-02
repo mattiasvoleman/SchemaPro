@@ -59,7 +59,8 @@ export interface AckListItem {
   reminder: AckReminderState;
 }
 
-export type AckGuardianState = 'CONFIRMED' | 'WAITING' | 'ENDED';
+/** DECLINED is a no to a consent question. */
+export type AckGuardianState = 'CONFIRMED' | 'DECLINED' | 'WAITING' | 'ENDED';
 
 export interface AckGuardianRow {
   id: string;
@@ -67,6 +68,8 @@ export interface AckGuardianRow {
   state: AckGuardianState;
   /** When they confirmed. */
   ackedAt: string | null;
+  /** When they answered no to a consent question. */
+  declinedAt: string | null;
   /** When the one reminder went to them. */
   remindedAt: string | null;
 }
@@ -92,6 +95,8 @@ export interface AckDetail {
   /** When the delivery said the e-mail and the push were taken; null unless the reminder is SENT. */
   reminderMirroredAt: string | null;
   reminder: AckReminderState;
+  /** A question about a consent list, whose reminder waits while a guardian's no stands. */
+  consent: boolean;
   /** The reader may stop the reminder: it is scheduled, and they wrote the request or administer the school. */
   mayStopReminder: boolean;
   pupils: AckPupilRow[];
@@ -107,10 +112,21 @@ export interface AckMine {
   createdAt: string;
   children: Array<{ id: string; name: string }>;
   ackedAt: string | null;
+  /** A question about a consent list: answered yes or no, and changeable until the list is closed. */
+  consent: boolean;
+  /** The guardian's own answer; NO only to a consent question. */
+  answer: 'YES' | 'NO' | null;
+  answeredAt: string | null;
+  /** The consent list is closed: no answer and no change. */
+  closed: boolean;
 }
 
 export interface AckConfirmed {
   ackedAt: string;
+}
+
+export interface AckDeclined {
+  declinedAt: string;
 }
 
 export interface AckReminderStopped {

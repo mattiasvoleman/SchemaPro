@@ -108,6 +108,7 @@ export const entry = (over: Partial<ConsentEntryView> = {}): ConsentEntryView =>
   note: null,
   recordedByName: "Anna Svensson",
   recordedAt: "2026-10-05T09:12:00.000Z",
+  retractedAt: null,
   ...over,
 });
 

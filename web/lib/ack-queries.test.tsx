@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/lib/api";
 import {
   ACK_KEYS,
   useAckActions,
@@ -23,7 +24,7 @@ import { listItem, mineItem, page } from "./__fixtures__/ack";
  */
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() }));
-vi.mock("@/lib/api", () => ({ api }));
+vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), api }));
 
 const BASE = "/api/v1/acknowledgements";
 const SETTINGS = { enabled: true, remindAfterDays: 2 };
@@ -230,8 +231,8 @@ describe("a request", () => {
 
 describe("a confirmation", () => {
   const mine = (ackedAt: string | null): AckMine[] => [
-    { id: "r-1", title: "Utflykten", body: "På torsdag", rule: "ANY", authorName: "Anna Lind", createdAt: "2026-11-05T08:00:00.000Z", children: [], ackedAt },
-    { id: "r-2", title: "Larmet", body: "Det hände", rule: "ALL", authorName: "Anna Lind", createdAt: "2026-11-04T08:00:00.000Z", children: [], ackedAt: null },
+    { id: "r-1", title: "Utflykten", body: "På torsdag", rule: "ANY", authorName: "Anna Lind", createdAt: "2026-11-05T08:00:00.000Z", children: [], ackedAt, consent: false, answer: null, answeredAt: null, closed: false },
+    { id: "r-2", title: "Larmet", body: "Det hände", rule: "ALL", authorName: "Anna Lind", createdAt: "2026-11-04T08:00:00.000Z", children: [], ackedAt: null, consent: false, answer: null, answeredAt: null, closed: false },
   ];
   const ackedAts = (client: QueryClient) =>
     client.getQueryData<{ pages: Array<AckPage<AckMine>> }>(ACK_KEYS.mine)!.pages.map((one) => one.items.map((item) => item.ackedAt));
@@ -246,7 +247,8 @@ describe("a confirmation", () => {
 
     await act(() => result.current.confirm.mutateAsync("r-1"));
 
-    expect(api.post).toHaveBeenCalledWith(`${BASE}/r-1/confirm`);
+    // No body; the signal is the time limit's.
+    expect(api.post).toHaveBeenCalledWith(`${BASE}/r-1/confirm`, undefined, expect.any(AbortSignal));
     expect(ackedAts(client)).toEqual([["2026-11-06T09:00:00.000Z", null]]);
   });
 
@@ -276,7 +278,7 @@ describe("a confirmation", () => {
 
   it("reads the list again when the gateway refuses (custody ended, or the message is gone)", async () => {
     api.get.mockResolvedValue(page(mine(null)));
-    api.post.mockRejectedValue(new Error("409"));
+    api.post.mockRejectedValue(new ApiError(409, "x", "ACK_CUSTODY_ENDED"));
     const { wrapper } = setup();
     const list = renderHook(() => useAckMine(), { wrapper });
     await waitFor(() => expect(list.result.current.isSuccess).toBe(true));

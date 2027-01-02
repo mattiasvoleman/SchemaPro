@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   HttpException,
@@ -18,9 +19,12 @@ import { PrismaService } from '../database/prisma.service';
 import { errorName } from '../jobs/job-runner';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
+  ACK_ANSWER_CHANGE_NEEDED,
+  ACK_CONSENT_LIST_CLOSED,
   ACK_CUSTODY_ENDED,
   ACK_DISABLED,
   ACK_NO_GUARDIANS,
+  ACK_NOT_A_CONSENT_ASK,
   ACK_NOT_A_GUARDIAN,
   ACK_NOT_FOUND,
   ACK_NOT_STAFF,
@@ -31,12 +35,14 @@ import {
   ACK_TOO_MANY_RECIPIENTS,
   ACK_TOO_MANY_REQUESTS,
   ACK_UNKNOWN_PUPIL,
+  CONSENT_ANSWER_REQUIRED,
   PAGE_DEFAULT,
   USAGE_SENDERS,
 } from './ack';
 import { requestedEntries, type ReminderRow, reminderEntries } from './ack-notices';
 import type {
   AckConfirmed,
+  AckDeclined,
   AckCreated,
   AckDetail,
   AckGuardianRow,
@@ -211,15 +217,17 @@ export class AckService {
    * create, and then `then` in the same transaction, with the request just written: a request that something else
    * must hang on (Checklistor's consent list asks the guardians through this, with the rule ALL, and links the
    * request to the list) is written together with that link or not at all, and the limits answer as they do for
-   * create. `then` runs after the receipts and the notices are written and before the commit.
+   * create. `then` runs after the receipts and the notices are written and before the commit. `consent` is a question
+   * about a consent, whose notice and e-mail ask for an answer and not for a confirmation.
    */
   async createThen<T>(
     dto: CreateAckRequestDto,
     user: AuthenticatedUser,
     then: (tx: PrismaClient, created: AckCreated) => Promise<T>,
+    { consent = false }: { consent?: boolean } = {},
   ): Promise<{ created: AckCreated; result: T }> {
     try {
-      return await this.write(dto, user, then);
+      return await this.write(dto, user, then, consent);
     } catch (error) {
       switch (sqlStateOf(error)) {
         case 'KV429':
@@ -250,6 +258,7 @@ export class AckService {
     dto: CreateAckRequestDto,
     user: AuthenticatedUser,
     then: (tx: PrismaClient, created: AckCreated) => Promise<T>,
+    consent: boolean,
   ): Promise<{ created: AckCreated; result: T }> {
     const schoolId = requireSchoolId(user);
     const authorId = requireUserId(user);
@@ -295,7 +304,7 @@ export class AckService {
       }
 
       const guardianIds = [...new Set(links.map((link) => link.guardianId))];
-      const entry = requestedEntries(id, dto.title);
+      const entry = requestedEntries(id, dto.title, consent);
       await this.notifications.notifyUsers(tx, { schoolId, userIds: guardianIds, type: 'ACK_REQUESTED', meta: entry.meta, email: entry.email });
       const created: AckCreated = { id, pupils: asked.size, guardians: guardianIds.length, withoutGuardian };
       return { created, result: await then(tx, created) };
@@ -363,7 +372,9 @@ export class AckService {
       });
       if (!request) throw this.notFound();
       const reminder = reminderOf(request);
-      const [status, open, receipts] = await Promise.all([
+      const [asked, status, open, receipts] = await Promise.all([
+        // A question about a consent list; a reader who may not read the list is answered as for any other message.
+        tx.consentAsk.findFirst({ where: { ackRequestId: id }, select: { listId: true } }),
         this.statusOf(tx, [id]),
         tx.$queryRaw<Array<{ student_id: string; guardian_id: string }>>`SELECT * FROM app.ack_open_pairs(${id}::uuid)`,
         tx.ackReceipt.findMany({
@@ -372,6 +383,7 @@ export class AckService {
             studentId: true,
             guardianId: true,
             ackedAt: true,
+            declinedAt: true,
             remindedAt: true,
             student: { select: { firstName: true, lastName: true, studentGroup: { select: { name: true } } } },
             guardian: { select: { firstName: true, lastName: true } },
@@ -395,8 +407,15 @@ export class AckService {
         pupil.guardians.push({
           id: receipt.guardianId,
           name: fullName(receipt.guardian),
-          state: receipt.ackedAt ? 'CONFIRMED' : stillOpen.has(`${receipt.studentId}|${receipt.guardianId}`) ? 'WAITING' : 'ENDED',
+          state: receipt.ackedAt
+            ? 'CONFIRMED'
+            : receipt.declinedAt
+              ? 'DECLINED'
+              : stillOpen.has(`${receipt.studentId}|${receipt.guardianId}`)
+                ? 'WAITING'
+                : 'ENDED',
           ackedAt: receipt.ackedAt?.toISOString() ?? null,
+          declinedAt: receipt.declinedAt?.toISOString() ?? null,
           remindedAt: receipt.remindedAt?.toISOString() ?? null,
         });
       }
@@ -414,6 +433,7 @@ export class AckService {
         reminderSentAt: request.reminderSentAt?.toISOString() ?? null,
         reminderMirroredAt: request.reminderMirroredAt?.toISOString() ?? null,
         reminder,
+        consent: Boolean(asked),
         mayStopReminder: reminder === 'SCHEDULED' && (await this.mayStop(tx, user, request.authorId)),
         pupils: shown,
       };
@@ -439,15 +459,24 @@ export class AckService {
           rule: true,
           authorName: true,
           createdAt: true,
-          receipts: { select: { studentId: true, ackedAt: true, student: { select: { firstName: true, lastName: true } } } },
+          receipts: { select: { studentId: true, ackedAt: true, declinedAt: true, student: { select: { firstName: true, lastName: true } } } },
         },
       });
       const { rows: requests, next } = pageOf(found, limit);
+      // Which of them ask for a consent, and whether the list still takes answers: the database's word, since a guardian reads no list.
+      const asks =
+        requests.length === 0
+          ? []
+          : await tx.$queryRaw<Array<{ request_id: string; open: boolean }>>`SELECT request_id, open FROM app.ack_consent_asks()`;
+      const listOpen = new Map(asks.map((ask) => [ask.request_id, ask.open]));
       return {
         items: requests.flatMap((request) => {
           if (request.receipts.length === 0) return [];
           const confirmed = request.receipts.every((receipt) => receipt.ackedAt !== null);
           const at = confirmed ? request.receipts.map((receipt) => receipt.ackedAt!.getTime()).reduce((a, b) => Math.min(a, b)) : null;
+          const noes = request.receipts.flatMap((receipt) => (receipt.declinedAt ? [receipt.declinedAt.getTime()] : []));
+          const answer = noes.length > 0 ? 'NO' : confirmed ? 'YES' : null;
+          const answeredAt = noes.length > 0 ? Math.min(...noes) : at;
           return [
             {
               id: request.id,
@@ -458,6 +487,10 @@ export class AckService {
               createdAt: request.createdAt.toISOString(),
               children: request.receipts.map((receipt) => ({ id: receipt.studentId, name: fullName(receipt.student) })),
               ackedAt: at === null ? null : new Date(at).toISOString(),
+              consent: listOpen.has(request.id),
+              answer,
+              answeredAt: answeredAt === null ? null : new Date(answeredAt).toISOString(),
+              closed: listOpen.get(request.id) === false,
             },
           ];
         }),
@@ -466,23 +499,67 @@ export class AckService {
     });
   }
 
-  /** The guardian confirms; a second tap answers the time of the first. */
-  async confirm(id: string, user: AuthenticatedUser): Promise<AckConfirmed> {
+  /**
+   * The guardian confirms, or says yes to a consent question; a second tap answers the time of the first. A consent is
+   * given only by an answer that says it is one (`consent`): without it a consent question takes no yes and nothing is
+   * written. Asked in the transaction that would write, before it does.
+   */
+  async confirm(id: string, user: AuthenticatedUser, change = false, consent = false): Promise<AckConfirmed> {
     requireSchoolId(user);
-    try {
-      const at = await this.prisma.withRls(user, async (tx) => {
-        const [row] = await tx.$queryRaw<Array<{ at: Date }>>`SELECT app.ack_confirm(${id}::uuid) AS "at"`;
+    const at = await this.answering(() =>
+      this.prisma.withRls(user, async (tx) => {
+        if (!consent) {
+          const asked = await tx.$queryRaw<unknown[]>`SELECT 1 FROM app.ack_consent_asks() WHERE request_id = ${id}::uuid`;
+          if (asked.length > 0) {
+            throw new BadRequestException({
+              code: CONSENT_ANSWER_REQUIRED,
+              message: 'Det här är en fråga om samtycke. Svara Jag samtycker eller Jag samtycker inte.',
+            });
+          }
+        }
+        const [row] = await tx.$queryRaw<Array<{ at: Date }>>`SELECT app.ack_confirm(${id}::uuid, ${change}::boolean) AS "at"`;
         return row!.at;
-      });
-      return { ackedAt: at.toISOString() };
+      }),
+    );
+    return { ackedAt: at.toISOString() };
+  }
+
+  /** The guardian says no to a consent question; a second tap answers the time of the first. */
+  async decline(id: string, user: AuthenticatedUser): Promise<AckDeclined> {
+    requireSchoolId(user);
+    const at = await this.answering(() =>
+      this.prisma.withRls(user, async (tx) => {
+        const [row] = await tx.$queryRaw<Array<{ at: Date }>>`SELECT app.ack_decline(${id}::uuid) AS "at"`;
+        return row!.at;
+      }),
+    );
+    return { declinedAt: at.toISOString() };
+  }
+
+  /** The database's refusals of an answer, as the guardian reads them. */
+  private async answering<T>(write: () => Promise<T>): Promise<T> {
+    try {
+      return await write();
     } catch (error) {
       switch (sqlStateOf(error)) {
         case 'KV403':
-          throw new ForbiddenException({ code: ACK_NOT_A_GUARDIAN, message: 'Bara en vårdnadshavare bekräftar.' });
+          throw new ForbiddenException({ code: ACK_NOT_A_GUARDIAN, message: 'Bara en vårdnadshavare svarar.' });
         case 'KV404':
           throw this.notFound();
+        case 'KV409':
+          throw new ConflictException({
+            code: ACK_CONSENT_LIST_CLOSED,
+            message: 'Frågan är avslutad. Kontakta skolan om du vill ta tillbaka ditt samtycke.',
+          });
         case 'KV410':
           throw new ConflictException({ code: ACK_CUSTODY_ENDED, message: 'Du är inte längre vårdnadshavare för barnet i meddelandet.' });
+        case 'KV412':
+          throw new ConflictException({
+            code: ACK_ANSWER_CHANGE_NEEDED,
+            message: 'Du har svarat nej. Ändra svaret under Meddelanden på webben.',
+          });
+        case 'KV422':
+          throw new UnprocessableEntityException({ code: ACK_NOT_A_CONSENT_ASK, message: 'Det här meddelandet går bara att bekräfta.' });
         default:
           throw error;
       }

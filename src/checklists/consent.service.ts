@@ -255,6 +255,7 @@ export class ConsentService {
         async (tx, request) => {
           await tx.consentAsk.createMany({ data: [{ ackRequestId: request.id, schoolId, listId: chosen.list.id }] });
         },
+        { consent: true },
       );
       return { requestId: created.id, pupils: created.pupils, guardians: created.guardians, withoutGuardian: created.withoutGuardian };
     } catch (error) {
@@ -482,6 +483,8 @@ export class ConsentService {
         const person = people.get(id);
         if (!person) continue;
         const own = entries.filter((entry) => entry.listId === list.id && entry.studentId === id);
+        // A guardian's no that has been taken back stays in the history and decides nothing.
+        const counting = own.filter((entry) => !entry.retractedAt);
         const stateAsks: StateAsk[] = listAsks.flatMap((ask) => {
           const found = status.find((row) => row.request_id === ask.ackRequestId && row.student_id === id);
           return found
@@ -489,7 +492,7 @@ export class ConsentService {
             : [];
         });
         const { state, latest, ask } = consentStateOf(
-          own.map((entry) => ({ id: entry.id, kind: entry.kind as ConsentKind, recordedAt: entry.recordedAt, recordedAtUs: micros.entries.get(entry.id) })),
+          counting.map((entry) => ({ id: entry.id, kind: entry.kind as ConsentKind, recordedAt: entry.recordedAt, recordedAtUs: micros.entries.get(entry.id) })),
           stateAsks,
         );
         const view = (entry: (typeof own)[number]): ConsentEntryView => ({
@@ -501,6 +504,7 @@ export class ConsentService {
           note: entry.note,
           recordedByName: entry.recordedById ? (names.get(entry.recordedById) ?? null) : null,
           recordedAt: entry.recordedAt.toISOString(),
+          retractedAt: entry.retractedAt?.toISOString() ?? null,
         });
         const ordered = inOrder(own.map((entry) => ({ ...entry, recordedAtUs: micros.entries.get(entry.id) }))).reverse();
         rows.push({
