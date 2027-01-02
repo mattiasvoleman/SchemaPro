@@ -126,6 +126,10 @@ beforeEach(() => {
     }
     if (path.startsWith("/api/v1/person-protections/")) return { userId: ID, sources: [], linked: false, events: [] };
     if (path === "/api/v1/users") return structuredClone(state.register);
+    // Elevens dag (components/onboarding/day-section.test.tsx): an empty day here.
+    if (path.startsWith("/api/v1/attendance/pupils/")) return { lessons: [] };
+    if (path.startsWith("/api/v1/family/schedule?")) return { week: { from: "", to: "", isoWeek: "" }, timezone: "Europe/Stockholm", lessons: [] };
+    if (path.startsWith("/api/v1/absence-reports?")) return [];
     throw new Error(`no such read: ${path}`);
   });
   post.mockResolvedValue({ id: "new-1", emailSent: true });
@@ -958,6 +962,8 @@ describe("a call about the pupil", () => {
     post.mockResolvedValue({});
     open();
     await loaded();
+    const dayReads = () => readsOf("/api/v1/attendance/pupils/");
+    await waitFor(() => expect(dayReads()).toBe(1));
     await userEvent.click(screen.getByRole("button", { name: "Anmäl frånvaro" }));
     const box = await dialog();
     expect(within(box).getByText("Elsa Ek")).toBeInTheDocument();
@@ -966,6 +972,8 @@ describe("a call about the pupil", () => {
     await userEvent.keyboard("{Enter}");
     await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/absence-reports", expect.objectContaining({ studentId: ID, type: "SICK" })));
     expect(get).toHaveBeenCalledWith(`/api/v1/guardian-links/siblings?studentId=${ID}`);
+    // Which lessons the report covers is read again.
+    await waitFor(() => expect(dayReads()).toBe(2));
   });
 
   it("opens it at once for a hit in Sök, and takes the ask off the address", async () => {

@@ -3,11 +3,13 @@ import type { TodayView } from "../../../app/[locale]/(app)/admin/today-block";
 import type { GuardianChild } from "../../../lib/guardian-queries";
 import type { GroupAttendanceRow, GroupMembershipRow, InvitationChannel } from "../../../lib/queries";
 import type { SearchedPerson, SearchView } from "../../../lib/school-search";
+import type { PupilDayLesson } from "../../../lib/pupil-day";
 import type { AbsenceReport, AttendanceRecordRow, Person } from "../../../lib/types";
 import { Reply, route, type GatewayContext, type GatewayRoute } from "../gateway-routes";
 import { HUVUDMAN_MEMBER, MULTI_GUARDIAN, TEACHING_ADMIN, type SignedInPerson } from "../sessions";
+import { familyWeek } from "./gateway-family";
 import { HUVUDMAN_OF_STUB, HUVUDMAN_READER } from "./gateway-huvudman";
-import { TODAY, thisWeek } from "./calendar";
+import { mondayOf, TODAY, thisWeek } from "./calendar";
 import { CALENDAR_LESSONS_WITH_COVER } from "./cover-world";
 import { ABSENCE_REPORTS, ATTENDANCE_RECORDS, GROUP_MEMBERS } from "./school-days";
 import { ALL_PEOPLE, byId, GROUPS, GUARDIAN_LINKS, GUARDIANS, ROOMS, SCHOOL, SECOND_SCHOOL, STUDENT_LIST, STUDENTS, TEACHERS, TEACHING_ADMIN_LISTED } from "./world";
@@ -226,6 +228,32 @@ export const readRoutes: GatewayRoute[] = [
     const refused = staffOnly(context);
     if (refused) return refused;
     return { records: ATTENDANCE_RECORDS.filter((row) => row.calendarLessonId === context.params.lessonId) };
+  }),
+
+  // Elevens dag: the lessons of the family's week that day, so that the page can join the two; the first is invalid,
+  // reported absence and the second late with a note, so that every part of a row is on screen.
+  route("GET", "/api/v1/attendance/pupils/:studentId", (context): { lessons: PupilDayLesson[] } | Reply => {
+    if (context.person?.persona !== "admin") return context.person ? new Reply(403, { message: "Forbidden resource" }) : unauthorised;
+    const date = context.query.get("date");
+    const pupil = byId(STUDENT_LIST, context.params["studentId"]);
+    if (!date) return new Reply(400, { message: "date must be YYYY-MM-DD." });
+    if (!pupil) return new Reply(404, { message: "Eleven finns inte.", code: "STUDENT_NOT_FOUND" });
+    const week = familyWeek(pupil, mondayOf(date), { earliest: date, latest: date });
+    return {
+      lessons: week.lessons
+        .filter((lesson) => lesson.date === date)
+        .map((lesson, index) => ({
+          lessonId: lesson.id,
+          subject: lesson.subject,
+          startsAt: lesson.startsAt,
+          endsAt: lesson.endsAt,
+          cancelled: lesson.status === "CANCELLED",
+          status: index === 0 ? "ABSENT" : index === 1 ? "LATE" : null,
+          note: index === 1 ? "Kom tio minuter in." : null,
+          covered: index === 0,
+          registerMissing: index === 2,
+        })),
+    };
   }),
 
   route("GET", "/api/v1/attendance/groups/:groupId/records", (context): { records: GroupAttendanceRow[] } | Reply => {

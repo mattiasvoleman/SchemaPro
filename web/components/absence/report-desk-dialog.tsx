@@ -265,6 +265,8 @@ export function ReportDeskDialog({
       setSaving(false);
       void queryClient.invalidateQueries({ queryKey: GUARDIAN_KEYS.absenceReports });
       void queryClient.invalidateQueries({ queryKey: ["dashboard", "today"] });
+      // Elevens dag says which lessons a report covers.
+      void queryClient.invalidateQueries({ queryKey: ["pupilDay"] });
     }
   };
 
