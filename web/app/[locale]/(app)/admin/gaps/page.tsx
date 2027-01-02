@@ -112,6 +112,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FilterBar, FilterField } from "@/components/ui/filter-bar";
+import { DateField } from "@/components/ui/date-field";
 import { Input } from "@/components/ui/input";
 import { LoadError } from "@/components/ui/load-error";
 import { SectionCard } from "@/components/ui/section-card";
@@ -1052,16 +1053,16 @@ export default function GapsPage() {
         <div className="space-y-2">
           <FilterBar>
             <FilterField id="gaps-week" label={t("week.label")} className="w-64">
-              <Input
+              <DateField
                 id="gaps-week"
-                type="date"
-                className={`${CONTROL} tabular-nums`}
+                tall
+                label={t("week.label")}
                 min={year.startDate.slice(0, 10)}
                 max={year.endDate.slice(0, 10)}
                 value={weekDay}
                 aria-describedby={weekOutside ? "gaps-week-outside" : "gaps-week-number"}
-                onChange={(event) => {
-                  if (event.target.value) chooseDay(event.target.value);
+                onChange={(value) => {
+                  if (value) chooseDay(value);
                 }}
               />
             </FilterField>

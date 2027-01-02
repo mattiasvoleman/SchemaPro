@@ -40,7 +40,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FormField } from "@/components/ui/form-field";
-import { Input } from "@/components/ui/input";
+import { DateField } from "@/components/ui/date-field";
 import { LoadError } from "@/components/ui/load-error";
 import { NativeSelect } from "@/components/ui/native-select";
 import { SectionCard } from "@/components/ui/section-card";
@@ -62,8 +62,8 @@ export default function PrintTimetablesPage() {
   const [kind, setKind] = useState<PublicKind>("GROUP");
   const [date, setDate] = useState(todayOf);
   // What the field holds, which is the week asked for only when it is a day
-  // the gateway takes: typing a year goes through 0002, 0020 and 0202 first,
-  // and each would be a refused read and an error where the sheets were.
+  // the gateway takes: one outside the years it answers for would be a refused
+  // read and an error where the sheets were.
   const [typed, setTyped] = useState(date);
   const [chosenDisplay, setChosenDisplay] = useState<TeacherDisplay | null>(null);
   const [chosenMeals, setChosenMeals] = useState<boolean | null>(null);
@@ -135,12 +135,12 @@ export default function PrintTimetablesPage() {
                   <ChevronLeft aria-hidden="true" />
                 </Button>
                 <FormField id="print-date" label={t("dateLabel")} hint={t("dateHint")}>
-                  <Input
-                    type="date"
+                  <DateField
+                    label={t("dateLabel")}
                     value={typed}
-                    onChange={(event) => {
-                      setTyped(event.target.value);
-                      if (isCalendarDay(event.target.value)) setDate(event.target.value);
+                    onChange={(value) => {
+                      setTyped(value);
+                      if (isCalendarDay(value)) setDate(value);
                     }}
                     className="w-44"
                   />

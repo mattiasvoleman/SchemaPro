@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
 import type { SupervisionArea, SupervisionGap, SupervisionRota } from "@/lib/supervision";
 import SupervisionPage from "./page";
+import { boundsOf } from "@/lib/__fixtures__/date-bounds";
 
 /**
  * Rastvaktsschema: the page draws the gateway's answer — the breaks short of
@@ -143,8 +144,10 @@ vi.mock("@/components/schedule/year-select", () => ({
   YearSelect: () => null,
 }));
 vi.mock("@/components/profile-context", () => ({ useReadOnly: () => state.readOnly }));
+vi.mock("@/components/ui/date-field", async (importOriginal) => (await import("@/lib/__fixtures__/date-bounds")).dateFieldWithBounds(importOriginal));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("next-intl", () => ({
+  useLocale: () => "sv",
   useTranslations: () => {
     const t = (key: string, values?: Record<string, unknown>) =>
       values ? `${key}(${Object.values(values).join("|")})` : key;
@@ -235,7 +238,8 @@ describe("SupervisionPage", () => {
     expect(within(dialog).getByLabelText("start")).toHaveValue("10:00");
     expect(within(dialog).getByLabelText("end")).toHaveValue("10:20");
     // A gap all year leaves the pass undated.
-    expect(within(dialog).getByLabelText(/validFrom/)).toHaveValue("");
+    expect(within(dialog).getByLabelText(/validFrom/, { selector: "input" })).toHaveValue("");
+    for (const name of [/validFrom/, /validTo/]) expect(boundsOf(within(dialog).getByLabelText(name, { selector: "input" }))).toEqual([YEAR.startDate, YEAR.endDate]);
     await user.click(within(dialog).getByRole("combobox", { name: "teacher" }));
     await user.click(await screen.findByRole("option", { name: "Bo Ek" }));
     await user.click(within(dialog).getByRole("button", { name: "save" }));
@@ -259,14 +263,14 @@ describe("SupervisionPage", () => {
     const [autumn, spring] = screen.getAllByRole("button", { name: "add(Skolgården|dayName(3)|10:00)" });
     await user.click(autumn!);
     let dialog = await screen.findByRole("dialog");
-    expect([within(dialog).getByLabelText(/validFrom/), within(dialog).getByLabelText(/validTo/)].map((field) => (field as HTMLInputElement).value)).toEqual([
+    expect([within(dialog).getByLabelText(/validFrom/, { selector: "input" }), within(dialog).getByLabelText(/validTo/, { selector: "input" })].map((field) => (field as HTMLInputElement).value)).toEqual([
       "",
       "2027-01-06",
     ]);
     await user.click(within(dialog).getByRole("button", { name: "cancel" }));
     await user.click(spring!);
     dialog = await screen.findByRole("dialog");
-    expect([within(dialog).getByLabelText(/validFrom/), within(dialog).getByLabelText(/validTo/)].map((field) => (field as HTMLInputElement).value)).toEqual([
+    expect([within(dialog).getByLabelText(/validFrom/, { selector: "input" }), within(dialog).getByLabelText(/validTo/, { selector: "input" })].map((field) => (field as HTMLInputElement).value)).toEqual([
       "2027-01-13",
       "",
     ]);
@@ -333,7 +337,7 @@ describe("SupervisionPage", () => {
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("combobox", { name: "day" }));
     await user.click(await screen.findByRole("option", { name: "3" }));
-    expect([within(dialog).getByLabelText(/validFrom/), within(dialog).getByLabelText(/validTo/)].map((field) => (field as HTMLInputElement).value)).toEqual([
+    expect([within(dialog).getByLabelText(/validFrom/, { selector: "input" }), within(dialog).getByLabelText(/validTo/, { selector: "input" })].map((field) => (field as HTMLInputElement).value)).toEqual([
       "2027-01-13",
       "2027-03-03",
     ]);
@@ -383,7 +387,7 @@ describe("SupervisionPage", () => {
     await user.click(screen.getByRole("button", { name: "grid.edit(Anna Lind|dayName(1)|10:00|10:20)" }));
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: "save" }));
-    const till = within(dialog).getByLabelText(/validTo/);
+    const till = within(dialog).getByLabelText(/validTo/, { selector: "input" });
     expect(await within(dialog).findByText("ingen måndag ligger mellan 2027-06-08 och 2027-06-11, så passet skulle aldrig gå.")).toBeInTheDocument();
     expect(till).toHaveFocus();
     expect(till).toHaveAttribute("aria-invalid", "true");
@@ -398,10 +402,30 @@ describe("SupervisionPage", () => {
     await user.click(within(dialog).getByRole("combobox", { name: "teacher" }));
     await user.click(await screen.findByRole("option", { name: "Bo Ek" }));
     // A Tuesday pass from Thursday 7 January runs first on the 12th.
-    await user.type(within(dialog).getByLabelText(/validFrom/), "2027-01-07");
+    await user.type(within(dialog).getByLabelText(/validFrom/, { selector: "input" }), "2027-01-07");
     expect(within(dialog).getByText("firstRun(2027-01-12)")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "save" }));
     expect(mutations.createShift).toHaveBeenCalledWith(expect.objectContaining({ validFrom: "2027-01-12" }));
+  });
+
+  it.each([/validFrom/, /validTo/])("does not save a pass while its box %s holds text that is no day, and keeps the text there to be corrected", async (name) => {
+    const user = userEvent.setup();
+    render(<SupervisionPage />);
+    await user.click(screen.getByRole("button", { name: "add(Skolgården|dayName(2)|10:00)" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("combobox", { name: "teacher" }));
+    await user.click(await screen.findByRole("option", { name: "Bo Ek" }));
+    const box = within(dialog).getByLabelText(name, { selector: "input" });
+    await user.type(box, "2027-01");
+    await user.click(within(dialog).getByRole("button", { name: "save" }));
+    expect(mutations.createShift).not.toHaveBeenCalled();
+    expect(box).toHaveValue("2027-01");
+    expect(box).toHaveFocus();
+    expect(within(dialog).getByText("faults.dateInvalid")).toBeInTheDocument();
+    await user.clear(box);
+    expect(within(dialog).queryByText("faults.dateInvalid")).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "save" }));
+    expect(mutations.createShift).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the pass's length when its start moves, until the end has been written", async () => {

@@ -6,6 +6,9 @@ import { NextIntlClientProvider } from "next-intl";
 import PlanningTime, { type PlanningTimeProps } from "./planning-time";
 import type { PlanningLesson } from "@/lib/planning-time";
 import sv from "@/messages/sv.json";
+import { boundsOf } from "@/lib/__fixtures__/date-bounds";
+
+vi.mock("@/components/ui/date-field", async (importOriginal) => (await import("@/lib/__fixtures__/date-bounds")).dateFieldWithBounds(importOriginal));
 
 /* The table of G3: one week per teacher, against a saved version. The counting itself is lib/planning-time.test.ts. */
 const get = vi.hoisted(() => vi.fn());
@@ -111,7 +114,7 @@ describe("PlanningTime", () => {
     expect(screen.getByText(sv.gaps.planning.tableLabel)).not.toHaveClass("sr-only");
   });
 
-  it.each(["2027-07-21", "2026-08-14", "0002-01-13"])("counts nothing on %s, keeps it in the field and says why", async (day) => {
+  it.each(["2027-07-21", "2026-08-14"])("counts nothing on %s, keeps it in the field and says why", async (day) => {
     mount();
     await row("Berit Berg");
     const field = screen.getByLabelText(sv.gaps.planning.weekLabel);
@@ -120,6 +123,10 @@ describe("PlanningTime", () => {
     expect(screen.getByRole("status")).toHaveTextContent(sv.gaps.planning.outsideYear);
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByText(sv.gaps.planning.none)).toBeNull();
+    // An emptied box keeps the day it had.
+    fireEvent.change(field, { target: { value: "" } });
+    fireEvent.blur(field);
+    expect(field).toHaveValue(day);
     // Back in the year, it is counted again.
     fireEvent.change(field, { target: { value: "2027-01-13" } });
     expect(await cells("Berit Berg")).toEqual(["2 h", "–", "–", "–", "–", "0", "0"]);
@@ -151,6 +158,8 @@ describe("PlanningTime", () => {
     vi.setSystemTime(new Date(2026, 6, 1, 12));
     mount();
     expect(screen.getByLabelText(sv.gaps.planning.weekLabel)).toHaveValue("2026-08-17");
+    expect(boundsOf(screen.getByLabelText(sv.gaps.planning.weekLabel))).toEqual(["2026-08-15", "2027-06-11"]);
+    expect(screen.getByLabelText(sv.gaps.planning.weekLabel)).toHaveClass("h-11");
   });
 
   it("puts a saved version's figure before today's where they differ, and says what a version does not hold", async () => {

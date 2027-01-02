@@ -20,6 +20,7 @@ import { targetMinutesPerWeek, type LoadPolicy } from "@/lib/teacher-load";
 import type { TeacherEmployment, TeacherEmploymentPeriod } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { DateField } from "@/components/ui/date-field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
@@ -77,6 +78,10 @@ export function EmploymentPeriods({ teacher, academicYearId, year, employment, p
     year?.startDate && year?.endDate
       ? { startDate: year.startDate.slice(0, 10), endDate: year.endDate.slice(0, 10) }
       : null;
+  // A date box holding text that is no day: the period is not saved while it stands.
+  const [unread, setUnread] = useState({ from: false, to: false });
+  const dateUnread = (box: "from" | "to") => (bad: boolean) =>
+    setUnread((current) => (current[box] === bad ? current : { ...current, [box]: bad }));
   const problem: PeriodProblem | null = editing ? validatePeriodDraft(draft, bounds, periods, editing === "new" ? null : editing) : null;
   const problemText = (p: PeriodProblem) => {
     const { reason, ...values } = p;
@@ -253,27 +258,29 @@ export function EmploymentPeriods({ teacher, academicYearId, year, employment, p
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label htmlFor={id("from")}>{t("periodFrom")}</Label>
-              <Input
+              <DateField
                 id={id("from")}
-                type="date"
+                label={t("periodFrom")}
                 min={bounds?.startDate}
                 max={bounds?.endDate}
                 value={draft.validFrom}
-                onChange={(event) => patch({ validFrom: event.target.value })}
+                onChange={(validFrom) => patch({ validFrom })}
+                onUnread={dateUnread("from")}
               />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor={id("to")}>
                 {t("periodTo")} <span className="text-muted-foreground">({tCommon("optional")})</span>
               </Label>
-              <Input
+              <DateField
                 id={id("to")}
-                type="date"
+                label={t("periodTo")}
                 min={bounds?.startDate}
                 max={bounds?.endDate}
                 value={draft.validTo}
                 aria-describedby={id("to-hint")}
-                onChange={(event) => patch({ validTo: event.target.value })}
+                onChange={(validTo) => patch({ validTo })}
+                onUnread={dateUnread("to")}
               />
               <p id={id("to-hint")} className="text-xs text-muted-foreground">
                 {t("periodToHint")}
@@ -322,7 +329,7 @@ export function EmploymentPeriods({ teacher, academicYearId, year, employment, p
             <Button variant="outline" size="sm" onClick={() => setEditing(null)}>
               {tCommon("cancel")}
             </Button>
-            <Button size="sm" onClick={() => void save()} disabled={problem !== null || pending}>
+            <Button size="sm" onClick={() => void save()} disabled={problem !== null || pending || unread.from || unread.to}>
               {pending ? tCommon("saving") : tCommon("save")}
             </Button>
           </div>

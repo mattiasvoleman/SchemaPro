@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ScopeAssessmentView } from "@/lib/assignment-scope";
 import { ScopeAssessmentCard } from "./scope-assessment-card";
+import { boundsOf } from "@/lib/__fixtures__/date-bounds";
 
 const save = vi.hoisted(() => vi.fn());
 const remove = vi.hoisted(() => vi.fn());
@@ -14,6 +15,7 @@ vi.mock("@/lib/scope-assessment-queries", () => ({
     remove: { mutateAsync: remove, isPending: false },
   }),
 }));
+vi.mock("@/components/ui/date-field", async (importOriginal) => (await import("@/lib/__fixtures__/date-bounds")).dateFieldWithBounds(importOriginal));
 vi.mock("sonner", () => ({ toast }));
 // The reader's own profile (Roller i skolan): undefined renders as a full administrator.
 const me = vi.hoisted(() => ({ adminProfile: undefined as string | undefined }));
@@ -103,16 +105,36 @@ describe("ScopeAssessmentCard", () => {
     expect(screen.getByRole("button", { name: "save" })).toBeEnabled();
   });
 
+  it("saves nothing while the day's box holds text that is no day, and forgets the text with the exception that has a day", async () => {
+    const user = userEvent.setup();
+    renderCard({ assessment: { ...stored, ownInitiativeOn: "2026-06-01" } });
+    await user.click(screen.getByRole("button", { name: "edit" }));
+    await user.tripleClick(field("day"));
+    await user.keyboard("31/11 2026");
+    await user.click(screen.getByRole("button", { name: "save" }));
+    expect(save).not.toHaveBeenCalled();
+    expect(field("day")).toHaveValue("31/11 2026");
+    expect(screen.getByRole("button", { name: "save" })).toBeDisabled();
+    fireEvent.submit(field("day").closest("form")!);
+    expect(save).not.toHaveBeenCalled();
+    // Without the exception there is no day's box, and nothing of it left to stand in the way.
+    await user.click(screen.getByRole("combobox", { name: "exceptionLabel" }));
+    await user.click(await screen.findByRole("option", { name: "exceptionNone" }));
+    await user.click(screen.getByRole("button", { name: "save" }));
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ teachingLevelHours: 600, exceptionKind: null, ownInitiativeOn: null }));
+  });
+
   it("does not take a day after today, and says so before the gateway does: the field stops at today and the draft is a problem", async () => {
     const user = userEvent.setup();
     renderCard({ assessment: { levelHours: null, exceptionKind: "OWN_INITIATIVE", ownInitiativeOn: "2026-06-01", note: null, decidedAt: null } });
     await user.click(screen.getByRole("button", { name: "edit" }));
-    expect(field("day").max).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    expect(field("day").max).toBe(new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Stockholm" }).format(new Date()));
+    const [first, today] = boundsOf(field("day"));
+    expect(first).toBe("");
+    expect(today).toBe(new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Stockholm" }).format(new Date()));
     fireEvent.change(field("day"), { target: { value: "2099-01-01" } });
     expect(screen.getByRole("alert")).toHaveTextContent("problems.dayInFuture");
     expect(screen.getByRole("button", { name: "save" })).toBeDisabled();
-    fireEvent.change(field("day"), { target: { value: field("day").max } });
+    fireEvent.change(field("day"), { target: { value: today } });
     expect(screen.getByRole("button", { name: "save" })).toBeEnabled();
   });
 

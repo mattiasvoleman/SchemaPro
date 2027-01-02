@@ -5,6 +5,7 @@ import GapsPage from "./page";
 import { Profiler } from "react";
 import svMessages from "@/messages/sv.json";
 import type { AvailabilityConstraint, LessonRecurrence, MasterLesson } from "@/lib/types";
+import { boundsOf } from "@/lib/__fixtures__/date-bounds";
 
 /**
  * The three open questions, wired to real data.
@@ -130,6 +131,7 @@ vi.mock("@/i18n/navigation", () => ({
 // Namespace-aware key echo. The namespace is part of the assertion on purpose:
 // this page deliberately reads the three parity labels out of `timetable` and
 // the weekday names out of `days` rather than translating either a second time.
+vi.mock("@/components/ui/date-field", async (importOriginal) => (await import("@/lib/__fixtures__/date-bounds")).dateFieldWithBounds(importOriginal));
 vi.mock("next-intl", () => ({
   // DateField reads the active locale for its month and weekday names.
   useLocale: () => "sv",
@@ -1287,6 +1289,12 @@ describe("Gaps page — håltimmar of one week", () => {
     // The week is part of what is said of the list, and describes the field.
     expect(statusOf("gaps.idleTitle")).toHaveTextContent("gaps.week.inAnswer(3)");
     expect(screen.getByLabelText("gaps.week.label")).toHaveAccessibleDescription("gaps.week.number(3)");
+    expect(boundsOf(screen.getByLabelText("gaps.week.label"))).toEqual(["2026-08-17", "2027-06-11"]);
+    expect(screen.getByLabelText("gaps.week.label")).toHaveClass("h-11");
+    // An emptied box is no other week: the field keeps its day.
+    choose("");
+    fireEvent.blur(screen.getByLabelText("gaps.week.label"));
+    expect(screen.getByLabelText("gaps.week.label")).toHaveValue("2027-01-20");
     // The spring course is on: the hole after 7A's first lesson is gone, and the generator's figure with it.
     expect(first("7A")).not.toContain("09:00–10:20");
     expect(figure()!.split(" ")[0]).not.toBe(autumn);

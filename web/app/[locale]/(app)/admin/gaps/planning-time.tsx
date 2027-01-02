@@ -2,7 +2,7 @@
 
 import { useId, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
-import { Input } from "@/components/ui/input";
+import { DateField } from "@/components/ui/date-field";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { LunchWindow } from "@/lib/gaps";
@@ -55,7 +55,7 @@ export default function PlanningTime({ year, lessons, constraints, lunch, teache
   const week = isoWeek(parsedDay(monday));
   const teacherIds = useMemo(() => teachers.map((teacher) => teacher.id), [teachers]);
   const within = useMemo(() => ({ from: year.startDate.slice(0, 10), to: year.endDate.slice(0, 10) }), [year.startDate, year.endDate]);
-  // The field keeps what is written, since a date is typed a figure at a time; a day that is not of the year is only not counted.
+  // A day that is not of the year is kept in the field and only not counted.
   const outsideYear = !inYear(date, year);
   const shifts = rota.data?.shifts;
   const uppdrag = duties.data;
@@ -140,18 +140,19 @@ export default function PlanningTime({ year, lessons, constraints, lunch, teache
       <div className="flex flex-wrap items-end gap-3">
         <div className="space-y-1">
           <Label htmlFor={ids.week}>{t(shared ? "weekLabelShared" : "weekLabel")}</Label>
-          <Input
+          <DateField
             id={ids.week}
-            type="date"
-            className={CONTROL}
+            tall
+            label={t(shared ? "weekLabelShared" : "weekLabel")}
+            className="w-full sm:w-64"
             min={year.startDate.slice(0, 10)}
             max={year.endDate.slice(0, 10)}
             value={date}
             aria-describedby={shared ? ids.same : undefined}
-            onChange={(event) => {
-              if (!event.target.value) return;
-              setOwnDay(event.target.value);
-              onDay?.(event.target.value);
+            onChange={(value) => {
+              if (!value) return;
+              setOwnDay(value);
+              onDay?.(value);
             }}
           />
         </div>

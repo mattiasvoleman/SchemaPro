@@ -100,6 +100,14 @@ export interface DateFieldProps {
    */
   label?: string;
   className?: string;
+  /** 44 px tall with a muted-foreground edge, as the pages held to AAA draw their boxes: the text box and the calendar button. */
+  tall?: boolean;
+  /**
+   * For a form that must not be sent while the box holds text that is no day, as `<input type="date">` held it back for a
+   * half-typed date (validity.badInput). Told true when the box is left on such text, which then STAYS in the box, and false
+   * once something else is typed or chosen.
+   */
+  onUnread?: (unread: boolean) => void;
   "aria-label"?: string;
   "aria-describedby"?: string;
 }
@@ -216,6 +224,8 @@ export function DateField({
   disabled,
   label,
   className,
+  tall,
+  onUnread,
   ...aria
 }: DateFieldProps) {
   const t = useTranslations("dateField");
@@ -248,6 +258,14 @@ export function DateField({
     setDraft(value);
     setRefused(null);
   }, [value]);
+
+  // The one place the form is told: whatever clears the message (typing, choosing a day, a value from outside) clears it here too.
+  const unread = refused !== null;
+  React.useEffect(() => {
+    onUnread?.(unread);
+    // The form's callback is not a dependency: a new one at every render would tell it the same thing at every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unread]);
 
   /** Takes the day the box holds, or says that it holds none. True when there is nothing to say. */
   const settle = (): boolean => {
@@ -402,6 +420,8 @@ export function DateField({
     // its own check, in onGridKeyDown, because that one IS reachable.
     const iso = toDateString(day);
     onChange(iso);
+    // The day already chosen changes no value: the box must still show it, not the text that was there.
+    setDraft(iso);
     setRefused(null);
     setOpen(false);
     triggerRef.current?.focus();
@@ -526,7 +546,8 @@ export function DateField({
           }}
           /*
            * Leaving the box shows what the form actually holds. Always, not
-           * only when the draft is unparseable.
+           * only when the draft is unparseable — except for a form that is told
+           * of unread text (`onUnread`) and is not sent while it stands.
            *
            * Half-edited text is fine WHILE typing — deleting a digit to fix it
            * passes through "2026-08-1" — but it must not survive the blur, or
@@ -542,9 +563,11 @@ export function DateField({
            * the value, this assignment is a no-op.
            */
           onBlur={() => {
-            settle();
-            setDraft(value);
+            const read = settle();
+            // A form that is told of the text keeps it where it was typed, to be corrected there.
+            if (read || !onUnread) setDraft(value);
           }}
+          className={tall ? "h-11 border-muted-foreground tabular-nums" : undefined}
           {...aria}
           aria-describedby={[aria["aria-describedby"], refused !== null && refusedId].filter(Boolean).join(" ") || undefined}
         />
@@ -558,7 +581,10 @@ export function DateField({
             label ? t("openCalendarFor", { field: label }) : t("openCalendar")
           }
           onClick={() => setOpen((wasOpen) => !wasOpen)}
-          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-input-strong text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+          className={cn(
+            "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-input-strong text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+            tall && "h-11 w-11 border-muted-foreground",
+          )}
         >
           <CalendarDays className="size-4" />
         </button>

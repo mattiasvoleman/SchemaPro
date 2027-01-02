@@ -416,6 +416,24 @@ describe("a move, typed", () => {
     expect(screen.getByRole("button", { name: "Spara utkast" })).toBeDisabled();
   });
 
+  it("saves no draft while the date box holds text that is no day", async () => {
+    const user = await openMove();
+    fireEvent.change(screen.getByLabelText("Från"), { target: { value: "10:00" } });
+    fireEvent.change(screen.getByLabelText("Till"), { target: { value: "11:00" } });
+    const save = screen.getByRole("button", { name: "Spara utkast" });
+    await waitFor(() => expect(save).toBeEnabled());
+    const box = screen.getByLabelText("Nytt datum");
+    await user.clear(box);
+    await user.type(box, "31/11 2026");
+    await user.click(save);
+    expect(writes()).toHaveLength(0);
+    expect(save).toBeDisabled();
+    expect(box).toHaveValue("31/11 2026");
+    await user.clear(box);
+    await user.type(box, "2026-11-05");
+    await waitFor(() => expect(save).toBeEnabled());
+  });
+
   it("saves a draft held to the lesson's version, and shows it in the list of drafts", async () => {
     const user = await openMove();
     const saved = draft({ targetDate: "2026-11-05", targetStart: "10:00", targetEnd: "11:00", targetRoomId: "r-14", note: "Prov" });

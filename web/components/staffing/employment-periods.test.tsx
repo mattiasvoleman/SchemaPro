@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_LOAD_POLICY } from "@/lib/teacher-load";
 import type { TeacherEmployment } from "@/lib/types";
 import { EmploymentPeriods, type EmploymentPeriodsProps } from "./employment-periods";
+import { boundsOf } from "@/lib/__fixtures__/date-bounds";
 
 const createPeriod = vi.hoisted(() => vi.fn());
 const updatePeriod = vi.hoisted(() => vi.fn());
@@ -16,6 +17,7 @@ vi.mock("@/lib/staffing-queries", () => ({
     removePeriod: { mutateAsync: removePeriod, isPending: false },
   }),
 }));
+vi.mock("@/components/ui/date-field", async (importOriginal) => (await import("@/lib/__fixtures__/date-bounds")).dateFieldWithBounds(importOriginal));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("next-intl", () => ({
   useLocale: () => "sv",
@@ -111,11 +113,39 @@ describe("EmploymentPeriods", () => {
     expect(screen.getByText(/periodDates\(2026-11-01\|…\)/)).toBeInTheDocument();
   });
 
+  it.each([
+    ["periodFrom", "31/9 2026"],
+    ["periodTo", "31/4 2027"],
+  ])("saves no period while %s holds text that is no day, and saves the day once it is one", async (label, text) => {
+    const user = userEvent.setup();
+    renderPeriods(post([{ ...november, validTo: "2027-03-31" }]));
+    await user.click(screen.getByRole("button", { name: "editPeriod(2026-11-01)" }));
+    const box = screen.getByLabelText(new RegExp(label), { selector: "input" });
+    const save = screen.getByRole("button", { name: "save" });
+    await user.tripleClick(box);
+    await user.keyboard(text);
+    await user.click(save);
+    expect(updatePeriod).not.toHaveBeenCalled();
+    expect(save).toBeDisabled();
+    expect(box).toHaveValue(text);
+    await user.tripleClick(box);
+    await user.keyboard(label === "periodFrom" ? "2026-09-30" : "2027-04-30");
+    await user.click(save);
+    expect(updatePeriod).toHaveBeenCalledWith(
+      expect.objectContaining(label === "periodFrom" ? { validFrom: "2026-09-30", validTo: "2027-03-31" } : { validFrom: "2026-11-01", validTo: "2027-04-30" }),
+    );
+  });
+
   it("adds a period from the post's own figures, and sends Från, Till and the three figures", async () => {
     const user = userEvent.setup();
     renderPeriods(post());
     await user.click(screen.getByRole("button", { name: "addPeriod" }));
     expect((screen.getByLabelText("employmentPercent") as HTMLInputElement).value).toBe("100");
+    expect([boundsOf(screen.getByLabelText("periodFrom")), boundsOf(screen.getByLabelText(/periodTo/, { selector: "input" }))]).toEqual([
+      ["2026-08-17", "2027-06-11"],
+      ["2026-08-17", "2027-06-11"],
+    ]);
+    expect(screen.getByLabelText(/periodTo/, { selector: "input" })).toHaveAccessibleDescription("periodToHint");
     type("periodFrom", "2026-11-01");
     type("employmentPercent", "80");
     expect(screen.getByRole("status")).toHaveTextContent("derivedTarget(865)");
