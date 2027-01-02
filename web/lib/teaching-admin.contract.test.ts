@@ -104,9 +104,11 @@ type Call = readonly [verb: string, path: string];
  */
 const PAGES: Record<string, { files: string[]; calls: Call[] }> = {
   "/teacher": {
-    files: ["src/supervision/supervision.controller.ts", "src/publication/print.controller.ts"],
+    files: ["src/supervision/supervision.controller.ts", "src/publication/print.controller.ts", "src/school-menu/school-menu.controller.ts"],
     calls: [
       ["GET", "api/v1/supervision/week"],
+      // The dishes of the week under the timetable (components/school-menu/week-menu.tsx).
+      ["GET", "api/v1/menu"],
       // The print button's "which week does this timetable hold" (components/timetable-sheet/print-week-button.tsx).
       ["GET", "api/v1/timetable-validity"],
     ],

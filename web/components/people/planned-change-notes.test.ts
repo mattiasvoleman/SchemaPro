@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PupilChange } from "@/lib/pupil-change-queries";
-import { removedByClassChange } from "./planned-change-notes";
+import { dayIsOutside, removedByClassChange } from "./planned-change-notes";
 
 const GROUPS = [
   { id: "7a", academicYearId: "this" },
@@ -32,5 +32,21 @@ describe("removedByClassChange", () => {
     ["a refused one is taken away on its day too", planned({ date: "2027-02-01", refusedCode: "PUPIL_CHANGE_CLASS_GONE" }), "7a", "7b", true],
   ] as const)("%s", (_what, change, from, to, goes) => {
     expect(removed(change, from, to)).toBe(goes);
+  });
+});
+
+describe("dayIsOutside", () => {
+  afterEach(() => vi.useRealTimers());
+
+  // Half an hour past midnight in Sweden: the 1st there, still the 31st in UTC.
+  it.each([
+    ["today", "2027-02-01", true],
+    ["tomorrow", "2027-02-02", false],
+    ["the läsår's last day", "2027-06-11", false],
+    ["the day after it", "2027-06-12", true],
+    ["no day yet", "", false],
+  ])("%s", (_what, day, outside) => {
+    vi.useFakeTimers({ now: new Date("2027-01-31T23:30:00Z"), toFake: ["Date"] });
+    expect(dayIsOutside(day, "2027-06-11")).toBe(outside);
   });
 });

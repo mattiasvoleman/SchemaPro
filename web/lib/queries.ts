@@ -657,6 +657,9 @@ export function useCalendarLessons(fromDate: string, toDate: string) {
 
 export interface TeacherLessonRow extends CalendarLessonRow {
   assignmentRole: string;
+  /** Where the lesson stood before it was first moved for its day (V1a); null on one that stands where it was laid. */
+  movedFromDate?: string | null;
+  movedFromStartsAt?: string | null;
 }
 
 export function useTeacherLessons(teacherId: string, fromDate: string, toDate: string) {
@@ -667,7 +670,7 @@ export function useTeacherLessons(teacherId: string, fromDate: string, toDate: s
       const { data, error } = await supabase
         .from("CalendarLessonTeachers")
         .select(
-          "role, lesson:CalendarLessons!inner(id, subjectId, studentGroupId, roomId, date, startsAt, endsAt, status, note)",
+          "role, lesson:CalendarLessons!inner(id, subjectId, studentGroupId, roomId, date, startsAt, endsAt, status, note, movedFromDate, movedFromStartsAt)",
         )
         .eq("teacherId", teacherId)
         .gte("lesson.date", fromDate)
@@ -675,7 +678,7 @@ export function useTeacherLessons(teacherId: string, fromDate: string, toDate: s
       if (error) throw new Error(error.message);
       const rows = (data ?? []) as unknown as Array<{
         role: string;
-        lesson: CalendarLessonRow;
+        lesson: Omit<TeacherLessonRow, "assignmentRole">;
       }>;
       return rows
         .map((row) => ({ ...row.lesson, assignmentRole: row.role }))

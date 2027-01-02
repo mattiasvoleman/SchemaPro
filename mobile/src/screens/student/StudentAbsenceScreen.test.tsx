@@ -193,14 +193,18 @@ describe('a pupil of age', () => {
     expect(fetchAbsenceReports).toHaveBeenCalledTimes(2);
   });
 
-  it('is told where a longer absence is applied for, and offered no way there in the app', async () => {
+  it('is told that a longer absence is a leave request, with the way there beside the sentence', async () => {
     await render();
     expect(texts(tree)).toContain(t('studentAbsence.spanHint'));
-    expect(texts(tree)).not.toContain(t('guardian.applyLeave'));
+    await press(t('guardian.applyLeave'));
+    expect(mockPush).toHaveBeenLastCalledWith('/(student)/leave');
+    mockPush.mockClear();
     jest.mocked(reportAbsence).mockRejectedValue(new ApiError(400, 'refused', 'ABSENCE_REPORT_TOO_LONG', { max: 5 }));
     await pick(t('guardian.until'), '2099-01-20');
     await press(t('guardian.submit'));
-    expect(Alert.alert).toHaveBeenLastCalledWith(t('guardian.alertTitle'), t('studentAbsence.tooLong'), undefined);
+    expect(jest.mocked(Alert.alert).mock.lastCall!.slice(0, 2)).toEqual([t('guardian.alertTitle'), t('studentAbsence.tooLong')]);
+    await answer(t('guardian.applyLeave'));
+    expect(mockPush).toHaveBeenLastCalledWith('/(student)/leave');
   });
 
   it('sees every report about themself, names nobody, and takes back only what the gateway lets them', async () => {

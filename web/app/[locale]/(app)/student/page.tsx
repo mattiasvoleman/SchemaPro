@@ -1,8 +1,8 @@
 "use client";
 
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { dayWithYear, type FamilySchedule } from "@/lib/family-schedule";
+import { dayWithYear, lessonMarks, type FamilySchedule } from "@/lib/family-schedule";
 import { Notice } from "@/components/ui/notice";
 import { useFamilySchedule } from "@/lib/guardian-schedule-queries";
 import { pupilWeekGrid } from "@/lib/pupil-week";
@@ -85,6 +85,14 @@ const OwnAbsence = lazy<React.ComponentType<OwnAbsenceProps>>(() =>
   ),
 );
 
+/* The menu of the week shown (Matsedel). Lazy, and nothing where its chunk does not arrive: the week never depends on it. */
+const WeekMenu = lazy<React.ComponentType<{ from: string }>>(() =>
+  import("@/components/school-menu/week-menu").then(
+    (module) => ({ default: module.WeekMenu }),
+    () => ({ default: () => null }),
+  ),
+);
+
 export default function StudentSchedulePage() {
   const t = useTranslations("schedule");
   const tLunch = useTranslations("lunch");
@@ -109,7 +117,14 @@ export default function StudentSchedulePage() {
 
   const substitute = t("substituteMarker");
   const meal = tLunch("bandLabel");
-  const grid = useMemo(() => (week ? pupilWeekGrid(week, { substitute, meal }) : null), [week, substitute, meal]);
+  const moved = t("mark.moved");
+  const study = t("mark.study");
+  const otherGroup = t("mark.otherGroup");
+  const movedFrom = useCallback((when: string) => t("mark.movedFrom", { when }), [t]);
+  const grid = useMemo(
+    () => (week ? pupilWeekGrid(week, { substitute, meal, marks: (lesson) => lessonMarks(lesson, locale, { moved, movedFrom, study, otherGroup }) }) : null),
+    [week, substitute, meal, locale, moved, movedFrom, study, otherGroup],
+  );
   const lessons = grid?.lessons ?? [];
   const bands = useMemo(() => (grid ? [...grid.meals, ...grid.rasts] : []), [grid]);
 
@@ -149,6 +164,9 @@ export default function StudentSchedulePage() {
           })
         }
       />
+      <Suspense fallback={null}>
+        <WeekMenu from={fromDate} />
+      </Suspense>
       <Suspense fallback={null}>
         <FamilyComing childList={[{ id: profile.id, name: profile.firstName }]} />
       </Suspense>

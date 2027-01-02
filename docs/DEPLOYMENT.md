@@ -9508,7 +9508,7 @@ It takes `ACCESS EXCLUSIVE` on `Users`, `UserRoleChanges`, `LeaveRequests`, `Abs
 - **A guardian still reads the timetable and the calendar feed of a pupil of age**, and is asked by Kvittens as before. Whether they should is the school's question and a lawyer's. They do not read the pupil's attendance or absence reports (§81), and the notice of an unreported absence and the absence watch do not reach them (§72).
 - **A guardian no longer takes back a request they filed** once the pupil is of age: it is the pupil's to take back (or the school's to reject).
 - **A pupil's absence report** does not ask for the date.
-- **The mobile app has no leave form for pupils.** The web does, on *Mitt schema*.
+- **The app does not save the decision as a document** for a pupil of age. The web does, on *Mitt schema*. Applying and taking back are in both.
 
 ### 55.4 The SS12000 sync sets the date
 
@@ -9882,7 +9882,7 @@ The gateway, the web and the app can be rolled back and the policies can stay: t
 
 ### 64.4 What is not done
 
-The app's form for a pupil asks for no note, so that no free text about health is gathered there, and the app has no leave form for pupils (§55.3). A guardian reports nothing for a child of age (§81).
+The app's form for a pupil asks for no note, so that no free text about health is gathered there. A guardian reports nothing for a child of age (§81).
 
 ### 64.5 Tests
 
@@ -10591,9 +10591,38 @@ The class history's trigger still reads a waiting plan's day, so a later change 
 Migration `20270509090000_en_start_faller_nar_eleven_far_en_klass`.
 
 - **A start** is planned for a pupil who is in no class and in no teaching group of the active läsår, from tomorrow, into a class of that läsår. The pupil is an active account from the day it is made, in no class until the day: they are in no class list, and are counted neither among the school's pupils nor among those without a class, and the crisis register and the reach of a Direkt notice leave them and their guardians out (`startedBy` in `src/users/placement.ts`).
-- **Teaching groups** are chosen from the first day. While a start waits, adding the pupil to a teaching group of the active läsår is refused: on the pupil's page, in the group's member list and by an imported file of members. A group of another läsår is taken. The register's own sync of group members is not touched by this rule.
+- **Teaching groups** are chosen from the first day. While a start is still to come, adding the pupil to a teaching group of the active läsår is refused: on the pupil's page, in the group's member list and by an imported file of members. A group of another läsår is taken. The register's own sync of group members is not touched by this rule.
 - **A start falls** as soon as the pupil gets a class, of whichever läsår (`app.pupil_changes_follow_users`); a waiting class change follows the rule of 87.1. The job and *Gör nu* refuse a start for a pupil who has a class.
-- **A start whose day has passed** with the change unmade counts as none: the pupil is among those without a class again, and the people list and the pupil's page say that the pupil should have started.
+- **A start whose day has passed** with the change unmade counts as none: the pupil is among those without a class again, may be put in teaching groups again, and the people list and the pupil's page say that the pupil should have started.
 - **Several pupils** are moved from one day by `POST /api/v1/pupil-changes/bulk`, all of them or none, with a dry run that says how many waiting changes it takes the place of and how many pupils in the class already keep theirs.
 - **The family** is told of a waiting start or class change, with the class and the first day, by `GET` of the week (`classChange`), read from `app.family_planned_class_changes()`; never a last day. The weeks after the day show the class the pupil is in until the change is made.
 - **Order.** Apply the migration before merging; it replaces one function and locks no table. API and web in either order after that: a web that is ahead of the API is told no line, its bulk save from a day is refused with nothing written, and its *Ny elev* from a first day saves the pupil in no class and says that the day could not be planned; an app or a web that is behind shows the week without the line.
+
+## 88. The school's menu
+
+Migration `20270510090000_skolans_matsedel`.
+
+### 88.1 The rule
+
+`SchoolMenuDays` holds at most one row per school and day: what is served, one dish per line, at most 12 lines and 1000 characters. The text is about the food and names nobody, and the form says so. Everyone signed in at the school reads it (`GET /api/v1/menu?from&to`, at most 42 days); an administrator with Drift writes it (`PUT`, on *Måltidskollen*), and the database asks the same and stamps who and when. No read of it is in the read log, no notice is sent, and it is not in the public viewer, a calendar feed or the SS12000 output.
+
+A save names days, at most 60 of them: a text writes the day, `null` removes it, a day not named is left alone, and the same save sent twice is one save. Where a day's text has changed since the page read it, the save is made all the same and the answer names the day. A save also removes the school's days older than 400 days, and a save that names such a day is refused; no job removes anything.
+
+A pasted menu is split into days by the web and shown before it is saved. The server reads no pasted text. A day begins with a weekday or a date; a date wins, and where the weekday written beside it says otherwise the day is left unticked. A line that names two days ("onsdag och torsdag") is both, and "vecka 3" or a line that is only a span of dates moves to that week.
+
+The web shows the week's menu to a pupil and a teacher under the week on their start page, and to a guardian in the child's week, at the day's lunch or above the day. A week without a menu draws nothing; a failed read is said and the schedule is still shown.
+
+### 88.2 Order and rollback
+
+Apply the migration before merging: the API of the merge reads the table. The running API reads none of it. The migration waits at most 30 s for `Schools` and `Users` without queueing for them; if it gives up, run `prisma migrate resolve --rolled-back 20270510090000_skolans_matsedel` and deploy again. Rollback: revert the merge and leave the table.
+
+### 88.3 What is not done
+
+- The app does not show the menu yet.
+- No fields for allergies, diets, counts or names, and no way to tie a dish to a person.
+- A table with the weekdays as its column headings is not split: the day stands in the first column.
+- Some pasted forms are read wrong, and the preview is where it is seen: a sentence that begins with a weekday ("Fredag serverar vi dessert") is taken for that day's line, an English date with the month first ("January 21") is not read as a date, and a quotation mark that is never closed in a table's cell takes the rows after it into that cell.
+
+### 88.4 Tests
+
+`src/school-menu/school-menu.spec.ts`, `test/school-menu.e2e-spec.ts`, `web/lib/school-menu-paste.test.ts`, `web/lib/school-menu.contract.test.ts`, the card's test beside it (`menu-card.test.tsx`) and `web/components/guardian/child-schedule.test.tsx`. On a real database: section 780 of `scripts/test/rls-owner-checks.sql` (who reads and who writes, the stamp, the rule for a text, PostgREST's roles), with the profile matrix in section 116 of `rls-policies.sql`.

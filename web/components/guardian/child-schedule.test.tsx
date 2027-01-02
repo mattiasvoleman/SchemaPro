@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/lib/api";
 import type { FamilySchedule } from "@/lib/family-schedule";
 import { ChildSchedule, type ChildScheduleChild } from "./child-schedule";
 
@@ -17,6 +18,8 @@ import { ChildSchedule, type ChildScheduleChild } from "./child-schedule";
 
 const state = vi.hoisted(() => ({
   asked: [] as string[],
+  menuAsked: [] as string[],
+  menu: (): Promise<unknown> => Promise.resolve({ days: [] }),
   answer: (_path: string): Promise<unknown> => Promise.resolve(null),
 }));
 
@@ -24,6 +27,11 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   api: {
     get: (path: string) => {
+      // The menu is read beside the week (Matsedel), and answered apart.
+      if (path.startsWith("/api/v1/menu")) {
+        state.menuAsked.push(path);
+        return state.menu();
+      }
       state.asked.push(path);
       return state.answer(path);
     },
@@ -110,6 +118,8 @@ function renderCard(childList: ChildScheduleChild[] = [{ id: ALVA, firstName: "A
 
 beforeEach(() => {
   state.asked = [];
+  state.menuAsked = [];
+  state.menu = () => Promise.resolve({ days: [] });
   state.answer = (path) => {
     const id = param(path, "studentId");
     const from = param(path, "week") ?? "2026-10-19";
@@ -162,6 +172,27 @@ describe("the guardian's Schema card", () => {
     const row = (await screen.findByText("Svenska")).closest("li")!;
     expect(within(row).getByText("guardian.schedule.substitute")).toBeInTheDocument();
     expect(row.textContent).not.toContain("ANLI");
+  });
+
+  it("says in words that a lesson was moved, is supervised study or is another group's", async () => {
+    const read = state.answer;
+    state.answer = async (path) => {
+      const shown = (await read(path)) as FamilySchedule;
+      return {
+        ...shown,
+        lessons: shown.lessons.map((lesson) => {
+          if (lesson.subject === "Matematik Alva") return { ...lesson, movedFrom: { date: "2026-10-16", start: "10:15" }, movedHere: true };
+          if (lesson.subject === "Svenska") return { ...lesson, substitute: false, supervisedStudy: true, movedFrom: { date: "2026-10-20", start: "13:00" } };
+          return lesson;
+        }),
+      };
+    };
+    renderCard();
+    const moved = (await screen.findByText("Matematik Alva")).closest("li")!;
+    expect(within(moved).getByText(/schedule\.mark\.movedFrom\(fre 16 okt\.? 10:15\) · schedule\.mark\.otherGroup/)).toBeInTheDocument();
+    const study = screen.getByText("Svenska").closest("li")!;
+    expect(within(study).getByText("schedule.mark.study · schedule.mark.movedFrom(tis 13:00)")).toBeInTheDocument();
+    expect(screen.getByText("guardian.schedule.lunch").closest("li")!.textContent).not.toContain("schedule.mark");
   });
 
   it("shows the whole week with the cancelled lesson marked", async () => {
@@ -342,6 +373,24 @@ describe("the guardian's Schema card", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each(["today", "week"])("prints what a changed lesson is marked with, from the %s view", async (view) => {
+    vi.stubGlobal("print", vi.fn());
+    const read = state.answer;
+    state.answer = async (path) => {
+      if (path.startsWith("/api/v1/timetable-validity")) return { week: { from: "2026-10-19", to: "2026-10-25" }, validity: [] };
+      const shown = (await read(path)) as FamilySchedule;
+      return { ...shown, lessons: shown.lessons.map((lesson) => (lesson.subject === "Matematik Alva" ? { ...lesson, movedHere: true } : lesson)) };
+    };
+    const user = userEvent.setup();
+    renderCard([{ id: ALVA, firstName: "Alva", lastName: "Ek" }]);
+    await screen.findByText("Matematik Alva");
+    if (view === "week") await user.click(screen.getByRole("tab", { name: "guardian.schedule.week" }));
+    await user.click(await screen.findByRole("button", { name: "printWeek.print" }));
+    await waitFor(() => expect(document.body.querySelector(".print-sheet-root")).toHaveTextContent("schedule.mark.otherGroup"));
+    window.dispatchEvent(new Event("afterprint"));
+    vi.unstubAllGlobals();
+  });
+
   it("heads the printed week with the whole name where two children have the same first name", async () => {
     vi.stubGlobal("print", vi.fn());
     const read = state.answer;
@@ -376,3 +425,50 @@ describe("a child who has not started yet", () => {
   });
 });
 
+
+describe("the school's menu in the child's week", () => {
+  const dishes = () =>
+    Promise.resolve({
+      days: [
+        { date: "2026-10-20", text: "Fisk\nRis" },
+        { date: "2026-10-22", text: "Soppa" },
+      ],
+    });
+
+  it("stands at the day's lunch, one read for the week on screen", async () => {
+    state.menu = dishes;
+    renderCard();
+    const lunch = (await screen.findByText("Fisk")).closest("li")!;
+    expect(lunch).toHaveTextContent("guardian.schedule.lunch");
+    expect(lunch).toHaveTextContent("schoolMenu.spoken(tisdag)");
+    expect(within(lunch).getByText("Ris")).toHaveAttribute("lang", "sv");
+    expect(state.menuAsked).toEqual(["/api/v1/menu?from=2026-10-19&to=2026-10-25"]);
+  });
+
+  it("stands above a day whose lunch the school does not publish, which is then no empty week", async () => {
+    state.answer = () => Promise.resolve({ ...week(ALVA, "Alva"), lessons: [], lunches: [], rasts: [] });
+    state.menu = dishes;
+    const user = userEvent.setup();
+    renderCard();
+    await user.click(await screen.findByRole("tab", { name: "guardian.schedule.week" }));
+    expect(await screen.findByText("Soppa")).toBeInTheDocument();
+    expect(screen.getAllByText("schoolMenu.menu")).toHaveLength(2);
+    expect(screen.queryByText("guardian.schedule.emptyWeek")).not.toBeInTheDocument();
+  });
+
+  it("says that it could not be read and keeps the week", async () => {
+    state.menu = () => Promise.reject(new Error("boom"));
+    renderCard();
+    // The hook tries once more first.
+    expect(await screen.findByText("schoolMenu.loadFailed.", {}, { timeout: 5_000 })).toBeInTheDocument();
+    expect(screen.getByText("Matematik Alva")).toBeInTheDocument();
+  });
+
+  it("says nothing where the gateway has no menu to give", async () => {
+    state.menu = () => Promise.reject(new ApiError(404, "Not Found"));
+    renderCard();
+    expect(await screen.findByText("Matematik Alva")).toBeInTheDocument();
+    await waitFor(() => expect(state.menuAsked).toHaveLength(1));
+    expect(screen.queryByText("schoolMenu.loadFailed.")).not.toBeInTheDocument();
+  });
+});
