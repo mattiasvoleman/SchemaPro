@@ -111,7 +111,7 @@ export function AckList({
             <TableCell>{t(`rule.${item.rule}.short`)}</TableCell>
             <TableCell>
               <div className="flex flex-wrap items-center gap-2">
-                <span>{t("list.doneOf", { met: item.met, pupils: item.pupils })}</span>
+                <span>{item.allOfAge ? t("list.onList") : t("list.doneOf", { met: item.met, pupils: item.pupils })}</span>
                 {isDone(item) ? <Badge variant="success">{t("list.allDone")}</Badge> : null}
               </div>
             </TableCell>

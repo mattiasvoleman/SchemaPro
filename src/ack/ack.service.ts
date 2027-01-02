@@ -25,6 +25,7 @@ import {
   ACK_DISABLED,
   ACK_NO_GUARDIANS,
   ACK_NOT_A_CONSENT_ASK,
+  ACK_PUPIL_OF_AGE,
   ACK_NOT_A_GUARDIAN,
   ACK_NOT_FOUND,
   ACK_NOT_STAFF,
@@ -106,6 +107,12 @@ function sqlStateOf(error: unknown): string | null {
   if (message.includes('ACK_SENDER_DAY_LIMIT')) return 'KV427';
   if (message.includes('ACK_TOO_MANY_RECIPIENTS')) return 'KV428';
   return null;
+}
+
+/** The text the database raised a refusal with, for two refusals that share a code; Prisma's own message when the adapter keeps none. */
+function refusalText(error: unknown): string {
+  const own = (error as { meta?: { driverAdapterError?: { cause?: { originalMessage?: unknown } } } } | null)?.meta?.driverAdapterError?.cause?.originalMessage;
+  return typeof own === 'string' ? own : error instanceof Error ? error.message : '';
 }
 
 /**
@@ -326,12 +333,16 @@ export class AckService {
         select: { id: true, title: true, rule: true, authorName: true, createdAt: true, remindAt: true, reminderOutcome: true, reminderMirroredAt: true },
       });
       const { rows: requests, next } = pageOf(found, limit);
-      const status = await this.statusOf(tx, requests.map((request) => request.id));
+      const ids = requests.map((request) => request.id);
+      const status = await this.statusOf(tx, ids);
+      // A pupil of age answers on the list, so no count of a consent question takes them in, as on the request's page.
+      const grown = await this.ofAgeAsked(tx, ids);
       const byRequest = new Map<string, StatusRow[]>();
       for (const row of status) byRequest.set(row.request_id, [...(byRequest.get(row.request_id) ?? []), row]);
       return {
         items: requests.map((request) => {
-          const rows = byRequest.get(request.id) ?? [];
+          const seen = byRequest.get(request.id) ?? [];
+          const rows = seen.filter((row) => !grown.has(`${request.id}|${row.student_id}`));
           return {
             id: request.id,
             title: request.title,
@@ -341,6 +352,7 @@ export class AckService {
             pupils: rows.length,
             met: rows.filter((row) => row.met).length,
             waiting: rows.reduce((sum, row) => sum + row.waiting, 0),
+            allOfAge: seen.length > 0 && rows.length === 0,
             remindAt: request.remindAt?.toISOString() ?? null,
             reminder: reminderOf(request),
           };
@@ -390,6 +402,12 @@ export class AckService {
           },
         }),
       ]);
+      // Which of a consent question's pupils are of age, as the list says it to those who may write their answer.
+      const ofAge = new Set(
+        asked
+          ? (await tx.$queryRaw<Array<{ ids: string[] | null }>>`SELECT app.consent_pupils_of_age(${asked.listId}::uuid)::text[] AS "ids"`)[0]?.ids
+          : [],
+      );
       const stillOpen = new Set(open.map((pair) => `${pair.student_id}|${pair.guardian_id}`));
       const met = new Map(status.map((row) => [row.student_id, row.met]));
       const pupils = new Map<string, AckPupilRow>();
@@ -401,6 +419,7 @@ export class AckService {
             name: fullName(receipt.student),
             className: receipt.student.studentGroup?.name ?? null,
             met: met.get(receipt.studentId) ?? false,
+            ofAge: ofAge.has(receipt.studentId),
             guardians: [] as AckGuardianRow[],
           };
         pupils.set(receipt.studentId, pupil);
@@ -434,6 +453,8 @@ export class AckService {
         reminderMirroredAt: request.reminderMirroredAt?.toISOString() ?? null,
         reminder,
         consent: Boolean(asked),
+        reminderWaits: reminder === 'SCHEDULED' && (await this.reminderWaits(tx, id)),
+        reminderDue: reminder === 'SCHEDULED' && (await this.reminderDue(tx, id)),
         mayStopReminder: reminder === 'SCHEDULED' && (await this.mayStop(tx, user, request.authorId)),
         pupils: shown,
       };
@@ -469,12 +490,20 @@ export class AckService {
           ? []
           : await tx.$queryRaw<Array<{ request_id: string; open: boolean }>>`SELECT request_id, open FROM app.ack_consent_asks()`;
       const listOpen = new Map(asks.map((ask) => [ask.request_id, ask.open]));
+      // The guardian's children of age: a consent question does not ask about them, and their rows decide nothing here.
+      const adults = new Set(
+        listOpen.size === 0 ? [] : (await tx.$queryRaw<Array<{ ids: string[] | null }>>`SELECT app.current_guardian_adult_child_ids()::text[] AS "ids"`)[0]?.ids,
+      );
       return {
         items: requests.flatMap((request) => {
           if (request.receipts.length === 0) return [];
-          const confirmed = request.receipts.every((receipt) => receipt.ackedAt !== null);
-          const at = confirmed ? request.receipts.map((receipt) => receipt.ackedAt!.getTime()).reduce((a, b) => Math.min(a, b)) : null;
-          const noes = request.receipts.flatMap((receipt) => (receipt.declinedAt ? [receipt.declinedAt.getTime()] : []));
+          const consent = listOpen.has(request.id);
+          // The rows the answer is about. When every child is of age there is none to answer for, and what was answered before stands as it was.
+          const young = consent ? request.receipts.filter((receipt) => !adults.has(receipt.studentId)) : request.receipts;
+          const counted = young.length > 0 ? young : request.receipts;
+          const confirmed = counted.every((receipt) => receipt.ackedAt !== null);
+          const at = confirmed ? counted.map((receipt) => receipt.ackedAt!.getTime()).reduce((a, b) => Math.min(a, b)) : null;
+          const noes = counted.flatMap((receipt) => (receipt.declinedAt ? [receipt.declinedAt.getTime()] : []));
           const answer = noes.length > 0 ? 'NO' : confirmed ? 'YES' : null;
           const answeredAt = noes.length > 0 ? Math.min(...noes) : at;
           return [
@@ -485,9 +514,13 @@ export class AckService {
               rule: request.rule,
               authorName: request.authorName,
               createdAt: request.createdAt.toISOString(),
-              children: request.receipts.map((receipt) => ({ id: receipt.studentId, name: fullName(receipt.student) })),
+              children: request.receipts.map((receipt) => ({
+                id: receipt.studentId,
+                name: fullName(receipt.student),
+                ofAge: consent && adults.has(receipt.studentId),
+              })),
               ackedAt: at === null ? null : new Date(at).toISOString(),
-              consent: listOpen.has(request.id),
+              consent,
               answer,
               answeredAt: answeredAt === null ? null : new Date(answeredAt).toISOString(),
               closed: listOpen.get(request.id) === false,
@@ -547,6 +580,9 @@ export class AckService {
         case 'KV404':
           throw this.notFound();
         case 'KV409':
+          if (refusalText(error).includes(ACK_PUPIL_OF_AGE)) {
+            throw new ConflictException({ code: ACK_PUPIL_OF_AGE, message: 'Eleven är myndig och svarar själv. Kontakta skolan om du har frågor.' });
+          }
           throw new ConflictException({
             code: ACK_CONSENT_LIST_CLOSED,
             message: 'Frågan är avslutad. Kontakta skolan om du vill ta tillbaka ditt samtycke.',
@@ -701,6 +737,27 @@ export class AckService {
   private async statusOf(tx: PrismaClient, ids: string[]): Promise<StatusRow[]> {
     if (ids.length === 0) return [];
     return tx.$queryRaw<StatusRow[]>`SELECT * FROM app.ack_status(${ids}::uuid[])`;
+  }
+
+  /** The pupils of age in the consent questions among `ids`, as `request|pupil`; none to a reader who may not write their answers. */
+  private async ofAgeAsked(tx: PrismaClient, ids: string[]): Promise<Set<string>> {
+    if (ids.length === 0) return new Set();
+    const found = await tx.$queryRaw<Array<{ request_id: string; student_id: string }>>`
+      SELECT a."ackRequestId"::text AS "request_id", unnest(app.consent_pupils_of_age(a."listId"))::text AS "student_id"
+        FROM "ConsentAsks" a WHERE a."ackRequestId" = ANY (${ids}::uuid[])`;
+    return new Set(found.map((row) => `${row.request_id}|${row.student_id}`));
+  }
+
+  /** The database says whether a no is what holds the reminder, also to a mentor who may not read the list. */
+  private async reminderWaits(tx: PrismaClient, requestId: string): Promise<boolean> {
+    const [row] = await tx.$queryRaw<Array<{ waits: boolean | null }>>`SELECT app.ack_reminder_waits(${requestId}::uuid) AS "waits"`;
+    return row?.waits === true;
+  }
+
+  /** The database says whether anyone is left to remind, of all in the request and not only those the reader sees. */
+  private async reminderDue(tx: PrismaClient, requestId: string): Promise<boolean> {
+    const [row] = await tx.$queryRaw<Array<{ due: boolean | null }>>`SELECT app.ack_reminder_due(${requestId}::uuid) AS "due"`;
+    return row?.due === true;
   }
 
   /** Whether the reader may stop a reminder: its author, or an administrator who writes Drift. */

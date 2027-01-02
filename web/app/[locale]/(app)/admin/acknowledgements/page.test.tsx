@@ -320,19 +320,61 @@ describe("Kvittens, the administrator's page", () => {
     expect(screen.getByText("Har svarat nej")).toBeInTheDocument();
   });
 
+  it("says that a pupil of age answers on the list, waits for no guardian of theirs, and counts them in no sum", async () => {
+    const user = userEvent.setup();
+    state.detail = detail({
+      consent: true,
+      pupils: [
+        pupilRow("p-ada", "Ada Berg", [guardian("g-sara", "Sara Berg", "WAITING"), guardian("g-tom", "Tom Berg", "DECLINED")], { ofAge: true }),
+        pupilRow("p-leo", "Leo Berg", [guardian("g-sara", "Sara Berg", "CONFIRMED")]),
+      ],
+    });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Utflykten på torsdag" }));
+
+    expect(await screen.findByText("Svaret skrivs in på listan")).toBeInTheDocument();
+    expect(screen.getByText("Myndig")).toBeInTheDocument();
+    // What a guardian answered before stays as it was said.
+    expect(screen.getByText(/^Har svarat nej \d/)).toBeInTheDocument();
+    expect(screen.queryByText("Väntar")).not.toBeInTheDocument();
+    expect(screen.getByText("1 av 1 elev klara")).toBeInTheDocument();
+  });
+
   // Times far from today on both sides, so that no run depends on the clock.
   it.each([
-    ["a consent question whose time has passed waits for a no", true, "2020-01-07T08:30:00.000Z", /^Inte skickad\. Tiden var .*; påminnelsen väntar så länge ett nej gäller\.$/],
-    ["a consent question whose time is to come says when", true, "2099-01-07T08:30:00.000Z", /^Skickas /],
-    ["any other message says its time", false, "2020-01-07T08:30:00.000Z", /^Skickas /],
-  ])("on the reminder: %s", async (_name, consent, remindAt, line) => {
+    ["a time that has passed while a no stands waits", true, true, false, "2020-01-07T08:30:00.000Z", /^Inte skickad\. Tiden var .*; påminnelsen väntar så länge ett nej gäller\.$/],
+    // A mentor who may not read the list is answered as for any other message, and told the same of the wait.
+    ["the wait is said to a reader who is not told of the list", false, true, false, "2020-01-07T08:30:00.000Z", /^Inte skickad\. Tiden var .*; påminnelsen väntar så länge ett nej gäller\.$/],
+    ["a time that has passed with someone left to remind goes with the next send", true, false, true, "2020-01-07T08:30:00.000Z", /^Inte skickad än\. Tiden var .*; den skickas vid nästa utskick\.$/],
+    ["any other message past its time says the same", false, false, true, "2020-01-07T08:30:00.000Z", /^Inte skickad än\. Tiden var .*; den skickas vid nästa utskick\.$/],
+    ["a time that has passed with nobody left to remind needs no reminder", true, false, false, "2020-01-07T08:30:00.000Z", /^Inte skickad\. Tiden var .*; ingen påminnelse behövs\.$/],
+    ["a time to come says when", true, false, true, "2099-01-07T08:30:00.000Z", /^Skickas /],
+  ])("on the reminder: %s", async (_name, consent, reminderWaits, reminderDue, remindAt, line) => {
     const user = userEvent.setup();
-    state.detail = detail({ consent, remindAt });
+    state.detail = detail({ consent, reminderWaits, reminderDue, remindAt });
     renderPage();
     await user.click(await screen.findByRole("button", { name: "Utflykten på torsdag" }));
 
     expect(await screen.findByText("Ada Berg")).toBeInTheDocument();
     expect(screen.getByText(line)).toBeInTheDocument();
+  });
+
+  it("reads a consent question about pupils of age alone as done, in the list and in the request", async () => {
+    const user = userEvent.setup();
+    state.list = [listItem({ pupils: 0, met: 0, waiting: 0, allOfAge: true })];
+    state.detail = detail({ consent: true, reminderDue: false, pupils: [pupilRow("p-ada", "Ada Berg", [guardian("g-sara", "Sara Berg", "WAITING")], { ofAge: true })] });
+    renderPage();
+    const opener = await screen.findByRole("button", { name: "Utflykten på torsdag" });
+
+    const row = opener.closest("tr")!;
+    expect(within(row).getByText("Eleverna svarar på listan")).toBeInTheDocument();
+    expect(within(row).getByText("Alla klara")).toBeInTheDocument();
+    expect(within(row).queryByText(/0 av 0/)).not.toBeInTheDocument();
+
+    await user.click(opener);
+    expect(await screen.findByText("Ada Berg")).toBeInTheDocument();
+    expect(screen.getByText("Eleverna svarar på listan")).toBeInTheDocument();
+    expect(screen.queryByText(/0 av 0/)).not.toBeInTheDocument();
   });
 
   describe("the day's use of the limits", () => {

@@ -24,6 +24,7 @@ import {
   CONSENT_LIST_CLOSED,
   CONSENT_LIST_EXISTS,
   CONSENT_NOBODY_TO_ASK,
+  CONSENT_PUPIL_NOT_ON_LIST,
   CONSENT_NOT_A_CLASS,
   CONSENT_NOT_YOUR_CLASS,
   CONSENT_STATES,
@@ -152,6 +153,7 @@ describe("the bounds and the codes are the gateway's", () => {
     expect(CONSENT_NOT_A_CLASS).toBe(codeOf("CONSENT_NOT_A_CLASS"));
     expect(CONSENT_NOT_YOUR_CLASS).toBe(codeOf("CONSENT_NOT_YOUR_CLASS"));
     expect(CONSENT_NOBODY_TO_ASK).toBe(codeOf("CONSENT_NOBODY_TO_ASK"));
+    expect(CONSENT_PUPIL_NOT_ON_LIST).toBe(codeOf("CONSENT_PUPIL_NOT_ON_LIST"));
   });
 
   it("knows every code the gateway exports, and no other", () => {
@@ -200,7 +202,7 @@ describe("the bounds and the codes are the gateway's", () => {
     expect(fieldsOf("ConsentListItem")).toEqual(keys(listItem()));
     expect(fieldsOf("ConsentDetail")).toEqual(keys(detail()));
     expect(fieldsOf("ConsentWritten")).toEqual(["written"]);
-    expect(fieldsOf("ConsentAsked")).toEqual(["guardians", "pupils", "requestId", "withoutGuardian"]);
+    expect(fieldsOf("ConsentAsked")).toEqual(["guardians", "ofAge", "pupils", "requestId", "withoutGuardian"]);
     expect(fieldsOf("ConsentClosed")).toEqual(["closedAt"]);
     expect(fieldsOf("ChecklistSettings")).toEqual(["kvittens"]);
     // The card's inner shapes are written inline, so every name in its body is compared with every key the fixture holds.

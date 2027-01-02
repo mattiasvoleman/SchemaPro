@@ -472,6 +472,13 @@ describe("writing an answer down", () => {
     expect(within(second).getByText("För 2 av de valda eleverna har en vårdnadshavare svarat nej i Rastra. Du kan ändå registrera samtycket.")).toBeInTheDocument();
   });
 
+  it("says so too when a guardian's no stands behind what staff have written", async () => {
+    state.detail = detail({ rows: [consentRow("p-gun", "Gun Ö", { state: "DECLINED", entry: entry({ kind: "DECLINED" }), guardianNoOn: "2026-10-05" })] });
+    const user = await open();
+    const dialog = await chooseAndOpen(user, "Registrera samtycke");
+    expect(within(dialog).getByText(`En vårdnadshavare har svarat nej i Rastra den ${day("2026-10-05")}. Du kan ändå registrera samtycket.`)).toBeInTheDocument();
+  });
+
   it("says nothing of a no that staff have written, nor when a no is what is being written", async () => {
     state.detail = detail({
       rows: [
@@ -579,6 +586,63 @@ describe("writing an answer down", () => {
     await user.click(within(dialog).getByRole("button", { name: "Avbryt" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(api.post).not.toHaveBeenCalled();
+  });
+});
+
+describe("a pupil of age", () => {
+  const grown = () =>
+    detail({
+      rows: [
+        consentRow("p-a", "Ann A", { ofAge: true, entry: entry({ id: "e-9", kind: "DECLINED", source: "KVITTENS", givenOn: "2026-10-04" }), state: "DECLINED" }),
+        consentRow("p-b", "Bea B"),
+        consentRow("p-c", "Cem C", { ofAge: true }),
+      ],
+    });
+
+  it("is marked on the row and said above the list, and nobody is asked about them", async () => {
+    state.detail = grown();
+    const user = await open();
+    const table = await openList(user);
+    expect(screen.getByText("2 elever är myndiga")).toBeInTheDocument();
+    expect(within(rowOf(table, "Ann A")).getByText("Myndig")).toBeInTheDocument();
+    expect(within(rowOf(table, "Bea B")).queryByText("Myndig")).not.toBeInTheDocument();
+    // Only pupils of age chosen: there is nobody to ask, and their answers are still written down.
+    await user.click(within(table).getByRole("checkbox", { name: "Välj Cem C" }));
+    expect(screen.getByRole("button", { name: "Fråga vårdnadshavarna i Rastra" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Registrera samtycke" })).toBeEnabled();
+    // One of each: the dialog counts the one who is asked about, and says the other is not.
+    await user.click(within(table).getByRole("checkbox", { name: "Välj Bea B" }));
+    await user.click(screen.getByRole("button", { name: "Fråga vårdnadshavarna i Rastra" }));
+    const dialog = await screen.findByRole("dialog", { name: "Fråga vårdnadshavarna i Rastra?" });
+    expect(within(dialog).getByText("1 vald elev.")).toBeInTheDocument();
+    expect(within(dialog).getByText("1 myndig elev i urvalet svarar själv och tillfrågas inte.")).toBeInTheDocument();
+    api.post.mockResolvedValueOnce({ requestId: "r-3", pupils: 1, guardians: 1, withoutGuardian: [], ofAge: 1 });
+    await user.click(within(dialog).getByRole("button", { name: "Fråga vårdnadshavarna" }));
+    expect(await screen.findAllByText("Frågade 1 vårdnadshavare om 1 elev. 1 myndig elev tillfrågades inte.")).not.toHaveLength(0);
+  });
+
+  it("is left out of the ask to everyone, and of the warning about a guardian's no", async () => {
+    state.detail = grown();
+    const user = await open();
+    const table = await openList(user);
+    await user.click(screen.getByRole("button", { name: "Fråga alla som saknar svar" }));
+    const dialog = await screen.findByRole("dialog", { name: "Fråga vårdnadshavarna i Rastra?" });
+    expect(within(dialog).getByText("Alla elever som saknar svar: 1.")).toBeInTheDocument();
+    expect(within(dialog).getByText("1 myndig elev i urvalet svarar själv och tillfrågas inte.")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Avbryt" }));
+    // Ann's no was a guardian's before she came of age; her own answer is the one that counts now.
+    await user.click(within(table).getByRole("checkbox", { name: "Välj Ann A" }));
+    await user.click(screen.getByRole("button", { name: "Registrera samtycke" }));
+    const write = await screen.findByRole("dialog", { name: "Registrera samtycke" });
+    expect(within(write).queryByText(/svarat nej i Rastra/)).not.toBeInTheDocument();
+  });
+
+  it("cannot be asked when every pupil chosen by the ask to everyone is of age", async () => {
+    state.detail = detail({ rows: [consentRow("p-c", "Cem C", { ofAge: true })] });
+    const user = await open();
+    await openList(user);
+    expect(screen.getByRole("button", { name: "Fråga alla som saknar svar" })).toBeDisabled();
+    expect(screen.getByText("1 elev är myndig")).toBeInTheDocument();
   });
 });
 

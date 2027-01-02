@@ -55,6 +55,8 @@ export interface AckListItem {
   met: number;
   /** Guardians who have not confirmed and still can. */
   waiting: number;
+  /** A consent question whose every pupil the caller sees is of age: they answer on the list, and nobody is waited for. */
+  allOfAge: boolean;
   remindAt: string | null;
   reminder: AckReminderState;
 }
@@ -79,6 +81,8 @@ export interface AckPupilRow {
   name: string;
   className: string | null;
   met: boolean;
+  /** A consent question about a pupil of age: their own answer is written on the list. Said only to a caller who may write it. */
+  ofAge: boolean;
   guardians: AckGuardianRow[];
 }
 
@@ -95,8 +99,12 @@ export interface AckDetail {
   /** When the delivery said the e-mail and the push were taken; null unless the reminder is SENT. */
   reminderMirroredAt: string | null;
   reminder: AckReminderState;
-  /** A question about a consent list, whose reminder waits while a guardian's no stands. */
+  /** A question about a consent list. */
   consent: boolean;
+  /** The reminder is scheduled and waits only because a guardian's no stands. */
+  reminderWaits: boolean;
+  /** The reminder is scheduled and someone is left to remind. */
+  reminderDue: boolean;
   /** The reader may stop the reminder: it is scheduled, and they wrote the request or administer the school. */
   mayStopReminder: boolean;
   pupils: AckPupilRow[];
@@ -110,7 +118,8 @@ export interface AckMine {
   rule: AckRule;
   authorName: string;
   createdAt: string;
-  children: Array<{ id: string; name: string }>;
+  /** `ofAge`: a consent question does not ask about this child, who answers for themself. */
+  children: Array<{ id: string; name: string; ofAge: boolean }>;
   ackedAt: string | null;
   /** A question about a consent list: answered yes or no, and changeable until the list is closed. */
   consent: boolean;

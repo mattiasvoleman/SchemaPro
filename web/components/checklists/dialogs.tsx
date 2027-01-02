@@ -108,6 +108,7 @@ function AskDialog({ spec, onClose }: { spec: Extract<DialogSpec, { kind: "ask" 
           <DialogDescription>{t(spec.studentIds ? "ask.chosen" : "ask.unanswered", { count: spec.count })}</DialogDescription>
         </DialogHeader>
         <p className="text-sm">{t("ask.how")}</p>
+        {spec.ofAge > 0 ? <p className="text-sm">{t("ask.ofAge", { count: spec.ofAge })}</p> : null}
         <p className="text-sm text-muted-foreground">{t("ask.final")}</p>
         {problem ? (
           <Notice tone="destructive" title={t("ask.failed")}>

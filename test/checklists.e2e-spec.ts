@@ -946,7 +946,7 @@ describe('/api/v1/checklists (e2e)', () => {
 
       it('asks through Kvittens with the rule ALL, and links the request to the list in the same transaction', async () => {
         const res = await post(`/consent-lists/${LIST}/ask`, { studentIds: [PUPIL] }, teacher).expect(201);
-        expect(res.body).toEqual({ requestId: expect.any(String), pupils: 1, guardians: 1, withoutGuardian: [] });
+        expect(res.body).toEqual({ requestId: expect.any(String), pupils: 1, guardians: 1, withoutGuardian: [], ofAge: 0 });
         const request = tx()['ackRequest']!['createMany']!.mock.calls[0]![0].data[0];
         expect(request).toMatchObject({
           id: res.body.requestId,
@@ -985,6 +985,14 @@ describe('/api/v1/checklists (e2e)', () => {
         tx()['consentList']!['findFirst']!.mockResolvedValue(list({ closedAt: new Date('2026-10-20T12:00:00Z') }));
         expect((await post(`/consent-lists/${LIST}/ask`, {}).expect(409)).body.code).toBe('CONSENT_LIST_CLOSED');
         expect(tx()['ackRequest']!['createMany']).not.toHaveBeenCalled();
+      });
+
+      it('answers 422 CONSENT_ALL_OF_AGE when every pupil chosen is of age, and writes nothing', async () => {
+        defaults({ 'app.consent_pupils_of_age(': [{ ids: [PUPIL] }] });
+        const res = await post(`/consent-lists/${LIST}/ask`, { studentIds: [PUPIL] }, teacher).expect(422);
+        expect(res.body.code).toBe('CONSENT_ALL_OF_AGE');
+        expect(tx()['ackRequest']!['createMany']).not.toHaveBeenCalled();
+        expect(tx()['consentAsk']!['createMany']).not.toHaveBeenCalled();
       });
 
       it('refuses a teacher a pupil they do not mentor', async () => {

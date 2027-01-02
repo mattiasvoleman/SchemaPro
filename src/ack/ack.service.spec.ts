@@ -367,11 +367,37 @@ describe('AckService', () => {
       const page = await service.list(admin);
       expect(page.next).toBeNull();
       expect(page.items).toEqual([
-        { id: 'r-1', title: 'A', rule: 'ALL', authorName: 'Mentor A', createdAt: '2026-11-02T08:00:00.000Z', pupils: 2, met: 1, waiting: 1, remindAt: '2026-11-04T08:00:00.000Z', reminder: 'SCHEDULED' },
-        { id: 'r-2', title: 'B', rule: 'ANY', authorName: 'Mentor A', createdAt: '2026-11-01T08:00:00.000Z', pupils: 0, met: 0, waiting: 0, remindAt: null, reminder: 'NONE' },
-        { id: 'r-3', title: 'C', rule: 'ANY', authorName: 'Mentor A', createdAt: '2026-10-30T08:00:00.000Z', pupils: 0, met: 0, waiting: 0, remindAt: '2026-11-01T08:00:00.000Z', reminder: 'NOT_NEEDED' },
+        { id: 'r-1', title: 'A', rule: 'ALL', authorName: 'Mentor A', createdAt: '2026-11-02T08:00:00.000Z', pupils: 2, met: 1, waiting: 1, allOfAge: false, remindAt: '2026-11-04T08:00:00.000Z', reminder: 'SCHEDULED' },
+        { id: 'r-2', title: 'B', rule: 'ANY', authorName: 'Mentor A', createdAt: '2026-11-01T08:00:00.000Z', pupils: 0, met: 0, waiting: 0, allOfAge: false, remindAt: null, reminder: 'NONE' },
+        { id: 'r-3', title: 'C', rule: 'ANY', authorName: 'Mentor A', createdAt: '2026-10-30T08:00:00.000Z', pupils: 0, met: 0, waiting: 0, allOfAge: false, remindAt: '2026-11-01T08:00:00.000Z', reminder: 'NOT_NEEDED' },
       ]);
       expect(tx.$executeRaw).not.toHaveBeenCalled();
+    });
+
+    it('counts no pupil of age in a consent question, and says of one with no other that all are of age', async () => {
+      const { tx, service } = setup();
+      const request = (id: string) => ({ id, title: id, rule: 'ALL', authorName: 'M', createdAt: new Date('2026-11-02T08:00:00Z'), remindAt: null, reminderOutcome: null });
+      tx['ackRequest']!['findMany']!.mockResolvedValue([request('r-1'), request('r-2'), request('r-3')]);
+      raw(tx, {
+        'app.ack_status': [
+          { request_id: 'r-1', student_id: 'p-1', asked: 2, acked: 1, waiting: 1, met: false },
+          { request_id: 'r-1', student_id: 'p-2', asked: 1, acked: 0, waiting: 0, met: false },
+          { request_id: 'r-2', student_id: 'p-2', asked: 1, acked: 0, waiting: 0, met: false },
+          // The same pupil in a message that is no consent question is counted like any other.
+          { request_id: 'r-3', student_id: 'p-2', asked: 1, acked: 1, waiting: 0, met: true },
+        ],
+        'app.consent_pupils_of_age': [
+          { request_id: 'r-1', student_id: 'p-2' },
+          { request_id: 'r-2', student_id: 'p-2' },
+        ],
+      });
+      const { items } = await service.list(admin);
+      expect(items.map((item) => [item.id, item.pupils, item.met, item.waiting, item.allOfAge])).toEqual([
+        ['r-1', 1, 0, 1, false],
+        ['r-2', 0, 0, 0, true],
+        ['r-3', 1, 1, 0, false],
+      ]);
+      expect(tx.$queryRaw.mock.calls.find((call) => sqlOf(call[0]).includes('app.consent_pupils_of_age'))!.slice(1)).toEqual([['r-1', 'r-2', 'r-3']]);
     });
 
     it.each(['NOT_NEEDED', 'LAPSED', 'STOPPED', 'OFF'] as const)('says %s when that is how the reminder ended', async (outcome) => {
@@ -520,6 +546,45 @@ describe('AckService', () => {
     });
   });
 
+  describe('detail: a reminder that a no holds back', () => {
+    const scheduled = {
+      id: REQ,
+      authorId: 'teacher-1',
+      createdAt: new Date('2026-11-02T08:00:00Z'),
+      remindAt: new Date('2026-11-04T08:00:00Z'),
+      reminderSentAt: null,
+      reminderOutcome: null,
+      reminderMirroredAt: null,
+    };
+
+    it.each([true, false])('says whether anyone is left to remind as the database does (%s)', async (due) => {
+      const { tx, service } = setup();
+      tx['ackRequest']!['findUnique']!.mockResolvedValue(scheduled);
+      tx['ackReceipt']!['findMany']!.mockResolvedValue([]);
+      raw(tx, { 'app.ack_reminder_due': [{ due }] });
+      expect((await service.detail(REQ, teacher)).reminderDue).toBe(due);
+      expect(tx.$queryRaw.mock.calls.find((call) => sqlOf(call[0]).includes('app.ack_reminder_due'))!.slice(1)).toEqual([REQ]);
+    });
+
+    it.each([true, false])('is what the database says (%s), also to a reader who is not told of the list', async (waits) => {
+      const { tx, service } = setup();
+      tx['ackRequest']!['findUnique']!.mockResolvedValue(scheduled);
+      tx['consentAsk']!['findFirst']!.mockResolvedValue(null);
+      tx['ackReceipt']!['findMany']!.mockResolvedValue([]);
+      raw(tx, { 'app.ack_reminder_waits': [{ waits }] });
+      expect(await service.detail(REQ, teacher)).toMatchObject({ reminder: 'SCHEDULED', consent: false, reminderWaits: waits });
+      expect(tx.$queryRaw.mock.calls.find((call) => sqlOf(call[0]).includes('app.ack_reminder_waits'))!.slice(1)).toEqual([REQ]);
+    });
+
+    it('is not asked about a reminder that is over', async () => {
+      const { tx, service } = setup();
+      tx['ackRequest']!['findUnique']!.mockResolvedValue({ ...scheduled, reminderOutcome: 'STOPPED' });
+      tx['ackReceipt']!['findMany']!.mockResolvedValue([]);
+      expect(await service.detail(REQ, admin)).toMatchObject({ reminderWaits: false, reminderDue: false });
+      expect(tx.$queryRaw.mock.calls.some((call) => /app\.ack_reminder_(waits|due)/.test(sqlOf(call[0])))).toBe(false);
+    });
+  });
+
   describe('detail of a consent question', () => {
     it('says that a guardian who answered no has declined, and when', async () => {
       const { tx, service } = setup();
@@ -552,6 +617,51 @@ describe('AckService', () => {
       expect(pupil!.guardians).toEqual([
         { id: 'g-1', name: 'Vård Ett', state: 'DECLINED', ackedAt: null, declinedAt: '2026-11-02T10:00:00.000Z', remindedAt: null },
       ]);
+    });
+
+    it('says which pupil is of age, as the database says it to the reader, and asks about the list the question is on', async () => {
+      const { tx, service } = setup();
+      tx['ackRequest']!['findUnique']!.mockResolvedValue({
+        id: REQ,
+        authorId: 'teacher-1',
+        title: 'Foto',
+        body: 'Text',
+        rule: 'ALL',
+        authorName: 'Mentor A',
+        createdAt: new Date('2026-11-02T08:00:00Z'),
+        remindAt: null,
+        reminderSentAt: null,
+        reminderOutcome: null,
+        reminderMirroredAt: null,
+      });
+      tx['consentAsk']!['findFirst']!.mockResolvedValue({ listId: 'l-1' });
+      tx['ackReceipt']!['findMany']!.mockResolvedValue(
+        ['p-1', 'p-2'].map((studentId) => ({
+          studentId,
+          guardianId: 'g-1',
+          ackedAt: null,
+          declinedAt: null,
+          remindedAt: null,
+          student: { firstName: 'Elev', lastName: studentId, studentGroup: { name: '7A' } },
+          guardian: { firstName: 'Vård', lastName: 'Ett' },
+        })),
+      );
+      raw(tx, { 'app.consent_pupils_of_age': [{ ids: ['p-2'] }] });
+      const { pupils } = await service.detail(REQ, admin);
+      expect(pupils.map((pupil) => [pupil.id, pupil.ofAge])).toEqual([
+        ['p-1', false],
+        ['p-2', true],
+      ]);
+      expect(tx.$queryRaw.mock.calls.find((call) => sqlOf(call[0]).includes('app.consent_pupils_of_age'))!.slice(1)).toEqual(['l-1']);
+    });
+
+    it('asks about no age for a message that is no consent question', async () => {
+      const { tx, service } = setup();
+      tx['ackRequest']!['findUnique']!.mockResolvedValue({ id: REQ, authorId: 'teacher-1', createdAt: new Date('2026-11-02T08:00:00Z') });
+      tx['consentAsk']!['findFirst']!.mockResolvedValue(null);
+      tx['ackReceipt']!['findMany']!.mockResolvedValue([]);
+      await service.detail(REQ, admin);
+      expect(tx.$queryRaw.mock.calls.some((call) => sqlOf(call[0]).includes('app.consent_pupils_of_age'))).toBe(false);
     });
   });
 
@@ -719,6 +829,39 @@ describe('AckService', () => {
       ]);
     });
 
+    it('leaves a child of age out of the answer, says which, and counts what was answered before when every child is of age', async () => {
+      const { tx, service } = setup();
+      tx['ackRequest']!['findMany']!.mockResolvedValue([
+        // The older child's no was given before they came of age; the yes is about the younger one.
+        request('two', [
+          { ackedAt: null, declinedAt: at(12) },
+          { ackedAt: at(13), declinedAt: null },
+        ]),
+        request('unanswered', [
+          { ackedAt: null, declinedAt: null },
+          { ackedAt: null, declinedAt: null },
+        ]),
+        request('all', [{ ackedAt: at(10), declinedAt: null }]),
+        request('plain', [{ ackedAt: null, declinedAt: null }]),
+      ]);
+      raw(tx, {
+        'app.ack_consent_asks': [
+          { request_id: 'two', open: true },
+          { request_id: 'unanswered', open: true },
+          { request_id: 'all', open: true },
+        ],
+        'app.current_guardian_adult_child_ids': [{ ids: ['p-0'] }],
+      });
+      const { items } = await service.mine(guardian);
+      expect(items.map((m) => [m.id, m.answer, m.ackedAt, m.children.map((child) => child.ofAge)])).toEqual([
+        ['two', 'YES', '2026-11-03T13:00:00.000Z', [true, false]],
+        ['unanswered', null, null, [true, false]],
+        ['all', 'YES', '2026-11-03T10:00:00.000Z', [true]],
+        // A plain message is answered about every child, of age or not.
+        ['plain', null, null, [false]],
+      ]);
+    });
+
     it('asks the database about consents only when there is something to ask about', async () => {
       const { tx, service } = setup();
       tx['ackRequest']!['findMany']!.mockResolvedValue([]);
@@ -749,6 +892,24 @@ describe('AckService', () => {
         expect(error).toBeInstanceOf(type);
         expect((error as { response: { code: string } }).response.code).toBe(code);
       }
+    });
+
+    it('answers a question about pupils of age alone with its own code, though it shares the state of an ended list', async () => {
+      const { tx, service } = setup();
+      const refused = new Prisma.PrismaClientKnownRequestError('Raw query failed', {
+        code: 'P2010',
+        clientVersion: 'test',
+        meta: { driverAdapterError: { cause: { originalCode: 'KV409', originalMessage: 'ACK_PUPIL_OF_AGE' } } },
+      });
+      tx.$queryRaw.mockRejectedValue(refused);
+      for (const answer of [() => service.decline(REQ, guardian), () => service.confirm(REQ, guardian, false, true)]) {
+        const error = await answer().catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(ConflictException);
+        expect((error as { response: unknown }).response).toEqual({ code: 'ACK_PUPIL_OF_AGE', message: 'Eleven är myndig och svarar själv. Kontakta skolan om du har frågor.' });
+      }
+      // An adapter that keeps no message of its own: the name is read from Prisma's.
+      tx.$queryRaw.mockRejectedValue(new Error('Raw query failed. Code: `KV409`. Message: `ACK_PUPIL_OF_AGE`'));
+      await expect(service.decline(REQ, guardian)).rejects.toMatchObject({ response: { code: 'ACK_PUPIL_OF_AGE' } });
     });
 
     it('tells the database that a yes is a change only when the request says so', async () => {

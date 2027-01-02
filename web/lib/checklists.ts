@@ -67,6 +67,8 @@ export const CONSENT_LIST_EXISTS = "CONSENT_LIST_EXISTS";
 export const CONSENT_NOT_A_CLASS = "CONSENT_NOT_A_CLASS";
 export const CONSENT_NOT_YOUR_CLASS = "CONSENT_NOT_YOUR_CLASS";
 export const CONSENT_NOBODY_TO_ASK = "CONSENT_NOBODY_TO_ASK";
+export const CONSENT_ALL_OF_AGE = "CONSENT_ALL_OF_AGE";
+export const CONSENT_PUPIL_NOT_ON_LIST = "CONSENT_PUPIL_NOT_ON_LIST";
 
 /** The gateway's own codes, the ones src/checklists/checklists.ts names. */
 export const CHECKLIST_CODES = [
@@ -89,6 +91,8 @@ export const CHECKLIST_CODES = [
   CONSENT_NOT_A_CLASS,
   CONSENT_NOT_YOUR_CLASS,
   CONSENT_NOBODY_TO_ASK,
+  CONSENT_ALL_OF_AGE,
+  CONSENT_PUPIL_NOT_ON_LIST,
 ] as const;
 
 /**
@@ -241,6 +245,10 @@ export interface ConsentRow {
   ask: ConsentAskView | null;
   /** The reader may write an answer for this pupil (their mentee; an administrator under Drift: all). */
   canWrite: boolean;
+  /** Of age: the pupil answers for themself and the guardians are not asked. Said only to a reader who may write the answer. */
+  ofAge: boolean;
+  /** The day of a guardian's no in Rastra that still stands, whatever row decides the state; said only to a reader who may write the answer. */
+  guardianNoOn: string | null;
 }
 
 export interface ConsentListItem {
@@ -274,6 +282,8 @@ export interface ConsentAsked {
   pupils: number;
   guardians: number;
   withoutGuardian: string[];
+  /** Chosen pupils who are of age and were not asked about. */
+  ofAge: number;
 }
 
 export interface ConsentClosed {
@@ -595,13 +605,26 @@ export function stillWritable(chosen: readonly string[], rows: readonly ConsentR
   return chosen.filter((id) => known.has(id));
 }
 
+/** The pupils among `ids` whose guardians may be asked: a pupil of age answers for themself. */
+export function askableIds(rows: readonly Pick<ConsentRow, "studentId" | "ofAge">[], ids: readonly string[]): string[] {
+  const adults = new Set(rows.filter((row) => row.ofAge).map((row) => row.studentId));
+  return ids.filter((id) => !adults.has(id));
+}
+
 /**
- * The days of the noes given in Rastra that stand for the chosen pupils: the
- * pupil's latest counting answer is a guardian's no, whatever waits after it.
+ * The days of the noes given in Rastra that stand for the chosen pupils: a
+ * guardian's latest word is no, or the pupil's latest counting answer is a
+ * guardian's no, whatever waits after it. A
+ * pupil of age answers for themself, so no guardian's no stands for them.
  */
-export function appNoDates(rows: readonly Pick<ConsentRow, "studentId" | "entry">[], chosen: readonly string[]): string[] {
+export function appNoDates(rows: readonly Pick<ConsentRow, "studentId" | "entry" | "ofAge" | "guardianNoOn">[], chosen: readonly string[]): string[] {
   const wanted = new Set(chosen);
-  return rows.flatMap((row) => (wanted.has(row.studentId) && row.entry?.source === "KVITTENS" && row.entry.kind !== "GRANTED" ? [row.entry.givenOn] : []));
+  return rows.flatMap((row) => {
+    if (!wanted.has(row.studentId) || row.ofAge) return [];
+    // A no that stands behind the staff's own answer, or the app's no row that decides.
+    const day = row.guardianNoOn ?? (row.entry?.source === "KVITTENS" && row.entry.kind !== "GRANTED" ? row.entry.givenOn : null);
+    return day ? [day] : [];
+  });
 }
 
 /** What POST /ask takes: the chosen pupils, or nothing for every pupil with no answer. */

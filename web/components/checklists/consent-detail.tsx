@@ -9,6 +9,7 @@ import {
   CHECKLIST_NOT_FOUND,
   CONSENT_KINDS,
   appNoDates,
+  askableIds,
   namesOfIds,
   setChosen,
   stillWritable,
@@ -86,6 +87,10 @@ export function ConsentDetailView({
   const chosenSet = new Set(chosen);
   const writable = writableIds(rows);
   const unanswered = unansweredIds(rows);
+  const ofAge = rows.filter((row) => row.ofAge).length;
+  // Guardians are asked about the pupils who are not of age; the gateway leaves the others out of the ask.
+  const askable = askableIds(rows, chosen);
+  const askableUnanswered = askableIds(rows, unanswered);
 
   const say = (message: string) => {
     setDone(message);
@@ -103,6 +108,7 @@ export function ConsentDetailView({
               names: names(without, NAMES_SHOWN, (count) => t("detail.moreNames", { count: number(count) })),
             })
           : "",
+        result.ofAge ? t("detail.askedOfAge", { count: result.ofAge }) : "",
       ]
         .filter(Boolean)
         .join(" "),
@@ -176,6 +182,11 @@ export function ConsentDetailView({
         </dl>
         <p className="whitespace-pre-wrap rounded-md bg-muted px-3 py-2 text-sm">{list.body}</p>
         <ConsentCounts counts={list.counts} />
+        {ofAge > 0 ? (
+          <Notice tone="neutral" title={t("detail.ofAgeTitle", { count: ofAge })}>
+            {t("detail.ofAgeBody", { count: ofAge })}
+          </Notice>
+        ) : null}
         {closed ? (
           <Notice tone="neutral" title={t("detail.closedTitle")}>
             {t("detail.closedBody")}
@@ -215,8 +226,8 @@ export function ConsentDetailView({
                     type="button"
                     size="sm"
                     variant="outline"
-                    disabled={chosen.length === 0}
-                    onClick={() => dialogs.open({ kind: "ask", listId: id, studentIds: chosen, count: chosen.length, onDone: asked })}
+                    disabled={askable.length === 0}
+                    onClick={() => dialogs.open({ kind: "ask", listId: id, studentIds: chosen, count: askable.length, ofAge: chosen.length - askable.length, onDone: asked })}
                   >
                     {t("detail.ask")}
                   </Button>
@@ -224,8 +235,8 @@ export function ConsentDetailView({
                     type="button"
                     size="sm"
                     variant="outline"
-                    disabled={unanswered.length === 0}
-                    onClick={() => dialogs.open({ kind: "ask", listId: id, studentIds: null, count: unanswered.length, onDone: asked })}
+                    disabled={askableUnanswered.length === 0}
+                    onClick={() => dialogs.open({ kind: "ask", listId: id, studentIds: null, count: askableUnanswered.length, ofAge: unanswered.length - askableUnanswered.length, onDone: asked })}
                   >
                     {t("detail.askAll")}
                   </Button>
@@ -315,6 +326,11 @@ export function ConsentDetailView({
                           </button>
                           <div className="text-xs text-muted-foreground">
                             {row.className ?? ""}
+                            {row.ofAge ? (
+                              <Badge variant="secondary" className="ml-1.5 inline-flex">
+                                {t("detail.ofAge")}
+                              </Badge>
+                            ) : null}
                             {row.inClass ? null : (
                               <Badge variant={CHECKLIST_STATE_VARIANT.LIST_CLOSED} className="ml-1.5 inline-flex">
                                 {t("detail.leftClass")}

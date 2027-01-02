@@ -639,6 +639,8 @@ describe("one request", () => {
 
   it("reads the request by its id only when it is opened and shows the text, the rule, when it was sent and the reminder", async () => {
     const user = userEvent.setup();
+    // A reminder still to come: far enough off that no run depends on the clock.
+    state.detail = detail({ remindAt: "2099-11-07T08:30:00.000Z" });
     renderPage();
     await screen.findByRole("button", { name: "Utflykten på torsdag" });
     expect(reads()).not.toContain(`${BASE}/r-1`);
@@ -652,7 +654,7 @@ describe("one request", () => {
     const section = screen.getByRole("region", { name: "Utflykten på torsdag" });
     expect(section).toHaveTextContent("Räcker att en vårdnadshavare bekräftar");
     expect(section).toHaveTextContent(`${moment("2026-11-05T08:30:00.000Z")} av Anna Lind`);
-    expect(section).toHaveTextContent(`Skickas ${moment("2026-11-07T08:30:00.000Z")} till dem som då inte har bekräftat`);
+    expect(section).toHaveTextContent(`Skickas ${moment("2099-11-07T08:30:00.000Z")} till dem som då inte har bekräftat`);
     expect(screen.getByText("1 av 3 elever klara")).toBeInTheDocument();
   });
 
@@ -699,7 +701,11 @@ describe("one request", () => {
 
   it.each([
     ["NONE", { remindAt: null }, "Ingen påminnelse"],
-    ["SCHEDULED", {}, `Skickas ${moment("2026-11-07T08:30:00.000Z")} till dem som då inte har bekräftat, också när en annan vårdnadshavare till samma elev har gjort det`],
+    [
+      "SCHEDULED",
+      { remindAt: "2099-11-07T08:30:00.000Z" },
+      `Skickas ${moment("2099-11-07T08:30:00.000Z")} till dem som då inte har bekräftat, också när en annan vårdnadshavare till samma elev har gjort det`,
+    ],
     [
       "WRITTEN",
       { reminderSentAt: "2026-11-07T08:31:00.000Z", reminderMirroredAt: null },
@@ -976,6 +982,7 @@ describe("one request", () => {
 describe("English", () => {
   it("speaks English too", async () => {
     const user = userEvent.setup();
+    state.detail = detail({ remindAt: "2099-11-07T08:30:00.000Z" });
     renderPage("en");
 
     expect(await screen.findByRole("heading", { level: 1, name: "Acknowledgements" })).toBeInTheDocument();

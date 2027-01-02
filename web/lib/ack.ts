@@ -30,6 +30,8 @@ export const ACK_CUSTODY_ENDED = "ACK_CUSTODY_ENDED";
 /** 409: the consent list is ended, or the answer on screen is no longer the one the server has. */
 export const ACK_CONSENT_LIST_CLOSED = "ACK_CONSENT_LIST_CLOSED";
 export const ACK_ANSWER_CHANGE_NEEDED = "ACK_ANSWER_CHANGE_NEEDED";
+/** A consent question about pupils of age alone takes no answer from a guardian. */
+export const ACK_PUPIL_OF_AGE = "ACK_PUPIL_OF_AGE";
 export const ACK_UNKNOWN_PUPIL = "ACK_UNKNOWN_PUPIL";
 export const ACK_NOT_YOUR_PUPIL = "ACK_NOT_YOUR_PUPIL";
 export const ACK_NO_GUARDIANS = "ACK_NO_GUARDIANS";
@@ -131,6 +133,8 @@ export interface AckListItem {
   met: number;
   /** Guardians who have not confirmed and still can. */
   waiting: number;
+  /** A consent question whose every pupil the reader sees is of age: they answer on the list, and nobody is waited for. */
+  allOfAge: boolean;
   remindAt: string | null;
   reminder: AckReminderState;
 }
@@ -152,6 +156,8 @@ export interface AckPupilRow {
   name: string;
   className: string | null;
   met: boolean;
+  /** A consent question about a pupil of age: their own answer is written on the list. Said only to a reader who may write it. */
+  ofAge: boolean;
   guardians: AckGuardianRow[];
 }
 
@@ -168,8 +174,12 @@ export interface AckDetail {
   /** When the delivery said the e-mail and the push were taken; null unless the reminder is SENT. */
   reminderMirroredAt: string | null;
   reminder: AckReminderState;
-  /** A question about a consent list, whose reminder waits while a guardian's no stands. */
+  /** A question about a consent list. */
   consent: boolean;
+  /** The reminder is scheduled and waits only because a guardian's no stands. */
+  reminderWaits: boolean;
+  /** The reminder is scheduled and someone is left to remind. */
+  reminderDue: boolean;
   /** The reader may stop the reminder: it is scheduled, and they wrote the request or administer the school. */
   mayStopReminder: boolean;
   pupils: AckPupilRow[];
@@ -183,7 +193,8 @@ export interface AckMine {
   rule: AckRule;
   authorName: string;
   createdAt: string;
-  children: Array<{ id: string; name: string }>;
+  /** `ofAge`: a consent question does not ask about this child, who answers for themself. */
+  children: Array<{ id: string; name: string; ofAge: boolean }>;
   ackedAt: string | null;
   /** A question about a consent list: answered yes or no, and changeable until the list is ended. */
   consent: boolean;
@@ -353,15 +364,21 @@ export function metIn(detail: Pick<AckDetail, "pupils">): number {
  * (every guardian's custody has ended and none confirmed), which the reader
  * should see as such and not as a wait that will end.
  */
-export function pupilStanding(pupil: Pick<AckPupilRow, "met" | "guardians">): "MET" | "DECLINED" | "WAITING" | "NOBODY" {
+export function pupilStanding(pupil: Pick<AckPupilRow, "met" | "guardians" | "ofAge">): "MET" | "DECLINED" | "WAITING" | "NOBODY" | "OF_AGE" {
+  if (pupil.ofAge) return "OF_AGE";
   if (pupil.met) return "MET";
   if (pupil.guardians.some((guardian) => guardian.state === "DECLINED")) return "DECLINED";
   return pupil.guardians.some((guardian) => guardian.state === "WAITING") ? "WAITING" : "NOBODY";
 }
 
+/** The pupils the request waits on: a pupil of age answers on the list, not through the request. */
+export function pupilsAsked<T extends Pick<AckPupilRow, "ofAge">>(pupils: readonly T[]): T[] {
+  return pupils.filter((pupil) => !pupil.ofAge);
+}
+
 /** The pupils still to hear from, for the reader who chases. */
-export function pupilsNotMet<T extends Pick<AckPupilRow, "met">>(pupils: readonly T[]): T[] {
-  return pupils.filter((pupil) => !pupil.met);
+export function pupilsNotMet<T extends Pick<AckPupilRow, "met" | "ofAge">>(pupils: readonly T[]): T[] {
+  return pupilsAsked(pupils).filter((pupil) => !pupil.met);
 }
 
 /**
@@ -374,9 +391,12 @@ export function reminderOf(item: Pick<AckListItem, "reminder" | "remindAt">): Ac
   return item.reminder === "SCHEDULED" && item.remindAt === null ? "NONE" : item.reminder;
 }
 
-/** The request's own pupils all met? A request with no pupil the reader sees is not "done". */
-export function isDone(item: Pick<AckListItem, "pupils" | "met">): boolean {
-  return item.pupils > 0 && item.met === item.pupils;
+/**
+ * The request's own pupils all met, or all of age and answering on the list? A request with no pupil the reader sees
+ * is not "done".
+ */
+export function isDone(item: Pick<AckListItem, "pupils" | "met" | "allOfAge">): boolean {
+  return item.allOfAge || (item.pupils > 0 && item.met === item.pupils);
 }
 
 // ---------------------------------------------------------------------------
@@ -384,8 +404,13 @@ export function isDone(item: Pick<AckListItem, "pupils" | "met">): boolean {
 // ---------------------------------------------------------------------------
 
 /** How many of the guardian's messages still wait for them: neither confirmed nor answered, and still open. */
-export function waitingFor(mine: readonly Pick<AckMine, "ackedAt" | "answer" | "closed">[]): number {
-  return mine.filter((one) => one.ackedAt === null && one.answer !== "NO" && !one.closed).length;
+export function waitingFor(mine: readonly (Pick<AckMine, "ackedAt" | "answer" | "closed"> & Partial<Pick<AckMine, "consent" | "children">>)[]): number {
+  return mine.filter((one) => one.ackedAt === null && one.answer !== "NO" && !one.closed && !allOfAge(one)).length;
+}
+
+/** A consent question that asks the guardian about nobody: every child in it is of age and answers for themself. */
+export function allOfAge(item: Partial<Pick<AckMine, "consent" | "children">>): boolean {
+  return Boolean(item.consent) && (item.children?.length ?? 0) > 0 && item.children!.every((child) => child.ofAge);
 }
 
 /** The list with a confirmation written into one request, as the gateway answered it. */

@@ -23,6 +23,7 @@ import {
   CONSENT_LIST_CLOSED,
   CONSENT_LIST_EXISTS,
   CONSENT_NOBODY_TO_ASK,
+  CONSENT_PUPIL_NOT_ON_LIST,
   CONSENT_NOT_A_CLASS,
   CONSENT_NOT_YOUR_CLASS,
   LIST_BODY_MAX,
@@ -175,6 +176,7 @@ describe('checklists', () => {
       CONSENT_NOT_A_CLASS,
       CONSENT_NOT_YOUR_CLASS,
       CONSENT_NOBODY_TO_ASK,
+      CONSENT_PUPIL_NOT_ON_LIST,
     ])('has a sentence of its own for %s', (code) => {
       expect(messageOf(code)).not.toBe(code);
       expect(messageOf(code).length).toBeGreaterThan(10);

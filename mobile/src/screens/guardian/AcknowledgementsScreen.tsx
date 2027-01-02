@@ -19,7 +19,7 @@ import { useAcknowledgements } from '../../hooks/useAcknowledgements';
 import { formatDateTime } from '../../i18n/format';
 import type { Locale } from '../../i18n';
 import { useColumnLayout } from '../../layout/responsive';
-import { noteOf, waitingCount, type AckMine, type ConfirmOutcome } from '../../services/acknowledgements';
+import { allOfAge, noteOf, waitingCount, type AckMine, type ConfirmOutcome } from '../../services/acknowledgements';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Meddelanden (Kvittens, F4), the guardian's side of "please confirm that you
@@ -261,6 +261,10 @@ function AckCard({
   const note = failure ? noteOf(failure, t, item.consent) : null;
   const sent = formatDateTime(item.createdAt, locale);
   const confirmedWhen = item.ackedAt === null ? null : formatDateTime(item.ackedAt, locale);
+  // A consent question does not ask about a child who is of age: all of them, and the card takes no answer.
+  const grown = allOfAge(item);
+  const adults = item.children.filter((child) => child.ofAge);
+  const young = item.children.filter((child) => !child.ofAge);
 
   return (
     <View style={styles.card}>
@@ -274,8 +278,16 @@ function AckCard({
       {item.children.length > 0 ? (
         <Text style={styles.about}>{t('acks.about', { names: item.children.map((child) => child.name).join(', ') })}</Text>
       ) : null}
+      {item.consent && !grown && adults.length > 0 ? (
+        <Text style={styles.rule}>
+          {t(adults.length === 1 ? 'acks.ofAgeSome' : 'acks.ofAgeSomeMany', {
+            asked: young.map((child) => child.name).join(', '),
+            grown: adults.map((child) => child.name).join(', '),
+          })}
+        </Text>
+      ) : null}
       {/* The school's request, as the sender made it. Never a word about the other guardian. */}
-      <Text style={styles.rule}>{item.consent ? t('acks.ruleAllAnswer') : item.rule === 'ALL' ? t('acks.ruleAll') : t('acks.ruleAny')}</Text>
+      {grown ? null : <Text style={styles.rule}>{item.consent ? t('acks.ruleAllAnswer') : item.rule === 'ALL' ? t('acks.ruleAll') : t('acks.ruleAny')}</Text>}
       {note ? <Note tone={note.tone} text={note.text} /> : null}
       {/* Always mounted, so a screen reader that follows live regions says what the button turned into. */}
       <View style={styles.action} accessibilityLiveRegion="polite" collapsable={false}>
@@ -334,6 +346,7 @@ function ConsentAnswer({
   const [pressed, setPressed] = useState(true);
   const when = item.answeredAt === null ? null : formatDateTime(item.answeredAt, locale);
   const yes = item.answer === 'YES';
+  const grown = allOfAge(item);
 
   const press = (said: boolean): void => {
     setPressed(said);
@@ -355,10 +368,12 @@ function ConsentAnswer({
             {t(yes ? 'acks.answeredYes' : 'acks.answeredNo', { when })}
           </Text>
         </View>
-      ) : item.closed ? (
+      ) : item.closed && !grown ? (
         <Text style={styles.unanswered}>{t('acks.unanswered')}</Text>
       ) : null}
-      {item.closed ? (
+      {grown ? (
+        <Text style={styles.rule}>{t(item.children.length === 1 ? 'acks.ofAgeAll' : 'acks.ofAgeAllMany')}</Text>
+      ) : item.closed ? (
         <Text style={styles.rule}>{t(yes ? 'acks.closedYes' : 'acks.closedOther')}</Text>
       ) : item.answer !== null ? (
         <TouchableOpacity
