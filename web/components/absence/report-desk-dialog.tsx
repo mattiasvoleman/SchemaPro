@@ -30,6 +30,7 @@ interface Chosen {
   id: string;
   name: string;
   className: string | null;
+  protectedIdentity: boolean;
 }
 
 interface Written {
@@ -86,6 +87,7 @@ export function ReportDeskDialog({
         id: changing.studentId,
         name: changing.pupil ? `${changing.pupil.firstName} ${changing.pupil.lastName}` : "—",
         className: changing.pupil?.className ?? null,
+        protectedIdentity: changing.pupil?.protectedIdentity === true,
       });
       setDraft(draftOf(changing, nowClock()));
     } else {
@@ -100,14 +102,14 @@ export function ReportDeskDialog({
   }, [chosen, changing]);
 
   const choose = (person: SearchedPerson) => {
-    setChosen({ id: person.id, name: `${person.firstName} ${person.lastName}`, className: person.className });
+    setChosen({ id: person.id, name: `${person.firstName} ${person.lastName}`, className: person.className, protectedIdentity: person.protectedIdentity === true });
     setHits(null);
   };
 
   const search = async (event: React.FormEvent) => {
     event.preventDefault();
     const asked = text.trim();
-    if (asked.length < MIN_SEARCH) return;
+    if (asked.length < MIN_SEARCH || searching) return;
     setSearching(true);
     try {
       const view = await api.post<SearchView>("/api/v1/search", { text: asked });
@@ -183,6 +185,7 @@ export function ReportDeskDialog({
     changing?.reporter?.kind === "GUARDIAN" ? t("guardianNotTold") : null,
   ].filter((line): line is string => line !== null);
 
+  const blocked = !chosen || saving || !timesHold(draft);
   const set = (next: Partial<Draft>) => setDraft((current) => ({ ...current, ...next }));
   const several = draft.until > draft.date;
 
@@ -206,7 +209,7 @@ export function ReportDeskDialog({
               <div ref={searchRef} className="min-w-0 flex-1">
                 <SearchField id="desk-pupil" label={t("pupil")} value={text} onValueChange={setText} autoFocus maxLength={100} autoComplete="off" />
               </div>
-              <Button type="submit" variant="outline" disabled={searching || text.trim().length < MIN_SEARCH}>
+              <Button type="submit" variant="outline" aria-disabled={searching || text.trim().length < MIN_SEARCH || undefined} className="aria-disabled:opacity-50">
                 {t("find")}
               </Button>
             </form>
@@ -224,8 +227,9 @@ export function ReportDeskDialog({
                       onClick={() => choose(person)}
                       className="flex min-h-10 w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      <span className="font-medium">
+                      <span className="flex flex-wrap items-center gap-2 font-medium">
                         {person.firstName} {person.lastName}
+                        {person.protectedIdentity ? <Badge variant="warning">{t("protected")}</Badge> : null}
                       </span>
                       <span className="text-muted-foreground">{person.className ?? t("noClass")}</span>
                     </button>
@@ -240,6 +244,7 @@ export function ReportDeskDialog({
               <p className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="font-medium">{chosen.name}</span>
                 <Badge variant="secondary">{chosen.className ?? t("noClass")}</Badge>
+                {chosen.protectedIdentity ? <Badge variant="warning">{t("protected")}</Badge> : null}
               </p>
               <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
                 <FormField id="desk-date" label={tGuardian("date")}>
@@ -297,7 +302,17 @@ export function ReportDeskDialog({
             <Button variant="outline" onClick={() => onOpenChange(false)}>
               {tCommon("close")}
             </Button>
-            <Button ref={saveRef} disabled={!chosen || saving || !timesHold(draft)} onClick={() => (warnings.length > 0 ? setAsking(true) : void save())}>
+            {/* aria-disabled, not disabled: the button is pressed with the focus on it, and stays where it is while the report is sent and if that fails. */}
+            <Button
+              ref={saveRef}
+              aria-disabled={blocked || undefined}
+              className="aria-disabled:opacity-50"
+              onClick={() => {
+                if (blocked) return;
+                if (warnings.length > 0) setAsking(true);
+                else void save();
+              }}
+            >
               {saving ? <Loader2 className="animate-spin" aria-hidden="true" /> : null}
               {tCommon("save")}
             </Button>

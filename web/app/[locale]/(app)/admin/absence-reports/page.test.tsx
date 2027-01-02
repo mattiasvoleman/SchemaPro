@@ -119,7 +119,48 @@ describe("Frånvaroanmälda", () => {
     const box = await screen.findByRole("dialog");
     await user.type(within(box).getByRole("searchbox", { name: "absenceDesk.pupil" }), "Alva{Enter}");
     expect(await within(box).findByRole("button", { name: /Alva Ek/ })).toBeInTheDocument();
-    expect(within(box).getByRole("button", { name: "common.save" })).toBeDisabled();
+    expect(within(box).getByRole("button", { name: "common.save" })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("says of a pupil with a protected identity that it is so, among the hits and once chosen", async () => {
+    const hits = { ...HITS, people: [{ ...HITS.people[0]!, protectedIdentity: true }, { ...HITS.people[0]!, id: "st-Bo", firstName: "Bo" }] };
+    const post = vi.spyOn(api, "post").mockResolvedValue(hits as never);
+    renderPage();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "absenceDesk.report" }));
+    const box = await screen.findByRole("dialog");
+    await user.type(within(box).getByRole("searchbox", { name: "absenceDesk.pupil" }), "Alva{Enter}");
+    const marked = await within(box).findByRole("button", { name: /Alva Ek/ });
+    expect(marked).toHaveTextContent("absenceDesk.protected");
+    expect(within(box).getByRole("button", { name: /Bo Ek/ })).not.toHaveTextContent("absenceDesk.protected");
+    await user.click(marked);
+    expect(within(box).getByText("absenceDesk.protected")).toBeInTheDocument();
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("says it of the pupil whose report is changed", async () => {
+    listed = [report("1", "Alva", "7B", { pupil: { firstName: "Alva", lastName: "Ek", className: "7B", protectedIdentity: true } })];
+    renderPage();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "absenceDesk.changeFor(Alva Ek)" }));
+    expect(within(await screen.findByRole("dialog")).getByText("absenceDesk.protected")).toBeInTheDocument();
+  });
+
+  it("keeps the focus on save while the report is sent and when it fails, and sends it once", async () => {
+    let fail!: (reason: unknown) => void;
+    const post = vi
+      .spyOn(api, "post")
+      .mockImplementation((path: string) => (path === "/api/v1/search" ? Promise.resolve(HITS as never) : new Promise((_resolve, reject) => (fail = reject))));
+    renderPage();
+    const { user, save } = await findPupil();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(save).toHaveAttribute("aria-disabled", "true"));
+    expect(save).toHaveFocus();
+    await user.keyboard("{Enter}");
+    fail(new ApiError(409, "no", "ABSENCE_ALREADY_REPORTED"));
+    await waitFor(() => expect(save).not.toHaveAttribute("aria-disabled"));
+    expect(save).toHaveFocus();
+    expect(post.mock.calls.filter(([path]) => path === "/api/v1/absence-reports")).toHaveLength(1);
   });
 
   it("offers a read-only profile no button", async () => {
@@ -140,7 +181,7 @@ describe("Frånvaroanmälda", () => {
     expect(within(box).getByRole("status").textContent).toContain("absenceDesk.registeredAbsent(2)");
     expect(within(box).getByRole("searchbox", { name: "absenceDesk.pupil" })).toHaveFocus();
     expect(within(box).getByRole("searchbox", { name: "absenceDesk.pupil" })).toHaveValue("");
-    expect(within(box).getByRole("button", { name: "common.save" })).toBeDisabled();
+    expect(within(box).getByRole("button", { name: "common.save" })).toHaveAttribute("aria-disabled", "true");
   });
 
   it("asks before it writes a day that has passed", async () => {

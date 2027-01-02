@@ -16,11 +16,22 @@ function setup(found: { groups?: unknown[]; rooms?: unknown[]; people?: unknown[
   tx['room']!['findMany']!.mockResolvedValue(found.rooms ?? []);
   // The names' query first, then the addresses': the second finds nobody more unless a test says so.
   tx['user']!['findMany']!.mockResolvedValue([]).mockResolvedValueOnce(found.people ?? []);
+  tx['personProtection']!['findMany']!.mockResolvedValue([]);
   const service = new SearchService(createPrismaMock(tx) as unknown as PrismaService);
   return { tx, service };
 }
 
 describe('Sök', () => {
+  it('says of each hit with a protected identity that it has one, asked of the hits alone', async () => {
+    const { tx, service } = setup({ people: [person('p-1'), person('p-2')] });
+    tx['personProtection']!['findMany']!.mockResolvedValue([{ userId: 'p-2' }]);
+
+    const view = await service.search('alma', testUser());
+
+    expect(view.people.map((hit) => [hit.id, hit.protectedIdentity])).toEqual([['p-1', undefined], ['p-2', true]]);
+    expect(tx['personProtection']!['findMany']).toHaveBeenCalledWith({ where: { schoolId: testUser().schoolId, userId: { in: ['p-1', 'p-2'] } }, select: { userId: true } });
+  });
+
   it('matches every word somewhere: a person by name, address or class, a class and a room by name, in the school and the active year', async () => {
     const { tx, service } = setup({ people: [person('p-1')] });
 

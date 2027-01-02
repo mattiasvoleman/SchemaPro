@@ -21,6 +21,8 @@ export interface SearchedPerson {
   teaches: boolean;
   classId: string | null;
   className: string | null;
+  /** Skyddad identitet, where true: said with the hit, so that whoever reads a name aloud knows first. */
+  protectedIdentity?: true;
 }
 
 export interface SearchView {
@@ -90,6 +92,11 @@ export class SearchService {
         people.push(...(await found({ schoolId, id: { notIn: people.map((person) => person.id) }, AND: round }, left + 1 - people.length)));
       }
       const answered = people.slice(0, left);
+      const marks =
+        answered.length > 0
+          ? await tx.personProtection.findMany({ where: { schoolId, userId: { in: answered.map((person) => person.id) } }, select: { userId: true } })
+          : [];
+      const marked = new Set(marks.map((mark) => mark.userId));
       await recordRead(tx, 'PEOPLE', answered.map((person) => person.id), user.channel);
       return {
         groups: groups.slice(0, SEARCH_PLACES),
@@ -99,6 +106,7 @@ export class SearchService {
           ...person,
           classId: studentGroup && studentGroup.academicYearId === year?.id ? studentGroupId : null,
           className: classLabel(studentGroup, new Date()),
+          ...(marked.has(person.id) ? { protectedIdentity: true as const } : {}),
         })),
         more: groups.length > SEARCH_PLACES || rooms.length > SEARCH_PLACES || people.length > left,
       };
