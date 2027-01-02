@@ -86,7 +86,7 @@ export function DaySection({ studentId, today, timezone, writes }: DaySectionPro
 
   const reportLine = (report: AbsenceReport) =>
     [
-      absenceSpan(report, { fullDay: () => t("wholeDay"), until: (time) => t("lateUntil", { time }), from: (time) => t("leavesFrom", { time }) }),
+      absenceSpan(report, { fullDay: () => t("wholeDay"), until: (time) => t("lateUntil", { time }), onwards: (time) => t("leavesFrom", { time }) }),
       tGuardian(`type${report.type}`).toLocaleLowerCase(locale),
       tDesk(`alreadyBy${report.reporter?.kind ?? "UNKNOWN"}`, { name: report.reporter?.name ?? "" }),
     ].join(", ");
