@@ -21,8 +21,10 @@
  *   ea9  the school takes a day of a granted leave off, and writes nothing else;
  *   ea10 Sök with only: 'PUPILS' finds the pupil behind twenty-five adults of
  *        one surname, and answers and logs no adult;
- *   ea11 the school is told of the siblings of the pupil a call is about, never
- *        one of age or one with a protected identity.
+ *   ea11 the school is told of the siblings of the pupil a call is about, with
+ *        the guardians each shares, never one of age, one with a protected
+ *        identity or one known through such a guardian alone, and Sök with
+ *        only: 'PUPILS' says who is of age.
  *
  * Imported by prisma-adapter-probe.ts, which hands in its `check`.
  */
@@ -322,21 +324,35 @@ export async function ownAbsenceChecks(owner: Client, api: PrismaService, marker
         hidden.id,
         classmate.id,
       ]);
+      // A guardian with a protected identity: young and the sibling share them, and one pupil shares nobody else with young.
+      const secret = await person('GUARDIAN', 'Dold');
+      const throughThem = await person('STUDENT', 'Halvsyskon');
+      await owner.query(`INSERT INTO "PersonProtections" ("userId", "schoolId", source) VALUES ($1, $2, 'MANUAL')`, [secret.id, s]);
+      await owner.query(`INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES ($1, $2, $3), ($1, $2, $4), ($1, $2, $5)`, [
+        s,
+        secret.id,
+        young.id,
+        sibling.id,
+        throughThem.id,
+      ]);
       const office = await officeOf('expedition-syskon');
 
       assert.deepEqual(await reads.siblings({ studentId: young.id }, office), {
-        ofAge: false,
-        siblings: [{ id: sibling.id, firstName: 'Syskon', lastName: 'Probe', className: '9C' }],
+        siblings: [{ id: sibling.id, firstName: 'Syskon', lastName: 'Probe', className: '9C', guardians: ['Förälder Probe'] }],
       });
-      assert.deepEqual(await reads.siblings({ studentId: grown.id }, office), { ofAge: true, siblings: [] });
+      assert.deepEqual(await reads.siblings({ studentId: grown.id }, office), { siblings: [] });
       // young has a protected identity since ea8.
-      assert.deepEqual(await reads.siblings({ studentId: sibling.id }, office), { ofAge: false, siblings: [] });
+      assert.deepEqual(await reads.siblings({ studentId: sibling.id }, office), { siblings: [] });
       const recorded = await owner.query<{ ids: string[] }>(
         `SELECT ARRAY(SELECT x::text FROM unnest("subjectIds") x ORDER BY x) AS ids FROM "PersonalDataAccess"
           WHERE "schoolId" = $1 AND "actorId" = $2 AND kind = 'GUARDIANS'`,
         [s, office.userId],
       );
       assert.deepEqual(recorded.rows.map((row) => row.ids), [[young.id, sibling.id, guardian.id].sort()]);
+      // The day of age is read as the office reads it, through the row policies.
+      const search = new SearchService(api);
+      assert.deepEqual((await search.search('Myndig', office, 'PUPILS')).people.map((hit) => [hit.id, hit.ofAge]), [[grown.id, true]]);
+      assert.deepEqual((await search.search('Syskon Probe', office, 'PUPILS')).people.filter((hit) => hit.id === sibling.id).map((hit) => hit.ofAge), [undefined]);
     });
   } finally {
     await sweepOwnAbsenceSchool(owner, marker);

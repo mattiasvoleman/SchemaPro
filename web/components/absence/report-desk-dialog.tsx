@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
@@ -52,7 +52,7 @@ interface Written {
 
 const nowClock = () => new Date().toTimeString().slice(0, 5);
 
-/** Whether the pupil is of age, and their siblings at the school. Without an answer the box says neither. */
+/** The pupil's siblings at the school, asked once a report is saved. Without an answer the box suggests nobody. */
 const familyOf = (studentId: string) => ({
   queryKey: ["desk-family", studentId],
   queryFn: () => api.get<DeskFamily>(`/api/v1/guardian-links/siblings?studentId=${studentId}`),
@@ -95,6 +95,12 @@ export function ReportDeskDialog({
   const queryClient = useQueryClient();
   const searchRef = useRef<HTMLDivElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
+  // Who had the focus when the box was asked for. Read before the search field takes it (autoFocus), which the dialog's own
+  // bookkeeping does not see past: on close the focus would fall to the page's start.
+  const opener = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (open) opener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+  }, [open]);
 
   const [text, setText] = useState("");
   const [hits, setHits] = useState<SearchedPerson[] | null>(null);
@@ -112,7 +118,6 @@ export function ReportDeskDialog({
   const reported = useRef(new Set<string>());
   // Rises with each new call, so that a late answer about the last one is not shown in this.
   const turn = useRef(0);
-  const family = useQuery({ ...familyOf(chosen?.id ?? ""), enabled: open && chosen !== null });
   // Which opening this is, and whether the box is open: an answer that comes after it was closed is said in a toast and touches nothing in it.
   const opening = useRef(0);
   const isOpen = useRef(open);
@@ -146,6 +151,7 @@ export function ReportDeskDialog({
         name: changing.pupil ? `${changing.pupil.firstName} ${changing.pupil.lastName}` : "—",
         className: changing.pupil?.className ?? null,
         protectedIdentity: changing.pupil?.protectedIdentity === true,
+        ofAge: false,
       });
       setDraft(draftOf(changing, nowClock()));
     } else {
@@ -161,15 +167,21 @@ export function ReportDeskDialog({
 
   const choose = (person: SearchedPerson) => {
     turn.current += 1;
-    setChosen({ id: person.id, name: `${person.firstName} ${person.lastName}`, className: person.className, protectedIdentity: person.protectedIdentity === true });
+    setChosen({
+      id: person.id,
+      name: `${person.firstName} ${person.lastName}`,
+      className: person.className,
+      protectedIdentity: person.protectedIdentity === true,
+      ofAge: person.ofAge === true,
+    });
     setHits(null);
   };
 
   const takeSibling = (sibling: Sibling) => {
-    if (!also) return;
-    turn.current += 1;
-    // The gateway never names a pupil with a protected identity among them.
-    setChosen({ id: sibling.id, name: `${sibling.firstName} ${sibling.lastName}`, className: sibling.className, protectedIdentity: false });
+    // The pupil of a report on its way is not changed under it. The call is the same, so an answer still on its way counts.
+    if (!also || saving) return;
+    // The gateway never names a pupil with a protected identity, or one of age, among them.
+    setChosen({ id: sibling.id, name: `${sibling.firstName} ${sibling.lastName}`, className: sibling.className, protectedIdentity: false, ofAge: false });
     setDraft(also.draft);
     setHits(null);
   };
@@ -278,7 +290,7 @@ export function ReportDeskDialog({
     const show = (found: readonly Sibling[]) => setAlso({ siblings: stillToReport(offered, found, reported.current), draft: next });
     show([]);
     const mine = (turn.current += 1);
-    void queryClient.ensureQueryData(familyOf(studentId)).then(
+    void queryClient.fetchQuery(familyOf(studentId)).then(
       (answer) => {
         if (turn.current === mine) show(answer.siblings);
       },
@@ -297,8 +309,12 @@ export function ReportDeskDialog({
   const blocked = !chosen || saving || searching || wrongTimes !== null;
   const set = (next: Partial<Draft>) => setDraft((current) => ({ ...current, ...next }));
   const several = draft.until > draft.date;
-  const siblings = chosen === null ? (also?.siblings ?? []) : [];
+  const siblings = also?.siblings ?? [];
+  // The one taken is on the form; the others stay a press away.
+  const others = siblings.filter((sibling) => sibling.id !== chosen?.id);
   const nameOf = (sibling: Sibling) => `${sibling.firstName} ${sibling.lastName}`;
+  const lineOf = (sibling: Sibling) =>
+    t("sibling", { name: nameOf(sibling), className: sibling.className ?? t("noClass"), guardians: sibling.guardians.join(", ") });
 
   const last = several ? draft.until : draft.date;
   const already = (earlier.data ?? [])
@@ -321,7 +337,15 @@ export function ReportDeskDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto" onCloseAutoFocus={onCloseAutoFocus}>
+        <DialogContent
+          className="max-h-[90dvh] max-w-lg overflow-y-auto"
+          onCloseAutoFocus={(event) => {
+            onCloseAutoFocus?.(event);
+            if (event.defaultPrevented || !opener.current?.isConnected) return;
+            event.preventDefault();
+            opener.current.focus();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>{changing ? t("changeTitle") : t("report")}</DialogTitle>
             <DialogDescription>{changing ? t("changeBody") : t("reportBody")}</DialogDescription>
@@ -331,14 +355,21 @@ export function ReportDeskDialog({
             {said.map((line) => (
               <p key={line}>{line}</p>
             ))}
-            {siblings.length > 0 ? (
-              <p>{t("sameGuardian", { names: siblings.map((sibling) => `${nameOf(sibling)}, ${sibling.className ?? t("noClass")}`).join("; ") })}</p>
-            ) : null}
+            {siblings.length > 0 ? <p>{t("sameGuardian", { names: siblings.map(lineOf).join("; ") })}</p> : null}
           </div>
-          {siblings.length > 0 ? (
+          {others.length > 0 ? (
             <div className="flex flex-wrap gap-2">
-              {siblings.map((sibling) => (
-                <Button key={sibling.id} type="button" variant="outline" size="sm" onClick={() => takeSibling(sibling)}>
+              {others.map((sibling) => (
+                <Button
+                  key={sibling.id}
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  // A long name breaks the line in a narrow box instead of being cut at its edge.
+                  className="h-auto min-h-8 max-w-full whitespace-normal py-1 text-left aria-disabled:opacity-50"
+                  aria-disabled={saving || undefined}
+                  onClick={() => takeSibling(sibling)}
+                >
                   {t("reportAlso", { name: nameOf(sibling) })}
                 </Button>
               ))}
@@ -389,7 +420,7 @@ export function ReportDeskDialog({
                 <span className="font-medium">{chosen.name}</span>
                 <Badge variant="secondary">{chosen.className ?? t("noClass")}</Badge>
                 {chosen.protectedIdentity ? <Badge variant="warning">{t("protected")}</Badge> : null}
-                {family.data?.ofAge ? <Badge variant="secondary">{t("ofAge")}</Badge> : null}
+                {chosen.ofAge ? <Badge variant="secondary">{t("ofAge")}</Badge> : null}
               </p>
               <div aria-live="polite" className="space-y-1 text-sm">
                 {already.slice(0, ALREADY_NAMED).map((report) => (

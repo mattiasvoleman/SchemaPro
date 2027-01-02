@@ -15585,6 +15585,7 @@
     "byUNKNOWN": "Anmäld av okänd",
     "ofAge": "Myndig",
     "sameGuardian": "Har samma vårdnadshavare: {names}.",
+    "sibling": "{name}, {className} (vårdnadshavare: {guardians})",
     "reportAlso": "Anmäl även {name}"
   }
 }

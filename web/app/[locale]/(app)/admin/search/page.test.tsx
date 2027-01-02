@@ -120,6 +120,14 @@ describe("Sök", () => {
     expect(hrefs("search.people").filter(([label]) => label!.includes("search.report"))).toEqual([]);
   });
 
+  it("offers no report of absence about an adult", async () => {
+    vi.spyOn(api, "post").mockResolvedValue({ groups: [], rooms: [], people: [{ ...ALMA, id: "t-2", role: "TEACHER", classId: null, className: null }], more: false });
+    renderPage();
+    await searchFor("alma");
+    await screen.findByRole("region", { name: "search.people" });
+    expect(hrefs("search.people").filter(([label]) => label!.includes("search.report"))).toEqual([]);
+  });
+
   it("asks with the text in the body and none in the address, and links every hit to where it is read", async () => {
     const post = vi.spyOn(api, "post").mockResolvedValue(view);
     renderPage();

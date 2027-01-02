@@ -30,6 +30,8 @@ export interface DeskPupil {
   name: string;
   className: string | null;
   protectedIdentity: boolean;
+  /** Of age, as the search or the pupil's own page says it. A report that is changed carries no answer. */
+  ofAge: boolean;
 }
 
 export interface Sibling {
@@ -37,11 +39,12 @@ export interface Sibling {
   firstName: string;
   lastName: string;
   className: string | null;
+  /** The guardians it shares with the pupil it was found through. */
+  guardians: string[];
 }
 
-/** What GET /api/v1/guardian-links/siblings answers about that pupil. */
+/** What GET /api/v1/guardian-links/siblings answers about a pupil who has just been reported. */
 export interface DeskFamily {
-  ofAge: boolean;
   siblings: Sibling[];
 }
 

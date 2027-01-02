@@ -93,7 +93,7 @@ export class FamilyController {
     return this.reads.guardianLinks(query, user);
   }
 
-  /** For the school's box for an absence report: whether the pupil is of age, and their siblings here. */
+  /** For the school's box for an absence report, after a save: the pupil's siblings here. */
   @Get('guardian-links/siblings')
   @Roles(Role.SCHOOL_ADMIN)
   siblings(
