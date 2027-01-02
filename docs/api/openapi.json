@@ -27591,6 +27591,71 @@
         }
       }
     },
+    "/api/v1/school-breaks/preview": {
+      "post": {
+        "tags": [
+          "SchoolBreaks"
+        ],
+        "operationId": "SchoolBreaksController_preview",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SchoolId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewSchoolBreaksDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-roles": [
+          "SCHOOL_ADMIN"
+        ],
+        "x-admin-write": {
+          "areas": [
+            "PLANERING",
+            "DRIFT"
+          ]
+        }
+      }
+    },
     "/api/v1/school-breaks/{id}": {
       "delete": {
         "tags": [
@@ -27608,12 +27673,35 @@
             }
           },
           {
+            "name": "fill",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "notify",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "$ref": "#/components/parameters/SchoolId"
           }
         ],
         "responses": {
-          "204": {
-            "description": "No Content"
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
@@ -38301,6 +38389,12 @@
           },
           "dryRun": {
             "type": "boolean"
+          },
+          "fill": {
+            "type": "boolean"
+          },
+          "notify": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -40773,6 +40867,12 @@
             "nullable": true,
             "minimum": 0,
             "maximum": 12
+          },
+          "fill": {
+            "type": "boolean"
+          },
+          "notify": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -44883,6 +44983,34 @@
           "files"
         ]
       },
+      "PreviewSchoolBreaksDto": {
+        "type": "object",
+        "properties": {
+          "academicYearId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "breaks": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "$ref": "#/components/schemas/CalendarBreakDto"
+            }
+          },
+          "removeIds": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "required": [
+          "academicYearId",
+          "breaks"
+        ]
+      },
       "Problem": {
         "type": "object",
         "description": "Felets form: RFC 7807 `application/problem+json`. Det är den enda form gatewayen svarar fel med.",
@@ -47887,6 +48015,12 @@
             "nullable": true,
             "minimum": 0,
             "maximum": 12
+          },
+          "fill": {
+            "type": "boolean"
+          },
+          "notify": {
+            "type": "boolean"
           }
         }
       },

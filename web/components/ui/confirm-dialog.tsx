@@ -22,6 +22,8 @@ interface ConfirmDialogProps {
   confirmLabel?: string;
   destructive?: boolean;
   loading?: boolean;
+  /** Only the confirm button waits: what the question is about is still being read. Cancel stays. */
+  confirmDisabled?: boolean;
   onConfirm: () => void;
   /**
    * Where focus goes once the dialog has closed, when not back to its opener:
@@ -40,6 +42,7 @@ export function ConfirmDialog({
   confirmLabel,
   destructive = true,
   loading = false,
+  confirmDisabled = false,
   onConfirm,
   onCloseAutoFocus,
 }: ConfirmDialogProps) {
@@ -73,7 +76,7 @@ export function ConfirmDialog({
           <Button
             variant={destructive ? "destructive" : "default"}
             onClick={onConfirm}
-            disabled={loading}
+            disabled={loading || confirmDisabled}
           >
             {confirmLabel ?? t("confirm")}
           </Button>

@@ -10,30 +10,31 @@
 // that hole and this is where an administrator fills it in.
 //
 // SAVING A LOV DELETES PUBLISHED LESSONS, AND THIS PAGE SAYS SO OUT LOUD.
-//
 // That is the whole reason the create and update calls are not plain CRUD.
 // Entering a sportlov throws away a week of pupils' calendar lessons; the
-// endpoint answers with how many it took (src/resources/school-breaks.service.ts,
-// removeLessonsInside) and the count is printed in a live region that stays on
-// screen. Three cheaper designs were rejected:
+// endpoint answers with how many it took (src/resources/school-breaks.service.ts)
+// and the count is printed in a live region that stays on screen. Two cheaper
+// designs were rejected:
 //
 //   * a toast alone — sonner dismisses itself after a few seconds, and "42
 //     lektioner togs bort" is not a thing to say once and let scroll away;
 //   * saying nothing and letting the calendar show it — an absent lesson looks
 //     exactly like a lesson nobody ever scheduled, so the deletion would be
-//     discovered by a teacher standing in an empty classroom;
-//   * a confirm step that names the count first — the count cannot be known
-//     before the write, because the same three protection rules (future, still
-//     SCHEDULED, no attendance) are applied inside the transaction. A dialog
-//     guessing at it would be a second opinion, and the wrong one.
+//     discovered by a teacher standing in an empty classroom.
+//
+// BEFORE THE WRITE the page asks the gateway's preview, which walks the save's
+// own road and rolls it back, so what the dialog says is not a second opinion.
+// It is read with the two choices (put the lessons back on days that open; tell
+// those concerned), both on. AFTER it, what is said is the save's own answer,
+// never the preview's.
 //
 // The toast is kept as well, because it is what fires when focus is inside the
 // dialog that just closed; the panel is what is still there afterwards.
 //
-// WHAT AN EDIT CANNOT DO is put lessons back. Narrowing a lov from a week to a
-// day, or from the whole school to åk 9, does not restore what the wider
-// version deleted — they were rows, not a view. The dialog says that before it
-// saves, which is the only place it can be said.
+// WHAT COMES BACK. A lov removed, moved or narrowed opens days, and the save
+// can fill them with what the school has published. What was not the week's own
+// (an extra or moved-in lesson, a vikarie, a lektionslogg) does not come back,
+// and the dialog says so before it saves.
 //
 // CONTRAST, MEASURED. Recomputed from the HSL tokens in app/globals.css rather
 // than copied from a neighbouring page's comment, rounded to 8-bit the way a
@@ -102,7 +103,8 @@ import {
   useSchoolBreakActions,
   useSchoolBreaks,
   useSubjects,
-  type RemovedLesson,
+  type SchoolBreakChange,
+  type SchoolBreakEffects,
 } from "@/lib/queries";
 import {
   creditsInside,
@@ -152,7 +154,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { RemovedLessons } from "@/components/schedule/removed-lessons";
+import { BreakChoices, BreakEffects, worthAsking } from "@/components/schedule/break-effects";
+import { ApiError } from "@/lib/api";
 import { apiErrorText } from "@/lib/api-error-text";
 
 const KINDS: BreakKind[] = ["HOLIDAY", "STAFF_DAY"];
@@ -214,13 +217,14 @@ const EMPTY_FORM: BreakForm = {
 };
 
 /** What the last write did, kept on screen rather than in a toast. */
-interface RemovalNotice {
+interface WriteNotice {
   name: string;
-  removed: number;
-  /** Of those, the ones put on the day by hand: named under the sentence. */
-  oneOffs: readonly RemovedLesson[];
+  /** The save's own answer: the lessons it took, put back and told of. */
+  effects: SchoolBreakEffects;
   /** Set when a whole calendar was saved at once (Skolans kalender): the lov made and moved, and no single name. */
   calendar?: { created: number; updated: number };
+  /** The lov was removed: its name, and what that gave back. */
+  deleted?: boolean;
 }
 
 export default function BreaksPage() {
@@ -251,7 +255,13 @@ export default function BreaksPage() {
   const [editing, setEditing] = useState<SchoolBreak | null>(null);
   const [deleting, setDeleting] = useState<SchoolBreak | null>(null);
   const [form, setForm] = useState<BreakForm>(EMPTY_FORM);
-  const [notice, setNotice] = useState<RemovalNotice | null>(null);
+  const [notice, setNotice] = useState<WriteNotice | null>(null);
+  /** What the form's save would do, read before it is done; null while the form itself is shown. */
+  const [asking, setAsking] = useState<SchoolBreakEffects | null>(null);
+  /** The same for the lov the delete dialog is about, by its id; `effects` null while it is read. */
+  const [removal, setRemoval] = useState<{ id: string; effects: SchoolBreakEffects | null } | null>(null);
+  const [fill, setFill] = useState(true);
+  const [notify, setNotify] = useState(true);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [calendarUsed, setCalendarUsed] = useState(false);
   const [calendarLoad, setCalendarLoad] = useState(0);
@@ -389,13 +399,28 @@ export default function BreaksPage() {
       ? schoolBreak.startDate
       : `${schoolBreak.startDate} – ${schoolBreak.endDate}`;
 
+  /** Both on until somebody turns them off, and only an off is sent. */
+  const choices = () => ({ ...(fill ? {} : { fill: false as const }), ...(notify ? {} : { notify: false as const }) });
+
+  /** The gateway's preview of a change; null from a gateway that has none. */
+  const previewOf = async (change: SchoolBreakChange): Promise<SchoolBreakEffects | null> => {
+    try {
+      return await mutations.preview.mutateAsync(change);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
+    }
+  };
+
   const openCreate = () => {
+    setAsking(null);
     setEditing(null);
     setForm(EMPTY_FORM);
     setDialogOpen(true);
   };
 
   const openEdit = (schoolBreak: SchoolBreak) => {
+    setAsking(null);
     setEditing(schoolBreak);
     setForm({
       name: schoolBreak.name,
@@ -424,15 +449,26 @@ export default function BreaksPage() {
       maxGradeLevel: form.scope === "grades" ? form.maxGradeLevel : null,
     };
     try {
+      if (asking === null) {
+        const effects = await previewOf({ academicYearId: activeYearId, breaks: [editing ? { id: editing.id, ...body } : body] });
+        if (effects && worthAsking(effects)) {
+          setFill(true);
+          setNotify(true);
+          setAsking(effects);
+          return;
+        }
+      }
+      const picked = asking === null ? {} : choices();
       const saved = editing
-        ? await mutations.update.mutateAsync({ id: editing.id, ...body })
-        : await mutations.create.mutateAsync({ academicYearId: activeYearId, ...body });
+        ? await mutations.update.mutateAsync({ id: editing.id, ...body, ...picked })
+        : await mutations.create.mutateAsync({ academicYearId: activeYearId, ...body, ...picked });
       // Read off the ANSWER, not off `body`: the name that goes into the
       // sentence is the one the row now holds, and the count is a fact only the
       // server had.
-      setNotice({ name: saved.name, removed: saved.removedCalendarLessons, oneOffs: saved.removedExtraOrMovedLessons ?? [] });
+      setNotice({ name: saved.name, effects: saved });
       toast.success(editing ? tCommon("updated") : tCommon("created"));
       setDialogOpen(false);
+      setAsking(null);
     } catch (error) {
       // Whatever the API refused, in its own words — the range must fall inside
       // the läsår, and a copy of that rule here would be a second opinion that
@@ -441,14 +477,27 @@ export default function BreaksPage() {
     }
   };
 
+  /** The dialog asks, and reads what removing would do while it is open. */
+  const askDelete = (schoolBreak: SchoolBreak) => {
+    setDeleting(schoolBreak);
+    setFill(true);
+    setNotify(true);
+    setRemoval({ id: schoolBreak.id, effects: null });
+    if (!activeYearId) return;
+    void previewOf({ academicYearId: activeYearId, breaks: [], removeIds: [schoolBreak.id] }).then(
+      // Only for the lov still asked about: another may have been opened since.
+      (effects) => setRemoval((current) => (current?.id === schoolBreak.id ? (effects ? { id: schoolBreak.id, effects } : null) : current)),
+      // Without a preview the question is asked as it was; the removal itself says what it did.
+      () => setRemoval((current) => (current?.id === schoolBreak.id ? null : current)),
+    );
+  };
+
   const confirmDelete = async () => {
     if (!deleting) return;
     try {
-      await mutations.remove.mutateAsync(deleting.id);
-      // Cleared, not replaced: the panel says what a save removed, and removing
-      // the lov does not put those lessons back. Leaving the old sentence up
-      // next to a list the row has just left would read as if it did.
-      setNotice(null);
+      const done = await mutations.remove.mutateAsync({ id: deleting.id, ...(removal?.effects ? choices() : {}) });
+      // Replaced, never left: an old sentence next to a list the row has just left would read as if it were about it.
+      setNotice(done ? { name: deleting.name, effects: done, deleted: true } : null);
       toast.success(tCommon("deleted"));
       setDeleting(null);
     } catch (error) {
@@ -468,7 +517,7 @@ export default function BreaksPage() {
     form.endDate !== "" &&
     form.startDate <= form.endDate;
 
-  const saving = mutations.create.isPending || mutations.update.isPending;
+  const saving = mutations.create.isPending || mutations.update.isPending || (dialogOpen && mutations.preview.isPending);
 
   return (
     <Page>
@@ -541,11 +590,13 @@ export default function BreaksPage() {
         {notice ? (
           <Notice role={null} className="max-w-prose leading-relaxed">
             {notice.calendar
-              ? t("calendar.savedNotice", { ...notice.calendar, removed: notice.removed })
-              : notice.removed > 0
-                ? t("removedLessons", { name: notice.name, count: notice.removed })
-                : t("removedNone", { name: notice.name })}
-            <RemovedLessons lessons={notice.oneOffs} />
+              ? t("calendar.savedNotice", { ...notice.calendar, removed: notice.effects.removedCalendarLessons })
+              : notice.deleted
+                ? t("effects.removedBreak", { name: notice.name })
+                : notice.effects.removedCalendarLessons > 0
+                  ? t("removedLessons", { name: notice.name, count: notice.effects.removedCalendarLessons })
+                  : t("removedNone", { name: notice.name })}
+            <BreakEffects effects={notice.effects} />
           </Notice>
         ) : null}
       </div>
@@ -725,7 +776,7 @@ export default function BreaksPage() {
                       data-writes="PLANERING DRIFT"
                       variant="ghost"
                       size="icon"
-                      onClick={() => setDeleting(schoolBreak)}
+                      onClick={() => askDelete(schoolBreak)}
                       aria-label={t("deleteNamed", { name: schoolBreak.name })}
                     >
                       <Trash2 aria-hidden="true" />
@@ -869,8 +920,7 @@ export default function BreaksPage() {
               onSaved={(result: SchoolCalendarResult) =>
                 setNotice({
                   name: "",
-                  removed: result.removedCalendarLessons,
-                  oneOffs: result.removedExtraOrMovedLessons ?? [],
+                  effects: result,
                   calendar: { created: result.created, updated: result.updated },
                 })
               }
@@ -890,10 +940,20 @@ export default function BreaksPage() {
       />
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent>
+        <DialogContent className="max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{editing ? t("editBreak") : t("addBreak")}</DialogTitle>
+            <DialogTitle>{asking ? t("effects.confirmTitle", { name: form.name.trim() }) : editing ? t("editBreak") : t("addBreak")}</DialogTitle>
           </DialogHeader>
+          {asking ? (
+            <div className="space-y-4">
+              <DialogDescription asChild>
+                <div className="rounded-md bg-muted px-3 py-2 text-sm leading-relaxed text-foreground">
+                  <BreakEffects effects={asking} preview />
+                </div>
+              </DialogDescription>
+              <BreakChoices effects={asking} fill={fill} notify={notify} onFill={setFill} onNotify={setNotify} />
+            </div>
+          ) : (
           <div className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
               <FormField id="break-name" label={tCommon("name")}>
@@ -1010,10 +1070,17 @@ export default function BreaksPage() {
               {t("deletesWarning")}
             </DialogDescription>
           </div>
+          )}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDialogOpen(false)}>
-              {tCommon("cancel")}
-            </Button>
+            {asking ? (
+              <Button variant="outline" onClick={() => setAsking(null)} disabled={saving}>
+                {t("effects.back")}
+              </Button>
+            ) : (
+              <Button variant="outline" onClick={() => setDialogOpen(false)}>
+                {tCommon("cancel")}
+              </Button>
+            )}
             <Button onClick={submit} disabled={!formValid || saving}>
               {saving ? (
                 <>
@@ -1038,8 +1105,26 @@ export default function BreaksPage() {
         description={t("deleteBody")}
         confirmLabel={tCommon("delete")}
         loading={mutations.remove.isPending}
+        // The preview is read first: what the confirm removes and gives back is what the question is about.
+        confirmDisabled={removal !== null && removal.id === deleting?.id && removal.effects === null}
         onConfirm={confirmDelete}
-      />
+      >
+        <div role="status" aria-live="polite" className="text-sm leading-relaxed">
+          {removal !== null && removal.id === deleting?.id ? (
+            removal.effects === null ? (
+              <span className="inline-flex items-center gap-2">
+                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                {t("effects.counting")}
+              </span>
+            ) : (
+              <div className="space-y-3">
+                <BreakEffects effects={removal.effects} preview />
+                <BreakChoices effects={removal.effects} fill={fill} notify={notify} onFill={setFill} onNotify={setNotify} />
+              </div>
+            )
+          ) : null}
+        </div>
+      </ConfirmDialog>
     </Page>
   );
 }

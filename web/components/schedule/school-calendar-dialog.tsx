@@ -95,6 +95,9 @@ export function SchoolCalendarDialog({ open, onOpenChange, year, breaks, onSaved
   const [fileProblem, setFileProblem] = useState<string | null>(null);
   /** A row the admin ticked or unticked; a row not here is ticked, unless it reads as a term date. */
   const [choices, setChoices] = useState<Record<string, boolean>>({});
+  // Both on until turned off, and only an off is sent.
+  const [fill, setFill] = useState(true);
+  const [notify, setNotify] = useState(true);
 
   const entries = useMemo<CalendarEntry[]>(
     () => [...(file?.read.entries ?? []), ...(withProposals ? proposals : []), ...(withHolidays ? holidays : [])],
@@ -134,7 +137,11 @@ export function SchoolCalendarDialog({ open, onOpenChange, year, breaks, onSaved
 
   const save = async () => {
     try {
-      const result = await apply.mutateAsync(calendarBody(year.id, toSave, false));
+      const result = await apply.mutateAsync({
+        ...calendarBody(year.id, toSave, false),
+        ...(fill ? {} : { fill: false as const }),
+        ...(notify ? {} : { notify: false as const }),
+      });
       toast.success(tc("saved", { count: result.created + result.updated }));
       onSaved(result);
       onOpenChange(false);
@@ -171,6 +178,9 @@ export function SchoolCalendarDialog({ open, onOpenChange, year, breaks, onSaved
 
   const savable = toSave.length;
   const lessons = count.data?.removedCalendarLessons;
+  // A moved lov can open days; only those are filled, and only what is taken or put back is told of.
+  const moves = toSave.some((row) => row.status === "CHANGED");
+  const tells = moves || (lessons ?? 0) > 0;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -343,7 +353,29 @@ export function SchoolCalendarDialog({ open, onOpenChange, year, breaks, onSaved
           <Notice role={null} className="leading-relaxed">
             {t("deletesWarning")}
             <RemovedLessons lessons={count.data?.removedExtraOrMovedLessons ?? []} preview />
+            <RemovedLessons lessons={count.data?.removedLoggedLessons ?? []} preview logged />
           </Notice>
+        ) : null}
+
+        {moves || tells ? (
+          <div className="space-y-2">
+            {moves ? (
+              <div className="flex items-start gap-3">
+                <input id="calendar-fill" type="checkbox" className="mt-1 size-4 accent-primary" checked={fill} onChange={(event) => setFill(event.target.checked)} />
+                <label htmlFor="calendar-fill" className="text-sm leading-relaxed">
+                  {tc("fill")}
+                </label>
+              </div>
+            ) : null}
+            {tells ? (
+              <div className="flex items-start gap-3">
+                <input id="calendar-notify" type="checkbox" className="mt-1 size-4 accent-primary" checked={notify} onChange={(event) => setNotify(event.target.checked)} />
+                <label htmlFor="calendar-notify" className="text-sm leading-relaxed">
+                  {tc("notify")}
+                </label>
+              </div>
+            ) : null}
+          </div>
         ) : null}
 
         <DialogFooter>

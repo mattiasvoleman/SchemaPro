@@ -284,6 +284,17 @@ function sentence(entry: NotificationRow, meta: Record<string, unknown>, t: Noti
       });
     case "SCHEDULE_CHANGED": {
       const subject = str("subjectName");
+      // A lov saved, moved or removed: its name, and the days that lost lessons or got them back. The days are the
+      // first and last of them, not every day between.
+      if (meta.change === "LOV") {
+        const period = (from: string, to: string) => {
+          const day = (key: string) => new Date(`${str(key)}T12:00:00`).toLocaleDateString();
+          return str(from) === str(to) ? day(from) : `${day(from)} – ${day(to)}`;
+        };
+        if (!meta.openedFrom) return t("lovClosed", { subject, period: period("closedFrom", "closedTo") });
+        if (!meta.closedFrom) return t("lovOpened", { subject, period: period("openedFrom", "openedTo") });
+        return t("lovChanged", { subject, closed: period("closedFrom", "closedTo"), opened: period("openedFrom", "openedTo") });
+      }
       // One lesson added for its date, or taken away again (G6): never "moved".
       if (meta.change === "ADDED" || meta.change === "REMOVED") {
         return t(meta.change === "ADDED" ? "extraLessonAdded" : "extraLessonRemoved", { subject, when });

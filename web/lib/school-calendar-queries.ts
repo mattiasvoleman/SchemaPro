@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type { RemovedLesson } from "@/lib/queries";
+import type { SchoolBreakChoices, SchoolBreakEffects } from "@/lib/queries";
 import type { calendarBody } from "@/lib/school-calendar";
 
 /**
@@ -19,14 +19,12 @@ export interface SchoolCalendarItemResult {
   removedCalendarLessons: number;
 }
 
-export interface SchoolCalendarResult {
+/** What the save (or the dry run, of which only what is removed) did to the calendar, as for a single lov. */
+export interface SchoolCalendarResult extends SchoolBreakEffects {
   dryRun: boolean;
   created: number;
   updated: number;
   unchanged: number;
-  removedCalendarLessons: number;
-  /** Of those, the ones added by hand or moved there; absent from a gateway that does not say. */
-  removedExtraOrMovedLessons?: RemovedLesson[];
   items: SchoolCalendarItemResult[];
 }
 
@@ -52,7 +50,7 @@ export function useSchoolCalendarCount(body: SchoolCalendarBody, enabled: boolea
 export function useApplySchoolCalendar() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: SchoolCalendarBody) => api.post<SchoolCalendarResult>(PATH, { ...body, dryRun: false }),
+    mutationFn: (body: SchoolCalendarBody & SchoolBreakChoices) => api.post<SchoolCalendarResult>(PATH, { ...body, dryRun: false }),
     onSuccess: () => {
       for (const key of ["schoolBreaks", "calendarLessons", "dayLessons", "teacherLessons"]) {
         void queryClient.invalidateQueries({ queryKey: [key] });

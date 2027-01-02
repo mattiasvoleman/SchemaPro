@@ -506,20 +506,55 @@ export interface SchoolBreakInput {
   maxGradeLevel: number | null;
 }
 
-/** A lesson a lov takes that the week did not have: added by hand, or moved there. The day and the clock are the school's. */
+/**
+ * A lesson a lov takes that taking the lov back will not give again: added by hand or moved there, or with a lektionslogg.
+ * The day and the clock are the school's.
+ */
 export interface RemovedLesson {
   date: string;
   startTime: string;
   subjectName: string;
   groupName: string;
-  kind: "EXTRA" | "MOVED";
+  kind: "EXTRA" | "MOVED" | "LOG";
 }
 
-export interface SchoolBreakWriteResult extends SchoolBreak {
+/**
+ * What a save of a lov did, or (the preview) what it would do. Everything but the count of lessons taken is absent from a
+ * gateway that does not say it.
+ */
+export interface SchoolBreakEffects {
   /** Published, still-scheduled, register-free lessons the break threw away. */
   removedCalendarLessons: number;
-  /** Of those, the ones added by hand or moved there; absent from a gateway that does not say. */
+  /** Of those, the ones added by hand or moved there. */
   removedExtraOrMovedLessons?: RemovedLesson[];
+  removedLoggedLessons?: RemovedLesson[];
+  lessonsWithSubstitute?: number;
+  lessonsWithMovedPupils?: number;
+  questionsClosed?: number;
+  /** Lessons that stay on the days closed. */
+  keptLessons?: { begun: number; cancelled: number; registered: number };
+  /** Lessons put back on days opened, and those laid there as inställda. */
+  restoredLessons?: number;
+  restoredCancelled?: number;
+  notRestored?: Array<{ reason: "BEGUN" | "NOT_PUBLISHED" | "HANDOVER"; from: string; to: string }>;
+  /** How many people the save's notice reaches. */
+  notified?: number;
+  notificationsFailed?: boolean;
+}
+
+export type SchoolBreakWriteResult = SchoolBreak & SchoolBreakEffects;
+
+/** Both default to true on the gateway; sent only when turned off, so an older gateway is never sent them. */
+export interface SchoolBreakChoices {
+  fill?: false;
+  notify?: false;
+}
+
+/** A change as the preview takes it: rows to write (with an id to move one) and lov to remove. */
+export interface SchoolBreakChange {
+  academicYearId: string;
+  breaks: Array<Omit<SchoolBreakInput, "academicYearId"> & { id?: string }>;
+  removeIds?: string[];
 }
 
 export function useSchoolBreakActions() {
@@ -533,20 +568,28 @@ export function useSchoolBreakActions() {
 
   return {
     create: useMutation({
-      mutationFn: (input: SchoolBreakInput) =>
+      mutationFn: (input: SchoolBreakInput & SchoolBreakChoices) =>
         api.post<SchoolBreakWriteResult>("/api/v1/school-breaks", input),
       onSuccess: invalidate,
     }),
     update: useMutation({
       // No academicYearId: moving a lov to another läsår is not an edit, it is
       // a different lov, and the DTO leaves the field out for that reason.
-      mutationFn: ({ id, ...input }: Omit<SchoolBreakInput, "academicYearId"> & { id: string }) =>
+      mutationFn: ({ id, ...input }: Omit<SchoolBreakInput, "academicYearId"> & SchoolBreakChoices & { id: string }) =>
         api.patch<SchoolBreakWriteResult>(`/api/v1/school-breaks/${id}`, input),
       onSuccess: invalidate,
     }),
     remove: useMutation({
-      mutationFn: (id: string) => api.delete(`/api/v1/school-breaks/${id}`),
+      mutationFn: ({ id, fill, notify }: SchoolBreakChoices & { id: string }) => {
+        const query = [fill === false ? "fill=false" : "", notify === false ? "notify=false" : ""].filter(Boolean).join("&");
+        // A gateway older than the fill answers nothing.
+        return api.delete<SchoolBreakEffects | undefined>(`/api/v1/school-breaks/${id}${query ? `?${query}` : ""}`);
+      },
       onSuccess: invalidate,
+    }),
+    /** What a save would do, with nothing written (the gateway rolls it back). */
+    preview: useMutation({
+      mutationFn: (change: SchoolBreakChange) => api.post<SchoolBreakEffects>("/api/v1/school-breaks/preview", change),
     }),
   };
 }

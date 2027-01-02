@@ -393,7 +393,11 @@ export class SchoolBreaksService {
             unchanged: count('UNCHANGED'),
             ...(settled
               ? settled.effects
-              : { removedCalendarLessons: taken.length, removedExtraOrMovedLessons: await listExtraAndMoved(tx, schoolId, taken) }),
+              : {
+                  removedCalendarLessons: taken.length,
+                  removedExtraOrMovedLessons: await listExtraAndMoved(tx, schoolId, taken),
+                  removedLoggedLessons: await listLogged(tx, schoolId, taken),
+                }),
             items,
           },
           notices: settled?.notices ?? [],

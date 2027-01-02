@@ -720,3 +720,17 @@ describe('notificationText', () => {
     expect(say('en', { fromStartsAt: to, change: 'REMOVED' })).toBe('The extra lesson in Matematik (Thu 15 Oct 13:00) will not take place.');
   });
 });
+
+describe('the notice of a lov saved, moved or removed', () => {
+  // A lov's days are calendar dates and are read as such.
+  const lov = { change: 'LOV', subjectName: 'Sportlov', date: '2027-02-22' };
+  const say = (meta: Record<string, unknown>, language: 'sv' | 'en' = 'sv') => notificationText(row('SCHEDULE_CHANGED', meta), translatorFor(language), language);
+
+  it('names the lov and the days that lost lessons, or got them back, or both', () => {
+    expect(say({ ...lov, closedFrom: '2027-02-22', closedTo: '2027-02-26' })).toBe('Sportlov: lektioner 22 feb – 26 feb har tagits bort ur schemat.');
+    expect(say({ ...lov, openedFrom: '2027-02-22', openedTo: '2027-02-22' })).toBe('Sportlov: lektioner 22 feb har lagts tillbaka i schemat.');
+    expect(say({ ...lov, closedFrom: '2027-03-01', closedTo: '2027-03-01', openedFrom: '2027-02-22', openedTo: '2027-02-23' }, 'en')).toBe(
+      'Sportlov: lessons 1 Mar have been removed from the schedule, and lessons 22 Feb – 23 Feb are back.',
+    );
+  });
+});
