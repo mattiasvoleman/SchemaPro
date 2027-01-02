@@ -318,6 +318,12 @@ describe('the notice that the schedule has changed (SCHEDULE_CHANGED)', () => {
     expect(tapTarget(role, 'SCHEDULE_CHANGED', false, 'n1')).toBe(homeOf(role).notifications);
   });
 
+  it('opens the week of a week’s withdrawn vikariepass told as one (D9), and not of one pass', () => {
+    expect(scheduleTarget('TEACHER', 'LESSON_COVER_WITHDRAWN', false, 'n1', true)).toBe('/(app)/schedule?notice=n1');
+    expect(scheduleTarget('TEACHER', 'LESSON_COVER_WITHDRAWN', false, 'n1')).toBeNull();
+    expect(scheduleTarget('GUARDIAN', 'LESSON_COVER_WITHDRAWN', false, 'n1', true)).toBeNull();
+  });
+
   it('opens the week of a week’s substitutes told as one (G5c) from the Notiser tab, and no other substitute notice', () => {
     expect(scheduleTarget('TEACHER', 'LESSON_SUBSTITUTE', false, 'n1', true)).toBe('/(app)/schedule?notice=n1');
     expect(scheduleTarget('SCHOOL_ADMIN', 'LESSON_SUBSTITUTE', true, 'n1', true)).toBe('/(app)/schedule?notice=n1');

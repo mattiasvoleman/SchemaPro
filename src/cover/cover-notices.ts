@@ -71,18 +71,21 @@ export function coverEmail(lesson: NoticeLesson, timezone: string): { subject: s
   };
 }
 
+/** A lesson as a notice told by week lists it. */
+const listed = (lesson: NoticeLesson): Record<string, unknown> => ({
+  subjectName: lesson.subjectName,
+  startsAt: lesson.startsAt.toISOString(),
+  groupName: lesson.groupName,
+  roomName: lesson.roomName,
+});
+
 /** One notice for a week's bookings (G5c): the first lesson's fields, as one booking says them, and every lesson in `lessons`. */
 export function coverWeekMeta(week: WeekOfLessons<NoticeLesson>): Record<string, unknown> {
   return {
     ...coverMeta(week.lessons[0]!),
     lessonCount: week.lessons.length,
     week: week.week,
-    lessons: week.lessons.slice(0, NOTICE_META_LESSONS).map((lesson) => ({
-      subjectName: lesson.subjectName,
-      startsAt: lesson.startsAt.toISOString(),
-      groupName: lesson.groupName,
-      roomName: lesson.roomName,
-    })),
+    lessons: week.lessons.slice(0, NOTICE_META_LESSONS).map(listed),
   };
 }
 
@@ -96,6 +99,25 @@ export function coverWeekEmail(week: WeekOfLessons<NoticeLesson>, timezone: stri
     body:
       `Du är inbokad som vikarie på ${count} lektioner vecka ${week.week}:\n\n${lines.join('\n')}` +
       (week.lessons.some((lesson) => lesson.noted) ? '\n\nDär det står notis till dig har lektionens lärare lämnat en. Du läser den på lektionen i Rastra.' : ''),
+  };
+}
+
+/** One notice for a week's vikariepass that an Ångra took away (D9): the first lesson's fields, as one withdrawal says them, and every lesson in `lessons`. */
+export function withdrawnWeekMeta(week: WeekOfLessons<NoticeLesson>): Record<string, unknown> {
+  return {
+    ...withdrawnMeta(week.lessons[0]!),
+    lessonCount: week.lessons.length,
+    week: week.week,
+    lessons: week.lessons.slice(0, NOTICE_META_LESSONS).map(listed),
+  };
+}
+
+export function withdrawnWeekEmail(week: WeekOfLessons<NoticeLesson>, timezone: string): { subject: string; body: string } {
+  const count = week.lessons.length;
+  const lines = week.lessons.map((lesson) => `${swedishWhen(lesson.startsAt, timezone)} ${lesson.subjectName}, ${lesson.groupName}, ${lesson.roomName}`);
+  return {
+    subject: `Vikariepass avbokade vecka ${week.week}: ${count} lektioner`,
+    body: `${count} av dina vikariepass vecka ${week.week} är avbokade. Du behöver inte komma på dem:\n\n${lines.join('\n')}`,
   };
 }
 
@@ -144,12 +166,15 @@ export async function readNoticeLessons(tx: PrismaClient, lessonIds: readonly st
   );
 }
 
+/** Which notices a person is told of by week: the bookings of a press that puts a vikarie on many lessons (G5c), or both kinds for an Ångra (D9). */
+export type Gathered = ReadonlyArray<PendingNotice['kind']>;
+
 /**
  * Hands over the notices, one per notice (each is one person's own e-mail),
  * to the service or to a list that writes them together (`notifyMany`). The
- * lessons are read once. With `byWeek` (a press that puts a vikarie on many
- * lessons, G5c), a person booked on two or more lessons of a week is told of
- * them in one notice; withdrawals are always one per lesson.
+ * lessons are read once. Of the kinds in `gathered`, a person with two or more
+ * lessons of a week is told of them in one notice per kind; the rest are told
+ * one per lesson.
  */
 export async function sendNotices(
   notifications: NoticeSink,
@@ -159,40 +184,40 @@ export async function sendNotices(
   notices: readonly PendingNotice[],
   /** Told under this key, a notice that is told again writes nobody twice (NotificationsService.notifyUsers). */
   idempotencyKey?: string,
-  byWeek = false,
+  gathered: Gathered = [],
 ): Promise<void> {
   if (notices.length === 0) return;
   const lessons = await readNoticeLessons(
     tx,
     notices.map((notice) => notice.lessonId),
   );
-  // The weeks told as one, by each booking they hold.
-  const weekOfBooking = new Map<string, WeekOfLessons<NoticeLesson>>();
-  if (byWeek) {
-    const booked = notices.flatMap((notice) => {
-      const lesson = notice.kind === 'COVER' ? lessons.get(notice.lessonId) : undefined;
+  // The weeks told as one, by each notice they hold.
+  const weekOfNotice = new Map<string, WeekOfLessons<NoticeLesson>>();
+  for (const kind of gathered) {
+    const told = notices.flatMap((notice) => {
+      const lesson = notice.kind === kind ? lessons.get(notice.lessonId) : undefined;
       return lesson ? [{ userId: notice.userId, lesson }] : [];
     });
-    for (const week of byPersonAndWeek(booked, timezone)) {
-      if (week.lessons.length > 1) for (const lesson of week.lessons) weekOfBooking.set(`${week.userId}:${lesson.id}`, week);
+    for (const week of byPersonAndWeek(told, timezone)) {
+      if (week.lessons.length > 1) for (const lesson of week.lessons) weekOfNotice.set(`${kind}:${week.userId}:${lesson.id}`, week);
     }
   }
   const toldWeeks = new Set<WeekOfLessons<NoticeLesson>>();
   for (const notice of notices) {
     const lesson = lessons.get(notice.lessonId);
     if (!lesson) continue;
-    const week = notice.kind === 'COVER' ? weekOfBooking.get(`${notice.userId}:${notice.lessonId}`) : undefined;
+    const week = weekOfNotice.get(`${notice.kind}:${notice.userId}:${notice.lessonId}`);
     if (week) {
-      // Once, where the first of its bookings comes.
+      // Once, where the first of its notices comes.
       if (toldWeeks.has(week)) continue;
       toldWeeks.add(week);
       await notifications.notifyUsers(tx, {
         schoolId,
         userIds: [notice.userId],
-        type: 'LESSON_SUBSTITUTE',
-        meta: coverWeekMeta(week),
-        email: coverWeekEmail(week, timezone),
-        ...(idempotencyKey === undefined ? {} : { idempotencyKey: `${idempotencyKey}:WEEK:${week.monday}:COVER` }),
+        type: notice.kind === 'COVER' ? 'LESSON_SUBSTITUTE' : 'LESSON_COVER_WITHDRAWN',
+        meta: notice.kind === 'COVER' ? coverWeekMeta(week) : withdrawnWeekMeta(week),
+        email: notice.kind === 'COVER' ? coverWeekEmail(week, timezone) : withdrawnWeekEmail(week, timezone),
+        ...(idempotencyKey === undefined ? {} : { idempotencyKey: `${idempotencyKey}:WEEK:${week.monday}:${notice.kind}` }),
       });
       continue;
     }

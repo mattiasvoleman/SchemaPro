@@ -57,4 +57,16 @@ describe('Ångra on a pass that kept nothing', () => {
     });
     expect(plan.put).toEqual([{ teacherId: 'C', role: 'LEAD' }]);
   });
+
+  it('gives the pass the lesson’s two when the vikarie taken off has left, not only the role the absent teacher had', () => {
+    const plan = planUnkeptUndo({
+      ...left,
+      removed: [{ teacherId: 'A', role: 'LEAD' }, { teacherId: 'B', role: 'SUBSTITUTE' }],
+      now: { teacherId: 'C', coTeacherId: 'D' },
+    });
+    expect(plan.put).toEqual([
+      { teacherId: 'C', role: 'LEAD' },
+      { teacherId: 'D', role: 'ASSISTANT' },
+    ]);
+  });
 });
