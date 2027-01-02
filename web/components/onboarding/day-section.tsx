@@ -61,7 +61,8 @@ export function DaySection({ studentId, today, timezone, writes }: DaySectionPro
 
   const registerPath = `/api/v1/attendance/pupils/${studentId}?date=${date}`;
   const readRegister = async () => (await api.get<{ lessons: PupilDayLesson[] }>(registerPath)).lessons;
-  const register = useQuery({ queryKey: ["pupilDay", studentId, date], queryFn: readRegister, retry: false });
+  // Read again every time the page is drawn anew: the register is opened from here, and its save knows nothing of this key.
+  const register = useQuery({ queryKey: ["pupilDay", studentId, date], queryFn: readRegister, retry: false, refetchOnMount: "always" });
   const week = useFamilySchedule(studentId, date);
   const reports = useQuery({
     queryKey: [...GUARDIAN_KEYS.absenceReports, "day", studentId, date],
