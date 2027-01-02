@@ -82,11 +82,7 @@ export function DaySection({ studentId, today, timezone, writes }: DaySectionPro
   );
   const title = date === today ? t("title") : dayHeading.charAt(0).toLocaleUpperCase(locale) + dayHeading.slice(1);
   const nameOf = (row: DayRow) => t("lesson", { time: row.start, subject: row.subject });
-  const namesOf = (ids: string[]) =>
-    rows
-      .filter((row) => ids.includes(row.lessonId))
-      .map(nameOf)
-      .join(", ");
+  const namesOf = (named: DayRow[]) => named.map(nameOf).join(", ");
 
   const reportLine = (report: AbsenceReport) =>
     [
@@ -98,11 +94,7 @@ export function DaySection({ studentId, today, timezone, writes }: DaySectionPro
   const excuse = async () => {
     const ids = (asked ?? []).map((row) => row.lessonId);
     const named = asked ?? [];
-    const listed = (which: string[]) =>
-      named
-        .filter((row) => which.includes(row.lessonId))
-        .map(nameOf)
-        .join(", ");
+    const listed = (which: string[]) => namesOf(named.filter((row) => which.includes(row.lessonId)));
     setSaving(true);
     try {
       const outcome = await excuseLessons(ids, readRegister, (lesson) =>
@@ -238,7 +230,7 @@ export function DaySection({ studentId, today, timezone, writes }: DaySectionPro
           if (!open) setAsked(null);
         }}
         title={t("excuseTitle")}
-        description={asked ? t("excuseBody", { lessons: namesOf(asked.map((row) => row.lessonId)) }) : undefined}
+        description={asked ? t("excuseBody", { lessons: namesOf(asked) }) : undefined}
         confirmLabel={t("excuse")}
         destructive={false}
         loading={saving}
