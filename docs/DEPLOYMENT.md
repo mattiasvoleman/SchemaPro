@@ -10612,6 +10612,7 @@ Apply the migration before merging: the API of the merge reads the table. The ru
 
 - No fields for allergies, diets, counts or names, and no way to tie a dish to a person.
 - A table with the weekdays as its column headings is not split: the day stands in the first column.
+- A guardian on the web, and a pupil and a guardian in the app, do not see the dishes of a Saturday or Sunday that has nothing else: their week draws no such day.
 
 ### 88.4 Tests
 
