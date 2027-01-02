@@ -1,11 +1,12 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { createPrismaMock, createTxMock, testUser, type PrismaMock, type TxMock } from '../../test/utils/prisma-mock';
+import { withManyNotices } from '../../test/utils/notice-mocks';
 import { recordedReads } from '../../test/utils/recorded-reads';
 import type { PrismaService } from '../database/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { RealtimeService } from '../realtime/realtime.service';
 import { CalendarLessonsService } from '../calendar/calendar-lessons.service';
-import { CoverService, emptyEffects, lessonsOf, merge, NOTICES_BUDGET_MS, NOTICES_IN_THE_DECISION_MAX, piecesOf, type CoverEffects } from './cover.service';
+import { CoverService, emptyEffects, lessonsOf, merge, NOTICE_PIECE_LESSONS, NOTICES_BUDGET_MS, NOTICES_IN_THE_DECISION_MAX, piecesOf, type CoverEffects } from './cover.service';
 import { SUPERVISED_STUDY_NOTE } from './cover-decisions';
 
 /** A call of app.substitute_noted_lessons (src/lesson-log/substitute-noted.ts). */
@@ -43,7 +44,7 @@ describe('CoverService', () => {
       notifyLessonsChanged: jest.fn().mockResolvedValue(undefined),
       notifyCoverBoardChanged: jest.fn(),
     };
-    notifications = { notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue([]), outboxMark: jest.fn().mockReturnValue(0), outboxTruncate: jest.fn(), childrenToName: jest.fn().mockResolvedValue(new Map()) };
+    notifications = withManyNotices({ notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue([]), outboxMark: jest.fn().mockReturnValue(0), outboxTruncate: jest.fn(), childrenToName: jest.fn().mockResolvedValue(new Map()) });
     calendar = new CalendarLessonsService(
       prisma as unknown as PrismaService,
       realtime as unknown as RealtimeService,
@@ -106,8 +107,10 @@ describe('CoverService', () => {
     tx.user.findUnique.mockResolvedValue({ id: S, role: 'TEACHER', isActive: true });
     tx.calendarLesson.findFirst.mockResolvedValue(null);
     tx.calendarLesson.update.mockResolvedValue({ id: LESSON, status: 'SCHEDULED', note: null });
-    // What the notices after the commit read of the lesson.
-    tx.calendarLesson.findMany.mockResolvedValue([{ id: LESSON, startsAt: START, studentGroupId: 'grp', roomId: null, subjectId: 'subj' }]);
+    // What the notices read of the lessons.
+    tx.calendarLesson.findMany.mockImplementation(({ where }: { where?: { id?: { in?: string[] } } }) =>
+      Promise.resolve((where?.id?.in ?? [LESSON]).map((id) => lessonRow({ ...lesson, id }))),
+    );
   };
 
   const codeOf = async (promise: Promise<unknown>) => {
@@ -117,14 +120,16 @@ describe('CoverService', () => {
 
   describe('the notices of a decision', () => {
     it('tells somebody who comes onto a released pass that it goes ahead, but not when they are the one deciding', async () => {
-      const arrive = jest.spyOn(calendar, 'notifyLessonTeacher').mockResolvedValue(undefined as never);
       tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
+      tx.calendarLesson.findMany.mockResolvedValue([lessonRow()]);
       const admin = testUser({ schoolId: SCHOOL, userId: A });
       const effects = { lessonIds: [], dates: [], notices: [{ kind: 'ARRIVING', userId: A, lessonId: LESSON }, { kind: 'ARRIVING', userId: S, lessonId: LESSON }], classNotices: [] };
 
       await (cover as unknown as { tellIn: (...args: unknown[]) => Promise<void> }).tellIn(tx, admin, effects, 'key', false);
 
-      expect(arrive.mock.calls.map((call) => call[2])).toEqual([S]);
+      expect(notifications.notifyUsers.mock.calls.map(([, notice]) => [notice.type, notice.userIds, notice.idempotencyKey])).toEqual([
+        ['LESSON_REINSTATED', [S], `key:${LESSON}:${S}:ARRIVING`],
+      ]);
     });
   });
 
@@ -324,6 +329,16 @@ describe('CoverService', () => {
       expect(cancelled.email.body).not.toMatch(/Anledning/);
       // Swedish, on the school's clock.
       expect(cancelled.email.subject).toBe('Inställd lektion: Matematik ons 14 okt 10:00');
+    });
+
+    it('tells a pupil who was moved onto the lesson for the day that it is cancelled, though the cancellation has taken their move with it', async () => {
+      world();
+      // Named on the lesson as the decision reads it; not as the notices read it afterwards.
+      tx.calendarLesson.findUnique.mockResolvedValue(lessonRow({ participants: [{ studentId: 'moved' }] }));
+
+      await cover.decide(LESSON, { absenceId: ABSENCE, kind: 'CANCELLED', expected: 'OPEN' }, testUser());
+
+      expect(notifications.recipientsForLessons).toHaveBeenCalledWith(tx, [expect.objectContaining({ participantIds: ['moved'] })]);
     });
 
     it('SUPERVISED_STUDY removes the absent row, writes the constant note and keeps the old one', async () => {
@@ -816,13 +831,37 @@ describe('CoverService', () => {
   });
 
   describe('bulk', () => {
+    it.each([
+      ['the lesson they were moved from first', [LESSON, LESSON_B], false],
+      ['the lesson they were moved to first', [LESSON_B, LESSON], true],
+    ])('tells a pupil moved for the day of the lesson they were moved to as deciding one at a time does: %s', async (_order, ids, named) => {
+      world();
+      tx.calendarLesson.updateMany.mockImplementation(({ where }: { where: { id: { in: string[] } } }) => Promise.resolve({ count: where.id.in.length }));
+      tx.teacherAbsence.findMany.mockImplementation(({ where }: { where?: { id?: unknown } }) =>
+        Promise.resolve(
+          where?.id ? [{ id: ABSENCE, userId: A, startsAt: new Date('2026-10-13T22:00:00.000Z'), endsAt: new Date('2026-10-14T22:00:00.000Z'), status: 'ACTIVE' }] : [],
+        ),
+      );
+      // The decisions read the move's row on the second lesson; the notices, after the cancellations, read it gone.
+      tx.calendarLesson.findMany.mockResolvedValueOnce([lessonRow(), lessonRow({ id: LESSON_B, participants: [{ studentId: 'moved' }] })]);
+      tx.lessonPupilMove.findMany.mockResolvedValue([{ studentId: 'moved', fromLessonId: LESSON, toLessonId: LESSON_B }]);
+
+      await cover.bulk({ action: 'CANCELLED', items: ids.map((lessonId) => ({ lessonId, absenceId: ABSENCE, expected: 'OPEN' as const })) }, testUser());
+
+      const told = notifications.recipientsForLessons.mock.calls.flatMap(([, lessons]) => (lessons as Array<{ participantIds?: string[] }>).flatMap((lesson) => lesson.participantIds ?? []));
+      expect(told).toEqual(named ? ['moved'] : []);
+    });
+
     it('is all or nothing: the second item’s refusal names its lesson, and nobody is told anything', async () => {
       world();
-      tx.calendarLesson.findUnique.mockImplementation(({ where }: { where: { id: string } }) =>
+      // The second lesson is over. A bulk reads its lessons and its absences as sets.
+      tx.calendarLesson.findMany.mockResolvedValue([
+        lessonRow(),
+        lessonRow({ id: LESSON_B, startsAt: new Date('2026-10-14T04:00:00.000Z'), endsAt: new Date('2026-10-14T05:00:00.000Z') }),
+      ]);
+      tx.teacherAbsence.findMany.mockImplementation(({ where }: { where?: { id?: unknown } }) =>
         Promise.resolve(
-          where.id === LESSON
-            ? lessonRow()
-            : lessonRow({ id: LESSON_B, startsAt: new Date('2026-10-14T04:00:00.000Z'), endsAt: new Date('2026-10-14T05:00:00.000Z') }),
+          where?.id ? [{ id: ABSENCE, userId: A, startsAt: new Date('2026-10-13T22:00:00.000Z'), endsAt: new Date('2026-10-14T22:00:00.000Z'), status: 'ACTIVE' }] : [],
         ),
       );
       const error = await cover
@@ -1305,7 +1344,18 @@ describe('CoverService', () => {
       expect(piecesOf(emptyEffects())).toEqual([]);
     });
 
-    it('writes the notices of 30 lessons in the decision\'s own transaction and of 31 after the commit, in pieces of their own with the answer\'s report', async () => {
+    it('keeps a press whose notices are told by week (G5c) in one piece, whatever its size, or a person would be told of one week twice', () => {
+      const pieces = piecesOf({ ...effectsOf(60), byWeek: true });
+      expect(pieces).toHaveLength(1);
+      expect(pieces[0]!.lessonIds).toHaveLength(60);
+      expect(pieces[0]!.byWeek).toBe(true);
+      expect(piecesOf({ ...emptyEffects(), byWeek: true })).toEqual([]);
+      // A lesson two absent teachers shared is decided twice and said once: `unnotified` is counted by the web.
+      const twice = { ...effectsOf(2), byWeek: true };
+      expect(piecesOf({ ...twice, lessonIds: [...twice.lessonIds, ...twice.lessonIds] })[0]!.lessonIds).toEqual(twice.lessonIds);
+    });
+
+    it('writes the notices of as many lessons as one write decides in its own transaction, and of one more after the commit, in pieces of their own with the answer\'s report', async () => {
       world();
       const many = (count: number) => ({ ...effectsOf(count), notices: [], closedRequests: [] });
       const within = many(NOTICES_IN_THE_DECISION_MAX);
@@ -1319,8 +1369,8 @@ describe('CoverService', () => {
       expect(notifications.notifyUsers).not.toHaveBeenCalled();
       prisma.withRls.mockClear();
       await expect(cover.afterCommit(testUser(), beyond)).resolves.toEqual({ unnotified: [] });
-      // 31 lessons: a piece of 25 and a piece of 6, each in a transaction of its own.
-      expect(prisma.withRls).toHaveBeenCalledTimes(2);
+      // One more than the most: pieces of NOTICE_PIECE_LESSONS, each in a transaction of its own.
+      expect(prisma.withRls).toHaveBeenCalledTimes(Math.ceil((NOTICES_IN_THE_DECISION_MAX + 1) / NOTICE_PIECE_LESSONS));
     });
   });
 

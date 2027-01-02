@@ -10301,7 +10301,7 @@ Migration `20270427090000_eleven_laser_sin_narvaro_genom_en_funktion`.
 
 ### 77.1 The rule
 
-`app.pupil_own_attendance()` answers a signed-in, active pupil their own latest 200 marks, the latest saved first, each with the lesson's day, start, end and subject, also for a class or a teaching group they have left, and nothing else of the mark. It takes no argument and is the API role's to execute. `GET /api/v1/attendance/mine` reads it, and its answer has the shape of the section on the pupil's own pages. The pupil's arm on `AttendanceRecords` (`attendance_student_select`) is the API role's: no arm reads the table for PostgREST's role.
+`app.pupil_own_attendance()` answers a signed-in, active pupil their own latest 200 marks, the latest saved first, each with the lesson's day, start, end and subject, also for a class or a teaching group they have left, and nothing else of the mark. It takes no argument and is the API role's to execute. `GET /api/v1/attendance/mine` reads it, and its answer has the shape of the section on the pupil's own pages. No arm reads the table for PostgREST's role, and since `20270429090000_elevens_radarm_pa_narvaron_tas_bort` none reads it for a pupil in any role: the arm `attendance_student_select`, which no code read any longer, is dropped.
 
 ### 77.2 Order
 
@@ -10309,9 +10309,19 @@ Apply the migration before merging, and only once the release of *The pupil's ow
 
 The migration waits at most 30 s for `AttendanceRecords` without queueing for it; teachers write there, and an autovacuum can hold it past that, so run it in a quiet moment. It is one transaction: if it gives up nothing is changed (`prisma migrate resolve --rolled-back 20270427090000_eleven_laser_sin_narvaro_genom_en_funktion`, then deploy again).
 
+`20270429090000_elevens_radarm_pa_narvaron_tas_bort` drops the arm. Apply it once the API that reads the function has been live for a day, before or after merging: no code reads through the arm. It waits for the table in the same way, and gives up in the same way.
+
 ### 77.3 Rollback
 
-The migration stays. Revert the code of the merge (`student-attendance.service.ts`, its spec and e2e spec, and `probe-elevens-narvaro.ts`), not the migration or the sections of `rls-policies.sql`: the API reads the table through the pupil's arm again, which the API's role has, and the function stays unused. No SQL is needed. If the pupil's pages are reverted to reading the database directly as well, the arm must go back to PostgREST's role in a new migration (`ALTER POLICY "attendance_student_select" ON "AttendanceRecords" TO "authenticated";`).
+The migrations stay. The code before the function (`student-attendance.service.ts`, its spec and e2e spec, and `probe-elevens-narvaro.ts`) reads the table through the pupil's arm. Since `20270429090000` the arm is gone, so a revert to that code needs it back first, in a new migration:
+
+```sql
+SET lock_timeout = '5s';
+CREATE POLICY "attendance_student_select" ON "AttendanceRecords" FOR SELECT TO "app_authenticated"
+  USING ("studentId" = (select app.current_user_id()));
+```
+
+`CREATE POLICY` queues for the whole table, and while it waits every read and write of `AttendanceRecords` waits behind it: the first line gives up after 5 s instead, and changes nothing (`prisma migrate resolve --rolled-back` of the new migration, then deploy again). Without the arm every pupil's attendance page is empty. Sections 127 and 690 of `rls-policies.sql` hold that the arm is gone and go back with it. If the pupil's pages are reverted to reading the database directly as well, the arm is created `TO "authenticated"` instead, and section 126's list of own-row arms gets it back.
 
 ### 77.4 Tests
 
@@ -10618,3 +10628,28 @@ Apply the migration before merging: the API of the merge reads the table. The ru
 ### 88.4 Tests
 
 `src/school-menu/school-menu.spec.ts`, `test/school-menu.e2e-spec.ts`, `web/lib/school-menu-paste.test.ts`, `web/lib/school-menu.contract.test.ts`, the card's test beside it (`menu-card.test.tsx`), `web/components/guardian/child-schedule.test.tsx` and, in the app, `mobile/src/services/schoolMenu.test.ts` and the menu's tests in `FamilyWeek.test.tsx` and `ScheduleScreen.test.tsx`. On a real database: section 780 of `scripts/test/rls-owner-checks.sql` (who reads and who writes, the stamp, the rule for a text, PostgREST's roles), with the profile matrix in section 116 of `rls-policies.sql`.
+
+## 90. A week says when a lesson has a new room
+
+Migration `20270512090000_en_lektion_minns_sin_sal_fore_ett_byte_for_dagen`.
+
+### 90.1 The rule
+
+A lesson whose room somebody changed for its day says *Ny sal* in the week of the pupil, the guardian and the teacher, on the web, in the app and on the printed week. A room changed in the grundschema is the lesson's new ordinary room and is not marked. A cancelled lesson, and one without a room, is not marked.
+
+- **Where it is kept.** `CalendarLessons.roomChangedFromId`: the room the lesson stood in before the first change. A change back to that room empties it. Nothing is filled in for changes made before the migration.
+- **Who writes it.** A change of room (*Byt sal*, also the klasslärare's) and a move for the day set it. A write from the grundschema empties it on a lesson it puts in the lesson's ordinary room, and on a lesson it finds there as the ordinary room changes: a Direkt edit, a publication (also of a lesson removed and made again) and a restored version, and a cancelled lesson taken to the grundschema's new place. The exam planner's clearing of rooms empties it too. `src/calendar/room-writers.inventory.spec.ts` names every writer of the table and what it does to the column; a new one fails the spec until it is named there.
+- **What it is compared with.** A change for the day is compared with the room before the first change, not with the grundschema's. A lesson taken from a room of its own into the ordinary room with *Byt sal* or a move still says *Ny sal*, and so does a reinstated lesson whose room the grundschema took while it was cancelled. A lesson without a room in the grundschema counts the first room given for a day as the one before.
+- **What the family is told.** The week's answer has `newRoom`, and no room id. A change of room for the day sends a notice; its mail says *Ändrad sal*, also when the lesson goes back to its room. A note written on a lesson whose room stays sends none.
+
+### 90.2 Order
+
+Apply the migration before merging. It takes `CalendarLessons` and `Rooms` together or not at all, gives up after 30 s with nothing changed (then run `prisma migrate resolve --rolled-back` with the migration's name, and `migrate deploy` again), and adds one column, one key and one index. The API of the release before does not see the column.
+
+### 90.3 Rollback
+
+The migration stays. Revert the code of the merge; the column is then neither written nor read.
+
+### 90.4 Tests
+
+`src/calendar/room-writers.inventory.spec.ts` and the marks' specs in web and app. On a real database: section 800 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-ny-sal.ts`.

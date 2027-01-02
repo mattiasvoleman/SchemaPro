@@ -31,9 +31,16 @@
  *          rows that had nothing on them puts their teachers back;
  *   (fd-i) Vikarie till markerade at the cap: the statements of sixty rows over a week beside those of thirty-five;
  *   (fd-j) Fördela veckan (G5b): random weeks; the week's proposal and its apply give the rows that Fördela dagen gives when it is proposed and written one day at a
- *          time, Monday to Friday, and the same rows are left without anybody, for the same reason;
+ *          time, Monday to Friday, and the same rows are left without anybody, for the same reason; the förtur for who has the group's other lessons (G5d) is among
+ *          what is carried, and the count on a week's row is what the calendar shows once every row is written. One thing a day alone does not do, the week's
+ *          counting ahead of the rows still to come, is switched off for that comparison; with it on, each week is proposed and written on a copy of its own;
  *   (fd-k) Fördela veckan: a day with a ticked row that moved after the proposal refuses the whole week, naming it, and nothing is written;
  *   (fd-l) Fördela veckan at the cap, as many rows over five days as a week's apply takes: the statements and the time of the proposal and of the write, with its locks;
+ *   (fd-m) Inställt and Självstudier in bulk (G5e): random days, with passes that are released and pupils moved for the day; the bulk answers, writes and tells as the board's
+ *          decision made one row at a time, and so does the Ångra of the same rows afterwards;
+ *   (fd-n) the statements of that bulk at fifty and at two hundred lessons;
+ *   (fd-o) a refusal far into a long list names the same lesson, and nothing is written;
+ *   (fd-p) Självstudier in bulk releasing passes: who comes back is not told that the cover is withdrawn, who leaves is, who is taken off is not put back; a stale press on a covered pass is refused;
  *   (fd-g) the real users.remove (its per-person lock first) and a real withdrawal against Ångra, Flera på en gång, the day's apply with a vikarie who is away part of the day, an
  *          assignment, a colleague's yes and a decision that puts in the co-teacher a withdrawal puts back, in both orders: no deadlock and no untranslated error (the reviews of #743;
  *          on #743's first head three of them were 40P01).
@@ -57,6 +64,7 @@ import { CoverRequestsService } from '../../src/cover/cover-requests.service';
 import { UsersService } from '../../src/users/users.service';
 import { enterPublication } from '../../src/publication/publish-mode';
 import { NotificationsService } from '../../src/notifications/notifications.service';
+import { weekOf } from '../../src/common/notice-weeks';
 import { CoverSubstituteService, warningsFingerprint } from '../../src/cover/cover-substitute.service';
 
 const DAY = '2096-11-05'; // a Monday
@@ -222,9 +230,16 @@ async function main(): Promise<void> {
       return value.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (id) => (known.has(id) ? id : 'NEW'));
     }
     if (Array.isArray(value)) return value.map((v) => settle(v, known));
-    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, settle(v, known)]));
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, settle(v, known)]));
     return value;
   };
+  /** A week told as one (G5c) read back lesson by lesson, so that what each person learns is compared, however many notices said it. */
+  const perLesson = (rows: Array<Record<string, unknown>>) =>
+    rows.flatMap((row) => {
+      const meta = row['meta'] as { cover?: boolean; lessons?: Array<Record<string, unknown>> };
+      if (!meta.lessons) return [row];
+      return meta.lessons.map((lesson) => ({ ...row, meta: { ...(meta.cover ? { cover: true } : {}), ...lesson } }));
+    });
   /** The order the decisions of each lesson were made in, which Ångra follows (ties as they are). */
   const decisionOrder = (rows: Array<Record<string, unknown>>) => {
     const byLesson = new Map<string, Array<Record<string, unknown>>>();
@@ -241,7 +256,8 @@ async function main(): Promise<void> {
     for (const rows of before.values()) strings(rows, known);
     const canon = (rows: Array<Record<string, unknown>>) => rows.map((row) => JSON.stringify(settle(row, known))).sort();
     for (const table of before.keys()) {
-      assert.deepEqual(canon(branch.get(table)!), canon(facit.get(table)!), `table ${table}`);
+      const read = table === 'Notifications' ? perLesson : (rows: Array<Record<string, unknown>>) => rows;
+      assert.deepEqual(canon(read(branch.get(table)!)), canon(read(facit.get(table)!)), `table ${table}`);
     }
     assert.deepEqual(decisionOrder(branch.get('TeacherAbsenceCovers')!), decisionOrder(facit.get('TeacherAbsenceCovers')!), 'the order of the decisions');
   }
@@ -613,21 +629,26 @@ async function main(): Promise<void> {
     }) as typeof on.cover.tellWithin;
     let sent = 0;
     let inDecision: number | null = null;
+    // Of the decision's statements, those that write its notices: from their savepoint to its release (cover.service.ts tellWithin).
+    let from: number | null = null;
+    let notices = 0;
     const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
     const query = prototype.query;
     prototype.query = function (this: Client, ...args: unknown[]) {
       const text = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string }).text;
       sent += 1;
+      if (inDecision === null && /^SAVEPOINT cover_notices/.test(String(text))) from = sent;
+      if (inDecision === null && from !== null && /^RELEASE SAVEPOINT cover_notices/.test(String(text))) notices = sent - from + 1;
       if (inDecision === null && /^COMMIT/i.test(String(text))) inDecision = sent;
       return query.apply(this, args);
     };
     try {
       const answer = await on.suggestions.apply(DAY, { basis, items } as never, user);
-      return { outcome: { answer }, effects, sent, inDecision };
+      return { outcome: { answer }, effects, sent, inDecision, notices };
     } catch (error) {
       const refusal = error as { getStatus?: () => number; getResponse?: () => unknown; message: string };
       if (!refusal.getStatus) throw error;
-      return { outcome: { status: refusal.getStatus(), body: refusal.getResponse!() }, effects: null, sent, inDecision };
+      return { outcome: { status: refusal.getStatus(), body: refusal.getResponse!() }, effects: null, sent, inDecision, notices };
     } finally {
       prototype.query = query;
       on.cover.tellWithin = tell as typeof on.cover.tellWithin;
@@ -713,7 +734,7 @@ async function main(): Promise<void> {
   // ---- Vikarie till markerade ----------------------------------------------
 
   const WEEK = [DAY, '2096-11-06', '2096-11-07', '2096-11-08', '2096-11-09'];
-  const marked = { weeks: 0, worlds: 0, rows: 0, written: 0, applied: 0, multiDate: 0, warnings: 0, undone: 0, dropped: 0, refused: new Map<string, number>() };
+  const marked = { weeks: 0, worlds: 0, rows: 0, written: 0, applied: 0, multiDate: 0, warnings: 0, undone: 0, dropped: 0, gathered: 0, refused: new Map<string, number>() };
 
   /** The statements of the first transaction a call commits (the write's), with its answer. */
   async function counted<T>(call: () => Promise<T>): Promise<{ sent: number; answer: T }> {
@@ -867,8 +888,20 @@ async function main(): Promise<void> {
       const facitAfter = await snapshot('probe_fd_a', w.S);
       // Taken here: the tables compared below are emptied of what is compared apart.
       const teachersBefore = [...(before.get('CalendarLessonTeachers') ?? [])];
-      const told = (rows_: Array<Record<string, unknown>>) => rows_.map((row) => JSON.stringify([row['userId'], row['type'], row['meta']])).sort();
+      const told = (rows_: Array<Record<string, unknown>>) =>
+        perLesson(rows_).map((row) => JSON.stringify([row['userId'], row['type'], Object.entries(row['meta'] as object).sort(([a], [b]) => a.localeCompare(b))])).sort();
       assert.deepEqual(told(branchAfter.get('Notifications') ?? []), told(facitAfter.get('Notifications') ?? []), `the notices (seed ${seed})`);
+      // The write tells each person once for a week's substitute lessons (G5c), the vikarie's own bookings apart from what the others are told.
+      const earlier = new Set((before.get('Notifications') ?? []).map((row) => row['id']));
+      const weeks = new Set<string>();
+      for (const row of branchAfter.get('Notifications') ?? []) {
+        if (row['type'] !== 'LESSON_SUBSTITUTE' || earlier.has(row['id'])) continue;
+        const meta = row['meta'] as { startsAt: string; cover?: boolean; lessons?: unknown[] };
+        const week = `${String(row['userId'])} ${meta.cover === true} ${weekOf(new Date(meta.startsAt), TZ).monday}`;
+        assert.ok(!weeks.has(week), `one notice for each person and week (seed ${seed})`);
+        weeks.add(week);
+        if (meta.lessons) marked.gathered += 1;
+      }
       for (const tables of [before, facitAfter, branchAfter]) {
         tables.delete('Notifications');
         tables.delete('PersonalDataAccess');
@@ -1012,12 +1045,43 @@ async function main(): Promise<void> {
     };
   }
 
-  async function sameAsByDay(seed: number, seen: { worlds: number; rows: number; unassigned: number; carried: number; away: number }): Promise<void> {
+  /** For each row, how many of the week's other lessons of its group the vikarie stands on, as the calendar has them, not counting one they are away from. */
+  async function groupLessonsIn(database: string, school: string, rows: ReadonlyArray<{ lessonId: string; userId: string }>): Promise<number[]> {
+    const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, database)) });
+    try {
+      const lessons = await owner.calendarLesson.findMany({
+        where: { schoolId: school, date: { gte: new Date(`${WEEK[0]}T00:00:00.000Z`), lte: new Date(`${WEEK[4]}T00:00:00.000Z`) } },
+        select: { id: true, studentGroupId: true, status: true, startsAt: true, endsAt: true, teachers: { where: { role: 'SUBSTITUTE' }, select: { teacherId: true } } },
+      });
+      const absences = await owner.teacherAbsence.findMany({ where: { schoolId: school, status: 'ACTIVE' } });
+      const groupOf = new Map(lessons.map((lesson) => [lesson.id, lesson.studentGroupId]));
+      return rows.map(
+        ({ lessonId, userId }) =>
+          lessons.filter(
+            (lesson) =>
+              lesson.id !== lessonId &&
+              lesson.studentGroupId === groupOf.get(lessonId) &&
+              lesson.status !== 'CANCELLED' &&
+              lesson.teachers.some((teacher) => teacher.teacherId === userId) &&
+              !absences.some((absence) => absence.userId === userId && absence.startsAt < lesson.endsAt && absence.endsAt > lesson.startsAt),
+          ).length,
+      );
+    } finally {
+      await owner.$disconnect();
+    }
+  }
+
+  async function sameAsByDay(
+    seed: number,
+    seen: { worlds: number; rows: number; unassigned: number; carried: number; away: number; kept: number; keptFromBefore: number; moved: number },
+  ): Promise<void> {
     await clone('probe_fd_w', TEMPLATE);
     const w = await weekWorld('probe_fd_w', seed);
     await clone('probe_fd_a', 'probe_fd_w');
     await clone('probe_fd_b', 'probe_fd_w');
+    await clone('probe_fd_c', 'probe_fd_w');
     const byWeek = await services('probe_fd_a', 'branch');
+    const countingAhead = await services('probe_fd_c', 'branch');
     const byDay = await services('probe_fd_b', 'branch');
     const untouched = await services('probe_fd_w', 'branch');
     try {
@@ -1025,15 +1089,23 @@ async function main(): Promise<void> {
       // run's: what the totals are asked for must not hang on which two they are.
       const left = w.teachers.filter((t) => !w.absences.has(t)).slice(0, 2);
       const excluded = (seed - SEED) % 3 === 0 ? w.teachers.filter((t) => !left.includes(t)) : [];
+      // The week as it is proposed, counting ahead: every row of it is one that can be written.
+      const ahead = await countingAhead.suggestions.weekProposal(DAY, excluded, w.admin);
+      // The week without that, which a day proposed alone does not have: what is left is what the days before carry.
+      (byWeek.suggestions as unknown as { rowsAfter: () => undefined }).rowsAfter = () => undefined;
       const week = await byWeek.suggestions.weekProposal(DAY, excluded, w.admin);
       assert.deepEqual(week.asked, []);
       const row = (x: { lessonId: string; absenceId: string }) => `${x.lessonId} ${x.absenceId}`;
+      // The count apart: a day proposed alone does not know the later days' picks, so the week's count is held to the calendar below.
+      const reasonsOf = (x: { reasons: ReadonlyArray<{ code: string }> }) => x.reasons.map((reason) => reason.code).filter((code) => code !== 'HAS_GROUP_LESSONS').join();
+      const count = (x: { reasons: ReadonlyArray<{ code: string; params: Record<string, unknown> }> }) =>
+        Number(x.reasons.find((reason) => reason.code === 'HAS_GROUP_LESSONS')?.params['count'] ?? 0);
       for (const day of WEEK) {
         const alone = await byDay.suggestions.proposal(day, excluded, w.admin);
         const wanted = (x: { date: string }) => x.date === day;
         assert.deepEqual(
-          week.items.filter(wanted).map((x) => `${row(x)} ${x.userId} ${x.score} ${x.reasons.map((reason) => reason.code).join()}`).sort(),
-          alone.items.map((x) => `${row(x)} ${x.userId} ${x.score} ${x.reasons.map((reason) => reason.code).join()}`).sort(),
+          week.items.filter(wanted).map((x) => `${row(x)} ${x.userId} ${x.score} ${reasonsOf(x)}`).sort(),
+          alone.items.map((x) => `${row(x)} ${x.userId} ${x.score} ${reasonsOf(x)}`).sort(),
           `the rows of ${day} (seed ${seed})`,
         );
         assert.deepEqual(
@@ -1045,20 +1117,32 @@ async function main(): Promise<void> {
         const before = await untouched.suggestions.proposal(day, excluded, w.admin);
         seen.carried += alone.items.filter((x) => before.items.find((y) => row(y) === row(x))?.userId !== x.userId).length;
         seen.away += alone.items.filter((x) => w.absences.has(x.userId)).length;
+        // Förtur: the rows whose vikarie has the group's other lessons, and those of them where that is from another day (the same day proposed on the untouched
+        // week has no förtur there, or a smaller count).
+        seen.kept += alone.items.filter((x) => count(x) > 0).length;
+        seen.keptFromBefore += alone.items.filter((x) => count(x) > Math.max(0, ...before.items.filter((y) => row(y) === row(x) && y.userId === x.userId).map(count))).length;
         if (alone.items.length > 0) {
           const items = alone.items.map(({ lessonId, absenceId, userId }) => ({ lessonId, absenceId, userId }));
           assert.equal((await byDay.suggestions.apply(day, { basis: alone.basis, items }, w.admin)).applied, items.length);
         }
       }
       seen.unassigned += week.unassigned.length;
+      if (ahead.items.length > 0) {
+        const items = ahead.items.map(({ lessonId, absenceId, userId }) => ({ lessonId, absenceId, userId }));
+        assert.equal((await countingAhead.suggestions.applyWeek(DAY, { basis: ahead.basis, items }, w.admin)).applied, items.length, `applied counting ahead (seed ${seed})`);
+        assert.deepEqual(ahead.items.map(count), await groupLessonsIn('probe_fd_c', w.S, ahead.items), `the count on each row, counting ahead (seed ${seed})`);
+        seen.moved += ahead.items.filter((x) => week.items.find((y) => row(y) === row(x))?.userId !== x.userId).length;
+      }
       if (week.items.length === 0) return;
       const items = week.items.map(({ lessonId, absenceId, userId }) => ({ lessonId, absenceId, userId }));
       assert.equal((await byWeek.suggestions.applyWeek(DAY, { basis: week.basis, items }, w.admin)).applied, items.length, `applied (seed ${seed})`);
       assert.deepEqual(await decidedIn('probe_fd_a', w.S), await decidedIn('probe_fd_b', w.S), `the rows written (seed ${seed})`);
+      assert.deepEqual(week.items.map(count), await groupLessonsIn('probe_fd_a', w.S, week.items), `the count on each row (seed ${seed})`);
       seen.worlds += 1;
       seen.rows += week.items.length;
     } finally {
       await byWeek.close();
+      await countingAhead.close();
       await byDay.close();
       await untouched.close();
     }
@@ -1150,6 +1234,168 @@ async function main(): Promise<void> {
       const absence = await owner.teacherAbsence.create({ data: { schoolId: S, userId: x.id, startsAt: at(1), endsAt: at(23, 0, WEEK[4]), wholeDays: false, status: 'ACTIVE' } });
       const principal: AuthenticatedUser = { authId: admin.authId, userId: admin.id, schoolId: S, role: Role.SCHOOL_ADMIN, adminProfile: 'FULL', hrRead: false, channel: 'OTHER' };
       return { admin: principal, substituteId: s.id, items: ids.map((lessonId) => ({ lessonId, absenceId: absence.id })) };
+    } finally {
+      await owner.$disconnect();
+    }
+  }
+
+  // ---- Inställt och Självstudier i mängd (G5e) ------------------------------
+
+  /** The day of `build` with what a bulk of the board meets beside it: passes that follow their lesson again when released (a grundschema lesson with another teacher now), and pupils moved for the day. */
+  async function forBoard(database: string, world: World, r: Rng) {
+    const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, database)) });
+    try {
+      const S = world.S;
+      // Never ordered by id, which is random: a seed gives the same day each time.
+      const lessons = await owner.calendarLesson.findMany({ where: { schoolId: S, date: new Date(`${DAY}T00:00:00.000Z`) }, include: { teachers: true }, orderBy: [{ startsAt: 'asc' }, { studentGroup: { name: 'asc' } }] });
+      const free = world.teachers.filter((t) => !world.absences.has(t));
+      // A grundschema lesson's teacher and class stand in one place at an hour.
+      const held = new Set<string>();
+      for (const lesson of lessons) {
+        const standing = lesson.teachers.find((t) => t.role === 'SUBSTITUTE');
+        if (!standing || free.length === 0 || !r.chance(0.8)) continue;
+        const decision = await owner.teacherAbsenceCover.findFirst({ where: { schoolId: S, calendarLessonId: lesson.id, substituteId: standing.teacherId } });
+        if (!decision) continue;
+        const hour = lesson.startsAt.getUTCHours() + 1;
+        const teacherId = r.pick(free);
+        if (held.has(`${hour} ${teacherId}`) || held.has(`${hour} ${lesson.studentGroupId}`)) continue;
+        held.add(`${hour} ${teacherId}`).add(`${hour} ${lesson.studentGroupId}`);
+        const master = await owner.masterLesson.create({
+          data: { schoolId: S, academicYearId: world.Y, subjectId: lesson.subjectId, studentGroupId: lesson.studentGroupId, teacherId, dayOfWeek: 1, startTime: clock(hh(hour)), endTime: clock(hh(hour + 1)) },
+        });
+        await owner.calendarLesson.update({ where: { id: lesson.id }, data: { masterLessonId: master.id, teachersWhenLeft: { lead: decision.absentTeacherId, co: null } } });
+      }
+      const pupils = await owner.user.findMany({ where: { schoolId: S, role: 'STUDENT' }, select: { id: true, studentGroupId: true }, orderBy: { email: 'asc' } });
+      for (let i = 0; i < 12; i += 1) {
+        const from = r.pick(lessons);
+        const beside = lessons.filter((l) => l.startsAt.getTime() === from.startsAt.getTime() && l.studentGroupId !== from.studentGroupId);
+        const own = pupils.filter((pupil) => pupil.studentGroupId === from.studentGroupId);
+        if (beside.length === 0 || own.length === 0) continue;
+        const to = r.pick(beside);
+        const studentId = r.pick(own).id;
+        await owner
+          .$transaction(async (tx) => {
+            const move = await tx.lessonPupilMove.create({ data: { schoolId: S, studentId, fromLessonId: from.id, toLessonId: to.id } });
+            await tx.calendarLessonStudent.create({ data: { schoolId: S, calendarLessonId: to.id, studentId, moveId: move.id } });
+          })
+          .catch(() => undefined);
+      }
+    } finally {
+      await owner.$disconnect();
+    }
+  }
+
+  type BoardItemRef = { lessonId: string; absenceId: string; expected: 'OPEN' };
+
+  /** One bulk of the board, with the effects it hands to its notices, or the refusal it gives instead. */
+  async function bulked(on: Services, user: AuthenticatedUser, action: 'CANCELLED' | 'SUPERVISED_STUDY' | 'UNDO', items: BoardItemRef[]) {
+    let effects: unknown = null;
+    const tell = on.cover.tellWithin.bind(on.cover);
+    on.cover.tellWithin = (async (tx: Parameters<typeof tell>[0], who: AuthenticatedUser, given: Parameters<typeof tell>[2]) => {
+      effects = JSON.parse(JSON.stringify(given));
+      return tell(tx, who, given);
+    }) as typeof on.cover.tellWithin;
+    try {
+      return { outcome: { answer: await on.cover.bulk({ action, items } as never, user) }, effects };
+    } catch (error) {
+      const refusal = error as { getStatus?: () => number; getResponse?: () => unknown };
+      if (!refusal.getStatus) throw error;
+      return { outcome: { status: refusal.getStatus(), body: refusal.getResponse!() }, effects: null };
+    } finally {
+      on.cover.tellWithin = tell as typeof on.cover.tellWithin;
+    }
+  }
+
+  const boarded = { worlds: 0, items: 0, done: 0, undone: 0, released: 0, named: 0, both: 0, refused: new Map<string, number>() };
+
+  async function boardWorld(seed: number): Promise<void> {
+    const r = rng(seed * 13 + 5);
+    await clone('probe_fd_w', TEMPLATE);
+    const w = await build('probe_fd_w', r, { lessonsPerClass: [3, 5], classCount: r.int(4, 8) });
+    await forBoard('probe_fd_w', w, r);
+    const mine = await services('probe_fd_w', 'branch');
+    const open = (await mine.cover.board(DAY, DAY, w.admin)).items.filter((item) => item.status === 'OPEN').map((item) => ({ lessonId: item.lessonId, absenceId: item.absenceId, expected: 'OPEN' as const }));
+    await mine.close();
+    if (open.length === 0) return;
+    let items = r.chance(0.5) ? open : r.some(open, r.int(1, open.length));
+    // Now and then a pair twice, or one that is not there to decide: the same refusal, at the same lesson, with nothing written.
+    if (r.chance(0.08)) items = [...items, { ...r.pick(items) }];
+    if (r.chance(0.05)) items = [...items, { lessonId: items[0]!.lessonId, absenceId: randomUUID(), expected: 'OPEN' as const }];
+    const action = seed % 2 === 0 ? ('CANCELLED' as const) : ('SUPERVISED_STUDY' as const);
+    await clone('probe_fd_a', 'probe_fd_w');
+    await clone('probe_fd_b', 'probe_fd_w');
+    const before = await snapshot('probe_fd_w', w.S);
+    const known = new Set<string>();
+    for (const rows of before.values()) strings(rows, known);
+    const facit = await services('probe_fd_a', 'facit');
+    const branch = await services('probe_fd_b', 'branch');
+    try {
+      const a = await bulked(facit, w.admin, action, items);
+      const b = await bulked(branch, w.admin, action, items);
+      assert.deepEqual(settle(b.outcome, known), settle(a.outcome, known), 'outcome');
+      assert.deepEqual(settle(b.effects, known), settle(a.effects, known), 'effects');
+      const after = await snapshot('probe_fd_b', w.S);
+      compareTables(before, await snapshot('probe_fd_a', w.S), after);
+      boarded.worlds += 1;
+      boarded.items += items.length;
+      if ('status' in a.outcome) {
+        const code = String((a.outcome.body as { code?: string }).code ?? a.outcome.status);
+        boarded.refused.set(code, (boarded.refused.get(code) ?? 0) + 1);
+        return;
+      }
+      boarded.done += 1;
+      const lessonsOfItems = new Set(items.map((item) => item.lessonId));
+      boarded.both += items.length - lessonsOfItems.size;
+      const kept = (rows: Array<Record<string, unknown>>) => rows.filter((row) => row['teachersWhenLeft'] !== null).length;
+      if (action === 'SUPERVISED_STUDY') boarded.released += kept(before.get('CalendarLessons')!) - kept(after.get('CalendarLessons')!);
+      boarded.named += (a.effects as { classNotices: Array<{ named?: string[] }> }).classNotices.reduce((sum, notice) => sum + (notice.named?.length ?? 0), 0);
+      // Ångra on the same rows, over what each side wrote: the order of the decisions, what they removed and the notes are what it reads.
+      const undo = items.map((item) => ({ ...item }));
+      const ua = await bulked(facit, w.admin, 'UNDO', undo);
+      const ub = await bulked(branch, w.admin, 'UNDO', undo);
+      assert.deepEqual(settle(ub.outcome, known), settle(ua.outcome, known), 'the outcome of Ångra');
+      assert.deepEqual(settle(ub.effects, known), settle(ua.effects, known), 'the effects of Ångra');
+      compareTables(before, await snapshot('probe_fd_a', w.S), await snapshot('probe_fd_b', w.S));
+      if ('answer' in ua.outcome) boarded.undone += 1;
+    } catch (error) {
+      throw new Error(`seed ${seed} (${action}, ${items.length} items): ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      await facit.close();
+      await branch.close();
+    }
+  }
+
+  /** `count` lessons over the five days, each with a teacher who is away the week, and a class with pupils and guardians. */
+  async function boardWeek(database: string, count: number) {
+    const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, database)) });
+    try {
+      const school = await owner.school.create({ data: { name: 'probe-fordela-dagen', slug: 'probe-fordela-dagen-board', timezone: TZ } });
+      const S = school.id;
+      let n = 0;
+      const person = (role: 'SCHOOL_ADMIN' | 'TEACHER' | 'STUDENT' | 'GUARDIAN', extra: Record<string, unknown> = {}) => {
+        n += 1;
+        return owner.user.create({ data: { schoolId: S, authId: randomUUID(), role, firstName: `B${n}`, lastName: 'Dag', email: `b${n}@probe.example.com`, ...(role === 'SCHOOL_ADMIN' ? { adminProfile: 'FULL' as const } : {}), ...extra } });
+      };
+      const admin = await person('SCHOOL_ADMIN');
+      const year = await owner.academicYear.create({ data: { schoolId: S, name: 'probe-fd-n', startDate: new Date('2096-08-13'), endDate: new Date('2097-06-10'), gradeNumbering: 'NIOARIG', isActive: true } });
+      const subject = await owner.subject.create({ data: { schoolId: S, name: 'Matematik' } });
+      const group = await owner.studentGroup.create({ data: { schoolId: S, academicYearId: year.id, name: '7A', kind: 'CLASS', gradeLevel: 7 } });
+      for (let i = 0; i < 3; i += 1) {
+        const pupil = await person('STUDENT', { studentGroupId: group.id });
+        await owner.guardianStudent.create({ data: { schoolId: S, guardianId: (await person('GUARDIAN')).id, studentId: pupil.id } });
+      }
+      const teachers: string[] = [];
+      for (let i = 0; i < 10; i += 1) teachers.push((await person('TEACHER')).id);
+      const lessons = Array.from({ length: count }, (_, i) => ({ id: randomUUID(), day: WEEK[i % 5]!, hour: 8 + (Math.floor(i / 5) % 8), teacherId: teachers[i % 10]! }));
+      await owner.calendarLesson.createMany({
+        data: lessons.map((lesson) => ({ id: lesson.id, schoolId: S, subjectId: subject.id, studentGroupId: group.id, date: new Date(`${lesson.day}T00:00:00.000Z`), startsAt: at(lesson.hour, 0, lesson.day), endsAt: at(lesson.hour + 1, 0, lesson.day), status: 'SCHEDULED' as const })),
+      });
+      await owner.calendarLessonTeacher.createMany({ data: lessons.map((lesson) => ({ schoolId: S, calendarLessonId: lesson.id, teacherId: lesson.teacherId, role: 'LEAD' as const })) });
+      const absences = new Map<string, string>();
+      for (const userId of teachers) absences.set(userId, (await owner.teacherAbsence.create({ data: { schoolId: S, userId, startsAt: at(1), endsAt: at(23, 0, WEEK[4]), wholeDays: false, status: 'ACTIVE' } })).id);
+      await owner.$executeRawUnsafe('ANALYZE');
+      const principal: AuthenticatedUser = { authId: admin.authId, userId: admin.id, schoolId: S, role: Role.SCHOOL_ADMIN, adminProfile: 'FULL', hrRead: false, channel: 'OTHER' };
+      return { admin: principal, items: lessons.map((lesson) => ({ lessonId: lesson.id, absenceId: absences.get(lesson.teacherId)!, expected: 'OPEN' as const })) };
     } finally {
       await owner.$disconnect();
     }
@@ -1502,14 +1748,15 @@ async function main(): Promise<void> {
       // The case made to happen, whatever the random weeks did: a lesson ticked before another gives that one a warning it did not have.
       await capped();
       console.log(`     ${marked.dropped} rader urbockade av en tidigare rad`);
-      console.log(`     ${marked.weeks} veckor (${marked.worlds} med kryss), ${marked.rows} rader, ${marked.written} skrivna i ${marked.applied} skrivningar över flera dagar ${marked.multiDate}, ${marked.warnings} varningar, ${marked.undone} ångrade, nekade ${JSON.stringify(Object.fromEntries(marked.refused))}`);
+      console.log(`     ${marked.weeks} veckor (${marked.worlds} med kryss), ${marked.rows} rader, ${marked.written} skrivna i ${marked.applied} skrivningar över flera dagar ${marked.multiDate}, ${marked.warnings} varningar, ${marked.undone} ångrade, ${marked.gathered} veckobesked, nekade ${JSON.stringify(Object.fromEntries(marked.refused))}`);
       assert.ok(marked.applied > 0 && marked.refused.size > 0 && marked.warnings > 0 && marked.multiDate > 0 && marked.undone > 0, 'applies over several days, refusals, warnings and undos among them');
       assert.ok(marked.dropped > 0, 'a row unticked by an earlier one');
+      assert.ok(marked.gathered > 0, 'a week told as one among them');
       assert.ok(marked.applied * 2 >= marked.weeks, `only ${marked.applied} of ${marked.weeks} weeks ended in a write`);
     });
 
     await check('(fd-i) Vikarie till markerade vid taket: transaktionens satser växer inte med raderna', async () => {
-      // Both over thirty lessons, where the notices are written after the commit, so that what is counted is the decision's transaction.
+      // The notices are written in the decision's transaction (NOTICES_IN_THE_DECISION_MAX) and are counted with it, one insert for every 500 rows. What is counted is the decision's transaction.
       const counts: number[] = [];
       for (const perDay of [7, 12]) {
         await clone('probe_fd_w', TEMPLATE);
@@ -1544,14 +1791,16 @@ async function main(): Promise<void> {
       assert.ok(counts[1]! <= 200, `${counts[1]} statements at the cap`);
     });
 
-    await check('(fd-j) Fördela veckan ger samma rader som Fördela dagen skriven en dag i taget', async () => {
-      const seen = { worlds: 0, rows: 0, unassigned: 0, carried: 0, away: 0 };
+    await check('(fd-j) Fördela veckan ger utan räkningen framåt samma rader som Fördela dagen en dag i taget, och med den går varje rad att skriva', async () => {
+      const seen = { worlds: 0, rows: 0, unassigned: 0, carried: 0, away: 0, kept: 0, keptFromBefore: 0, moved: 0 };
       for (let seed = SEED; seed < SEED + Math.max(8, Math.ceil(WORLDS / 2)); seed += 1) await sameAsByDay(seed, seen);
-      console.log(`     ${seen.worlds} veckor, ${seen.rows} rader, ${seen.unassigned} utan vikarie, ${seen.carried} rader som en tidigare dag avgjorde, ${seen.away} frånvarande som vikarie en annan dag`);
+      console.log(`     ${seen.worlds} veckor, ${seen.rows} rader, ${seen.unassigned} utan vikarie, ${seen.carried} rader som en tidigare dag avgjorde, ${seen.away} frånvarande som vikarie en annan dag, ${seen.kept} rader till någon med fler av gruppens lektioner, ${seen.keptFromBefore} av dem från en annan dag, ${seen.moved} rader som räkningen framåt gav någon annan`);
+      assert.ok(seen.moved > 0, 'counting ahead moved a row');
       assert.ok(seen.rows > 100, `${seen.rows} rows`);
       assert.ok(seen.carried > 0, 'no week where an earlier day decided anything: the comparison proved nothing of what is carried');
       assert.ok(seen.away > 0, 'no week where somebody away one day covered another');
       assert.ok(seen.unassigned > 0, 'no row left without anybody');
+      assert.ok(seen.keptFromBefore > 0, 'no row where another day’s lessons gave anybody the förtur: the comparison proved nothing of it');
     });
 
     await check('(fd-k) en dag med en vald rad som ändrats efter förslaget nekar hela veckan, med dagen, och ingenting skrivs', async () => {
@@ -1595,7 +1844,7 @@ async function main(): Promise<void> {
         assert.equal(proposal.rows, WEEK_PROPOSAL_CAP);
         assert.equal(proposal.items.length, WEEK_PROPOSAL_CAP, `${proposal.unassigned.length} rows without anybody`);
         const items = proposal.items.map(({ lessonId, absenceId, userId }) => ({ lessonId, absenceId, userId }));
-        // The transaction that decides, and the whole call: over thirty lessons the notices are written after its commit.
+        // The transaction that decides, and the whole call: the notices are written in the transaction when it has used no more than NOTICES_IN_THE_DECISION_BEFORE_MS, else after its commit.
         let committed = 0;
         let whole = 0;
         const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
@@ -1626,7 +1875,7 @@ async function main(): Promise<void> {
     });
 
     await check('(fd-c) beslutets transaktion växer inte med lektionerna', async () => {
-      const counts: Array<{ items: number; sent: number }> = [];
+      const counts: Array<{ items: number; sent: number; notices: number }> = [];
       for (const classCount of [8, 24]) {
         await clone('probe_fd_w', TEMPLATE);
         const r = rng(7000 + SEED);
@@ -1646,11 +1895,15 @@ async function main(): Promise<void> {
         assert.ok(items.length > 30, `${items.length} proposals`);
         const done = await applied(branch, w.admin, items, proposal.basis);
         assert.deepEqual((done.outcome as { answer: { applied: number } }).answer.applied, items.length);
-        counts.push({ items: items.length, sent: done.inDecision! });
+        counts.push({ items: items.length, sent: done.inDecision! - done.notices, notices: done.notices });
         await branch.close();
       }
-      console.log(`     ${counts.map((c) => `${c.items} förslag: ${c.sent} satser`).join(', ')}`);
+      console.log(`     ${counts.map((c) => `${c.items} förslag: ${c.sent} satser och ${c.notices} för beskeden`).join(', ')}`);
       assert.ok(counts.every((c) => c.sent <= 90), 'the decision grew');
+      // The notices of up to NOTICES_IN_THE_DECISION_MAX lessons are written with the decision, together (NotificationsService.notifyMany): each kind of read and one insert per
+      // chunk of rows, so a larger world adds a few chunks and no statement per lesson. Written one lesson at a time they would be more statements than lessons.
+      assert.ok(counts.every((c) => c.notices > 0), 'the notices were not written with the decision');
+      assert.ok(counts.every((c) => c.notices <= 45 && c.notices < c.items + 10), 'the notices grew with the lessons');
       assert.ok(counts[1]!.items > counts[0]!.items * 2, 'the second world is larger');
     });
 
@@ -1699,6 +1952,146 @@ async function main(): Promise<void> {
         await branch.close();
       }
     });
+
+    await check(`(fd-m) Inställt och Självstudier i mängd: ${WORLDS} slumpade dagar mot tavlans beslut ett i taget, och Ångra efteråt`, async () => {
+      for (let seed = SEED; seed < SEED + WORLDS; seed += 1) await boardWorld(seed);
+      console.log(
+        `     ${boarded.worlds} dagar, ${boarded.items} rader, ${boarded.done} skrivna, ${boarded.undone} ångrade; ${boarded.released} pass släppta, ${boarded.named} namngivna elever, ${boarded.both} andra rader på en lektion; avslag ${JSON.stringify([...boarded.refused])}`,
+      );
+      assert.ok(boarded.done > 0 && boarded.undone > 0, 'no day was written and taken back');
+    });
+
+    await check('(fd-n) Inställt och Självstudier vid taket: transaktionens satser växer inte med lektionerna, utom beskedens', async () => {
+      for (const action of ['CANCELLED', 'SUPERVISED_STUDY'] as const) {
+        const sent: number[] = [];
+        for (const count of [50, 200]) {
+          await clone('probe_fd_w', TEMPLATE);
+          const w = await boardWeek('probe_fd_w', count);
+          const branch = await services('probe_fd_w', 'branch');
+          // The statements of the decision's transaction, its notices (from their savepoint to its release) set aside.
+          let all = 0;
+          let notices = 0;
+          let from: number | null = null;
+          let committed: number | null = null;
+          const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
+          const query = prototype.query;
+          prototype.query = function (this: Client, ...args: unknown[]) {
+            const text = String(typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string }).text);
+            all += 1;
+            if (committed === null && /^SAVEPOINT cover_notices/.test(text)) from = all;
+            if (committed === null && from !== null && /^RELEASE SAVEPOINT cover_notices/.test(text)) notices = all - from + 1;
+            if (committed === null && /^COMMIT/i.test(text)) committed = all;
+            return query.apply(this, args);
+          };
+          const started = Date.now();
+          try {
+            const answer = await branch.cover.bulk({ action, items: w.items } as never, w.admin);
+            assert.equal(answer.done, count);
+          } finally {
+            prototype.query = query;
+            await branch.close();
+          }
+          sent.push(committed! - notices);
+          console.log(`     ${action}, ${count} lektioner: ${committed! - notices} satser i beslutets transaktion och ${notices} för beskeden, ${Date.now() - started} ms`);
+        }
+        assert.equal(sent[1], sent[0], `${action}: the statements grow with the lessons`);
+        assert.ok(sent[1]! <= 60, `${action}: ${sent[1]} statements`);
+      }
+    });
+
+    await check('(fd-o) ett avslag långt in i listan: samma lektion namnges som när de beslutas en och en, och ingenting är skrivet, inte heller ett besked', async () => {
+      for (const action of ['CANCELLED', 'SUPERVISED_STUDY'] as const) {
+        await clone('probe_fd_w', TEMPLATE);
+        const w = await boardWeek('probe_fd_w', 200);
+        const named = w.items[150]!.lessonId;
+        const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, 'probe_fd_w')) });
+        const school = await owner.calendarLesson.update({ where: { id: named }, data: { status: 'CANCELLED' }, select: { schoolId: true } });
+        await owner.$disconnect();
+        await clone('probe_fd_a', 'probe_fd_w');
+        await clone('probe_fd_b', 'probe_fd_w');
+        const before = await snapshot('probe_fd_w', school.schoolId);
+        const facit = await services('probe_fd_a', 'facit');
+        const branch = await services('probe_fd_b', 'branch');
+        try {
+          const a = await bulked(facit, w.admin, action, w.items);
+          const b = await bulked(branch, w.admin, action, w.items);
+          assert.ok('status' in a.outcome, `${action}: the day was not refused`);
+          assert.deepEqual(b.outcome, a.outcome, action);
+          assert.equal((a.outcome.body as { params?: { lessonId?: string } }).params?.lessonId, named, action);
+          const after = await snapshot('probe_fd_b', school.schoolId);
+          for (const [table, rows] of before) assert.deepEqual(after.get(table), rows, `${action}: a refused bulk wrote ${table}`);
+        } finally {
+          await facit.close();
+          await branch.close();
+        }
+      }
+    });
+    await check('(fd-p) Självstudier i mängd: vikarien som kommer tillbaka som lektionens lärare får inget återtaget, den vars eget par beslutas sätts inte tillbaka; ett gammalt tryck på ett täckt pass nekas', async () => {
+      await clone('probe_fd_w', TEMPLATE);
+      const w = await boardWeek('probe_fd_w', 5);
+      const S = w.admin.schoolId!;
+      const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, 'probe_fd_w')) });
+      /** A vikarie put on the lesson in its teacher's place, and away since. With `decided`, put in by the board; the grundschema's teacher of the lesson is the vikarie now. */
+      const vikarie = async (lessonId: string, decided: { absenceId: string } | null, n: number, returns = true) => {
+        const lesson = await owner.calendarLesson.findUniqueOrThrow({ where: { id: lessonId }, include: { teachers: true } });
+        const absent = lesson.teachers[0]!.teacherId;
+        const person = await owner.user.create({ data: { schoolId: S, authId: randomUUID(), role: 'TEACHER', firstName: `P${n}`, lastName: 'Vikarie', email: `fdp${n}@probe.example.com` } });
+        await owner.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: lessonId } });
+        await owner.calendarLessonTeacher.create({ data: { schoolId: S, calendarLessonId: lessonId, teacherId: person.id, role: 'SUBSTITUTE' } });
+        if (decided) {
+          await owner.teacherAbsenceCover.create({
+            data: { schoolId: S, absenceId: decided.absenceId, calendarLessonId: lessonId, absentTeacherId: absent, decision: 'SUBSTITUTE', removedTeachers: [{ teacherId: absent, role: 'LEAD' }], substituteId: person.id, decidedByUserId: w.admin.userId, decidedAt: new Date('2026-11-01T10:00:00Z') },
+          });
+        }
+        if (!returns) return person.id;
+        const year = await owner.academicYear.findFirstOrThrow({ where: { schoolId: S } });
+        const master = await owner.masterLesson.create({ data: { schoolId: S, academicYearId: year.id, subjectId: lesson.subjectId, studentGroupId: lesson.studentGroupId, teacherId: person.id, dayOfWeek: n, startTime: clock('08:00'), endTime: clock('09:00') } });
+        await owner.calendarLesson.update({ where: { id: lessonId }, data: { masterLessonId: master.id, teachersWhenLeft: { lead: absent, co: null } } });
+        return person.id;
+      };
+      const away = async (userId: string, from: Date, to: Date, status: 'ACTIVE' | 'WITHDRAWN' = 'ACTIVE') =>
+        (await owner.teacherAbsence.create({ data: { schoolId: S, userId, startsAt: from, endsAt: to, wholeDays: false, status, ...(status === 'WITHDRAWN' ? { withdrawnAt: new Date('2026-11-01T11:00:00Z') } : {}) } })).id;
+      // Monday to Friday and Monday again: `own` is the first lesson in time, so the passes released are of later lessons.
+      const [own, covered, back, second, left] = w.items as [(typeof w.items)[number], (typeof w.items)[number], (typeof w.items)[number], (typeof w.items)[number], (typeof w.items)[number]];
+      try {
+        const alone = await vikarie(own.lessonId, null, 1);
+        const ownAbsence = await away(alone, at(1), at(23, 0, WEEK[4]));
+        const standing = await vikarie(covered.lessonId, { absenceId: covered.absenceId }, 2);
+        // Withdrawn over the lesson, and away later the same day: neither makes the pass open.
+        await away(standing, at(1, 0, WEEK[1]), at(23, 0, WEEK[1]), 'WITHDRAWN');
+        await away(standing, at(10, 0, WEEK[1]), at(11, 0, WEEK[1]));
+        const returning = await vikarie(back.lessonId, { absenceId: back.absenceId }, 3);
+        await away(returning, at(1, 0, WEEK[2]), at(23, 0, WEEK[2]));
+        const alsoReturning = await vikarie(second.lessonId, { absenceId: second.absenceId }, 4);
+        await away(alsoReturning, at(1, 0, WEEK[3]), at(23, 0, WEEK[3]));
+        const leaving = await vikarie(left.lessonId, { absenceId: left.absenceId }, 5, false);
+        await away(leaving, at(1, 0, WEEK[4]), at(23, 0, WEEK[4]));
+        const branch = await services('probe_fd_w', 'branch');
+        try {
+          // With a lesson of Friday in the list, so that the absences read for the covered pass span its later hours.
+          const refused = await bulked(branch, w.admin, 'CANCELLED', [covered, left]);
+          assert.ok('status' in refused.outcome, 'a stale press on a covered pass was accepted');
+          assert.equal((refused.outcome.body as { code?: string }).code, 'COVER_STALE');
+          const done = await bulked(branch, w.admin, 'SUPERVISED_STUDY', [{ lessonId: own.lessonId, absenceId: ownAbsence, expected: 'OPEN' }, back, second, left]);
+          assert.ok('answer' in done.outcome, JSON.stringify(done.outcome));
+        } finally {
+          await branch.close();
+        }
+        const on = async (lessonId: string) => (await owner.calendarLessonTeacher.findMany({ where: { calendarLessonId: lessonId } })).map((row) => `${row.teacherId} ${row.role}`);
+        const told = (userId: string, type: 'LESSON_COVER_WITHDRAWN' | 'LESSON_SUPERVISED_STUDY') => owner.notification.count({ where: { userId, type } });
+        for (const [lessonId, person] of [[back.lessonId, returning], [second.lessonId, alsoReturning]] as const) {
+          assert.deepEqual(await on(lessonId), [`${person} LEAD`], 'the vikarie comes back as the lesson’s teacher');
+          assert.equal(await told(person, 'LESSON_COVER_WITHDRAWN'), 0, 'told of a withdrawn cover while put on the pass');
+          assert.equal(await told(person, 'LESSON_SUPERVISED_STUDY'), 1, 'who comes back is told with the class');
+        }
+        assert.deepEqual(await on(left.lessonId), []);
+        assert.equal(await told(leaving, 'LESSON_COVER_WITHDRAWN'), 1, 'who leaves the pass is told that the cover is withdrawn');
+        assert.deepEqual(await on(own.lessonId), [], 'whoever the decision takes off is not put back by the release');
+      } finally {
+        await owner.$disconnect();
+      }
+    });
+
   } finally {
     for (const name of ['probe_fd_w', 'probe_fd_a', 'probe_fd_b', TEMPLATE]) await drop(name).catch(() => undefined);
     await server.end();

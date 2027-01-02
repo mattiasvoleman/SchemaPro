@@ -186,6 +186,7 @@ export class DayMoveService {
           startsAt: true,
           endsAt: true,
           roomId: true,
+          roomChangedFromId: true,
           movedFromDate: true,
           movedFromStartsAt: true,
           movedFromEndsAt: true,

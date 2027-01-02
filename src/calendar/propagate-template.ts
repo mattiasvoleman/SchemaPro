@@ -32,6 +32,7 @@ import {
 import { reapplyActiveBatches } from '../publication/cancellation-batches.service';
 import { keptOffRows } from '../cover/cover-decisions';
 import { CLEAR_MOVED_FROM, movedRowUnder, partDayOf, schoolDayFor, schoolDayOf, takesOf, type MarkedRow } from './moved-from';
+import { roomChangedWhen } from './room-change';
 
 /**
  * THE ONE RULE BY WHICH A TEMPLATE CHANGE MOVES THE CALENDAR.
@@ -690,7 +691,9 @@ async function writeRows(
       await tx.$executeRaw(Prisma.sql`
         UPDATE "CalendarLessons" c
            SET "date" = v."date", "startsAt" = v."startsAt", "endsAt" = v."endsAt",
-               "roomId" = ${mode.keepRooms ? Prisma.sql`c."roomId"` : Prisma.sql`${mode.roomId}::uuid`}, ${CLEAR_MOVED_FROM}, "updatedAt" = ${stamp}::timestamptz
+               "roomId" = ${mode.keepRooms ? Prisma.sql`c."roomId"` : Prisma.sql`${mode.roomId}::uuid`},
+               ${mode.keepRooms ? Prisma.empty : Prisma.sql`${roomChangedWhen(Prisma.sql`${mode.roomId}::uuid`, Prisma.sql`${mode.roomId}::uuid`)},`}
+               ${CLEAR_MOVED_FROM}, "updatedAt" = ${stamp}::timestamptz
           FROM unnest(${ids}::uuid[], ${dates}::date[], ${starts}::timestamptz[], ${ends}::timestamptz[]) AS v("id", "date", "startsAt", "endsAt")
          WHERE c."id" = ANY(${ids}::uuid[]) AND c."id" = v."id"
       `);
@@ -699,10 +702,12 @@ async function writeRows(
     const follows = chunk.map((row) => row.followsRoom);
     const causes = chunk.map((row) => (row.closure === null ? null : row.closure === 'teacher' ? 'TEACHER_UNAVAILABLE' : 'ROOM_UNAVAILABLE'));
     const notes = chunk.map((row) => (row.closure === null ? null : row.closure === 'teacher' ? PUBLISH_NOTE_TEACHER_UNAVAILABLE : PUBLISH_NOTE_ROOM_UNAVAILABLE));
+    const room = Prisma.sql`CASE WHEN v."follows" THEN ${mode.roomId}::uuid WHEN c."movedFromDate" IS NOT NULL THEN c."movedFromRoomId" ELSE c."roomId" END`;
     await tx.$executeRaw(Prisma.sql`
       UPDATE "CalendarLessons" c
          SET "date" = v."date", "startsAt" = v."startsAt", "endsAt" = v."endsAt",
-             "roomId" = CASE WHEN v."follows" THEN ${mode.roomId}::uuid WHEN c."movedFromDate" IS NOT NULL THEN c."movedFromRoomId" ELSE c."roomId" END,
+             "roomId" = ${room},
+             ${roomChangedWhen(room, Prisma.sql`${mode.roomId}::uuid`)},
              "status" = CASE WHEN v."cause" IS NULL THEN c."status" ELSE 'CANCELLED'::"LessonStatus" END,
              "note" = CASE WHEN v."cause" IS NULL THEN c."note" ELSE v."note" END,
              "cancelCause" = CASE WHEN v."cause" IS NULL THEN c."cancelCause" ELSE v."cause"::"LessonCancelCause" END,
@@ -717,7 +722,7 @@ async function writeRows(
 }
 
 /** The rows left on their days, in one set statement: the room, and in a publication the closure of the day. The day, the clock and the mark are not written. */
-async function writeStayed(tx: PrismaClient, rows: readonly StayWrite[], kept: string | null): Promise<void> {
+async function writeStayed(tx: PrismaClient, rows: readonly StayWrite[], schedule: string | null, kept: string | null): Promise<void> {
   const stamp = new Date().toISOString();
   for (let from = 0; from < rows.length; from += WRITE_CHUNK) {
     const chunk = rows.slice(from, from + WRITE_CHUNK);
@@ -726,9 +731,11 @@ async function writeStayed(tx: PrismaClient, rows: readonly StayWrite[], kept: s
     const originRooms = chunk.map((row) => row.movedFromRoomId ?? '');
     const causes = chunk.map((row) => (row.closure === null ? null : row.closure === 'teacher' ? 'TEACHER_UNAVAILABLE' : 'ROOM_UNAVAILABLE'));
     const notes = chunk.map((row) => (row.closure === null ? null : row.closure === 'teacher' ? PUBLISH_NOTE_TEACHER_UNAVAILABLE : PUBLISH_NOTE_ROOM_UNAVAILABLE));
+    const room = Prisma.sql`CASE WHEN v."newRoom" THEN NULLIF(v."roomId", '')::uuid ELSE c."roomId" END`;
     await tx.$executeRaw(Prisma.sql`
       UPDATE "CalendarLessons" c
-         SET "roomId" = CASE WHEN v."newRoom" THEN NULLIF(v."roomId", '')::uuid ELSE c."roomId" END,
+         SET "roomId" = ${room},
+             ${roomChangedWhen(room, Prisma.sql`${schedule}::uuid`)},
              "movedFromRoomId" = CASE WHEN v."newOriginRoom" THEN NULLIF(v."originRoomId", '')::uuid ELSE c."movedFromRoomId" END,
              "status" = CASE WHEN v."cause" IS NULL THEN c."status" ELSE 'CANCELLED'::"LessonStatus" END,
              "note" = CASE WHEN v."cause" IS NULL THEN c."note" ELSE v."note" END,
@@ -870,6 +877,8 @@ export async function propagateTemplateChange(
   let writes: RowWrite[] = [];
   // The rows moved for their date that the change leaves on their days and still writes: a room, a closure, a teacher (movedRowUnder).
   let stays: StayWrite[] = [];
+  // A4b: rows that stay, already in the room the lesson takes now. Not written for their room, and not a new room any more.
+  const ordinary: string[] = [];
   // 'publish': the teacher assignments the rows are to lose and to get, and, with `teachersOnly`, the rows that lose or get any.
   let teachers: TeacherWrites = { rewrite: [], create: [] };
   let taught: string[] = [];
@@ -944,6 +953,7 @@ export async function propagateTemplateChange(
     }
     if (verdict?.kind === 'STAYS') {
       const row = calendarLesson as PublishRow & MarkedRow;
+      if (verdict.roomId === after.roomId && after.roomId !== (before.roomId ?? null)) ordinary.push(row.id);
       const newRoom = verdict.roomId !== (row.roomId ?? null);
       const newOriginRoom = verdict.movedFromRoomId !== (row.movedFromRoomId ?? null);
       let closure: 'teacher' | 'room' | null = null;
@@ -1045,7 +1055,7 @@ export async function propagateTemplateChange(
   let gone = new Set<string>();
   if (!ahead) {
     const retaught = !publishing && coChanged ? futureLessons.map((row) => row.id) : taught;
-    const touched = [...new Set([...writes.map((row) => row.id), ...stays.map((row) => row.id), ...stale, ...retaught])];
+    const touched = [...new Set([...writes.map((row) => row.id), ...stays.map((row) => row.id), ...ordinary, ...stale, ...retaught])];
     const held = touched.length > 0 ? await holdLessonRows(tx, touched) : new Set<string>();
     if (held.size < touched.length) {
       gone = new Set(touched.filter((id) => !held.has(id)));
@@ -1117,7 +1127,13 @@ export async function propagateTemplateChange(
   if (writes.length > 0) {
     await writeRows(tx, writes, publishing ? { kind: 'publish', roomId: after.roomId, kept: keptTeachersJson(after) } : { kind: 'update', roomId: after.roomId, keepRooms: options.onlyDrift === true });
   }
-  if (stays.length > 0) await writeStayed(tx, stays, publishing ? keptTeachersJson(after) : null);
+  if (stays.length > 0) await writeStayed(tx, stays, after.roomId, publishing ? keptTeachersJson(after) : null);
+  if (ordinary.length > 0) {
+    await tx.$executeRaw(Prisma.sql`
+      UPDATE "CalendarLessons" SET "roomChangedFromId" = NULL, "updatedAt" = ${new Date().toISOString()}::timestamptz
+       WHERE "id" = ANY(${ordinary}::uuid[]) AND "roomChangedFromId" IS NOT NULL AND "roomId" = ${after.roomId}::uuid
+    `);
+  }
   let leftOpen = 0;
   if (publishing) {
     if (options.teacherWrites) appendWrites(options.teacherWrites, teachers);

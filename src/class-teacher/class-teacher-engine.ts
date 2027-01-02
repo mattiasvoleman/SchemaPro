@@ -904,6 +904,7 @@ export class ClassTeacherEngine {
         movedFromStartsAt: true,
         movedFromEndsAt: true,
         movedFromRoomId: true,
+        roomChangedFromId: true,
         subjectId: true,
         studentGroupId: true,
         studentGroup: { select: { academicYearId: true } },

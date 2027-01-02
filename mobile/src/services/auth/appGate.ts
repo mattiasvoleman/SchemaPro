@@ -177,12 +177,19 @@ export function comingTarget(role: string | null, type: string | null): '/(stude
 }
 
 /**
- * The person's own schedule, for one who teaches and the notice that their schedule has changed (SCHEDULE_CHANGED); null for anyone else and anything else. With the
+ * The person's own schedule, for one who teaches and the notice that their schedule has changed (SCHEDULE_CHANGED) or a week's substitutes told as one; null for anyone else and anything else. With the
  * notice's id the screen opens on the week the notice names (ScheduleScreen reads the day off the row). A push tap (tapTarget) and a tap on the same notice in the
  * Notiser tab both go here.
  */
-export function scheduleTarget(role: string | null, type: string | null, teaches: boolean, noticeId: string | null = null): '/(app)/schedule' | `/(app)/schedule?notice=${string}` | null {
-  if (type !== 'SCHEDULE_CHANGED' || !reportsOwnAbsence(role, teaches)) return null;
+export function scheduleTarget(
+  role: string | null,
+  type: string | null,
+  teaches: boolean,
+  noticeId: string | null = null,
+  /** The row tells a week's substitutes as one (meta.lessons): it leads to that week too. A push carries no such mark and opens the inbox. */
+  gathered = false,
+): '/(app)/schedule' | `/(app)/schedule?notice=${string}` | null {
+  if (!(type === 'SCHEDULE_CHANGED' || (type === 'LESSON_SUBSTITUTE' && gathered)) || !reportsOwnAbsence(role, teaches)) return null;
   return noticeId === null ? '/(app)/schedule' : `/(app)/schedule?notice=${encodeURIComponent(noticeId)}`;
 }
 
