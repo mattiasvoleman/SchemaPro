@@ -38,7 +38,8 @@ import type {
   UpdateStudentGroupDto,
 } from './dto/student-group.dto';
 import { STUDENTS_NOT_ACTIVE, STUDENT_GROUP_NOT_FOUND, SUBJECT_NOT_FOUND } from '../common/problems';
-import { PLANNED_START } from '../users/placement';
+import { plannedStartFrom } from '../users/placement';
+import { todayInZone } from '../common/utils/time';
 import { HALF_NAMES_NOT_TWO } from '../common/problems';
 
 /** The problem codes of "Dela klassen" and of placing pupils in halves. */
@@ -55,7 +56,8 @@ export const REPLACING_GROUP_NOT_A_TEACHING_GROUP = 'REPLACING_GROUP_NOT_A_TEACH
 
 /**
  * A pupil whose start is planned is in no teaching group of the active läsår before the day: the lists of the group's lessons
- * would name somebody who is not here yet (E3b). One who is a member already, by the register's own sync, is left so.
+ * would name somebody who is not here yet (E3b). One who is a member already, by the register's own sync, is left so, and
+ * a start whose day has passed unmade counts as none, as on the people list.
  * Called with the pupils' rows held, which a plan of a start takes too (pupil-changes.service), so neither passes the other.
  */
 async function refuseBeforeStart(
@@ -66,7 +68,7 @@ async function refuseBeforeStart(
 ): Promise<void> {
   if (studentIds.length === 0) return;
   const waiting = await tx.pupilChange.findMany({
-    where: { schoolId, studentId: { in: [...studentIds] }, ...PLANNED_START },
+    where: { schoolId, studentId: { in: [...studentIds] }, ...plannedStartFrom(todayInZone('Europe/Stockholm')) },
     select: { studentId: true, date: true },
     orderBy: { date: 'asc' },
   });
