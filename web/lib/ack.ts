@@ -193,8 +193,11 @@ export interface AckMine {
   rule: AckRule;
   authorName: string;
   createdAt: string;
-  /** `ofAge`: a consent question does not ask about this child, who answers for themself. */
-  children: Array<{ id: string; name: string; ofAge: boolean }>;
+  /**
+   * `ofAge`: a consent question does not ask about this child, who answers for themself. `staffNo`: beside a yes of the guardian's
+   * own, a no that staff wrote after the question stands about this child; the card says so.
+   */
+  children: Array<{ id: string; name: string; ofAge: boolean; staffNo: boolean }>;
   ackedAt: string | null;
   /** A question about a consent list: answered yes or no, and changeable until the list is ended. */
   consent: boolean;
@@ -435,6 +438,11 @@ export function withConfirmedPages<D extends { pages: ReadonlyArray<AckPage<AckM
 
 export function withDeclinedPages<D extends { pages: ReadonlyArray<AckPage<AckMine>> }>(data: D, id: string, declinedAt: string): D {
   return inPages(data, id, (items) => withDeclined(items, id, declinedAt));
+}
+
+/** The children of one message as the gateway just sent them, written into the page that holds it; what was answered stays. */
+export function withReadChildren<D extends { pages: ReadonlyArray<AckPage<AckMine>> }>(data: D, read: AckMine): D {
+  return inPages(data, read.id, (items) => items.map((one) => (one.id === read.id ? { ...one, children: read.children } : one)));
 }
 
 /** One message as the gateway just sent it, written into the page that holds it. */

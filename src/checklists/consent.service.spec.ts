@@ -657,6 +657,19 @@ describe('ConsentService', () => {
       expect(readLogged(tx)).toBeNull();
     });
 
+    it('offers to take back a consent that stands, whatever has become of the list and the pupil, to those who write the pupil’s answers', async () => {
+      const { tx, service } = setup();
+      school(tx);
+      const offered = async (user = admin) => (await service.detail('l-1', user)).rows.filter((row) => row.canWithdraw).map((row) => row.studentId);
+      // p-1 and p-6 have a consent, and p-7 who has left; p-3 has taken theirs back, p-4 said no and the others nothing.
+      expect(await offered()).toEqual(['p-1', 'p-6', 'p-7']);
+      tx['consentList']!['findFirst']!.mockResolvedValue(listRow({ closedAt: new Date('2026-10-20T12:00:00Z') }));
+      expect(await offered()).toEqual(['p-1', 'p-6', 'p-7']);
+      expect(await offered(testUser({ schoolId: 'school-1', userId: 'admin-1', adminProfile: 'LASARE' as never }))).toEqual([]);
+      answers(tx, { 'app.checklist_visible_ids()': [{ ids: ['p-1', 'p-6'] }], 'app.ack_mentee_ids()': [{ ids: ['p-6'] }] });
+      expect(await offered(teacher)).toEqual(['p-6']);
+    });
+
     it('lets nobody write on a closed list', async () => {
       const { tx, service } = setup();
       school(tx);
@@ -1046,9 +1059,48 @@ describe('ConsentService', () => {
       open(tx, { list: listRow({ closedAt: new Date('2026-10-20T12:00:00Z') }) });
       const error = await service.record('l-1', { ...dto, studentIds: ['p-unknown'] }, admin).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(ConflictException);
-      expect(error).toMatchObject({ response: { code: 'CONSENT_LIST_CLOSED', message: 'Listan är avslutad. Det går inte att skriva mer i den.' } });
+      expect(error).toMatchObject({ response: { code: 'CONSENT_LIST_CLOSED', message: 'Listan är avslutad. Där går bara att återkalla ett samtycke.' } });
       expect(tx['user']!['findMany']).not.toHaveBeenCalled();
       expect(tx['consentEntry']!['createMany']).not.toHaveBeenCalled();
+    });
+
+    it('takes back a consent that stands on a closed list, and nothing else there', async () => {
+      const { tx, service } = setup();
+      open(tx, { list: listRow({ closedAt: new Date('2026-10-20T12:00:00Z') }) });
+      // As the database gives them, oldest first: the last of each pupil's is the answer that stands.
+      tx['consentEntry']!['findMany']!.mockResolvedValue([
+        entry('e-a', 'p-5', 'GRANTED', '2026-10-02T08:00:00Z'),
+        entry('e-b', 'p-2', 'GRANTED', '2026-10-03T08:00:00Z'),
+        entry('e-c', 'p-5', 'WITHDRAWN', '2026-10-04T08:00:00Z'),
+      ]);
+      const take = (studentIds: string[]) => service.record('l-1', { studentIds, kind: 'WITHDRAWN' }, admin);
+      for (const ids of [['p-5'], ['p-2', 'p-5'], ['p-2', 'p-unknown']]) {
+        await expect(take(ids)).rejects.toMatchObject({ response: { code: 'CONSENT_LIST_CLOSED' } });
+      }
+      expect(tx['consentEntry']!['createMany']).not.toHaveBeenCalled();
+      expect(await take(['p-2'])).toEqual({ written: 1 });
+      expect(tx['consentEntry']!['createMany']).toHaveBeenCalledWith({ data: [expect.objectContaining({ listId: 'l-1', studentId: 'p-2', kind: 'WITHDRAWN' })] });
+      expect(tx['consentEntry']!['findMany']).toHaveBeenLastCalledWith({
+        where: { schoolId: 'school-1', listId: 'l-1', studentId: { in: ['p-2'] }, retractedAt: null },
+        orderBy: [{ recordedAt: 'asc' }, { id: 'asc' }],
+        select: { studentId: true, kind: true },
+      });
+    });
+
+    it('takes back the consent of a pupil who has left, and writes no other answer about them', async () => {
+      const { tx, service } = setup();
+      open(tx);
+      tx['consentEntry']!['findMany']!.mockResolvedValue([entry('e-a', 'p-8', 'GRANTED', '2026-10-02T08:00:00Z')]);
+      expect(await service.record('l-1', { studentIds: ['p-8'], kind: 'WITHDRAWN' }, admin)).toEqual({ written: 1 });
+      for (const kind of ['GRANTED', 'DECLINED'] as const) {
+        await expect(service.record('l-1', { studentIds: ['p-8'], kind }, admin)).rejects.toMatchObject({ response: { code: 'CHECKLIST_UNKNOWN_PUPIL' } });
+      }
+      // Nobody mentors a pupil who has left, so no teacher writes for them.
+      answers(tx, { 'app.ack_mentee_ids()': [{ ids: ['p-2'] }] });
+      await expect(service.record('l-1', { studentIds: ['p-8'], kind: 'WITHDRAWN' }, teacher)).rejects.toMatchObject({ response: { code: 'CHECKLIST_NOT_YOUR_PUPIL' } });
+      tx['consentEntry']!['findMany']!.mockResolvedValue([]);
+      await expect(service.record('l-1', { studentIds: ['p-8'], kind: 'WITHDRAWN' }, admin)).rejects.toMatchObject({ response: { code: 'CHECKLIST_UNKNOWN_PUPIL' } });
+      expect(tx['consentEntry']!['createMany']).toHaveBeenCalledTimes(1);
     });
 
     it('answers 422 CHECKLIST_UNKNOWN_PUPIL for a pupil who is not an active pupil of the school', async () => {
@@ -1548,6 +1600,27 @@ describe('ConsentService', () => {
       });
       expect(tx['instructionTemplate']!['findMany']).toHaveBeenCalledWith({ where: { schoolId: 'school-1', id: { in: ['t-1', 't-2', 't-gone', 't-3'] } } });
       expect(tx['subject']!['findMany']).toHaveBeenCalledWith({ where: { id: { in: ['s-1', 's-gone'] } }, select: { id: true, name: true } });
+    });
+
+    it('offers on the card to take back each consent that stands, also on a closed list and for a pupil who has left', async () => {
+      const { tx, service } = setup();
+      card(tx);
+      tx['consentEntry']!['findMany']!.mockResolvedValue([
+        entry('e-1', 'p-1', 'GRANTED', '2026-10-03T08:00:00Z', { listId: 'l-1' }),
+        entry('e-2', 'p-1', 'GRANTED', '2026-10-03T08:00:00Z', { listId: 'l-2' }),
+      ]);
+      const offered = async (user = admin) => (await service.student('p-1', user)).consents.map((consent) => [consent.listId, consent.canWithdraw]);
+      expect(await offered()).toEqual([
+        ['l-1', true],
+        ['l-2', true],
+        ['l-3', false],
+      ]);
+      directory(tx, [person('p-1', 'Anna', 'Andersson', { isActive: false }), staff('admin-1', 'Ada', 'Rektor', 'SCHOOL_ADMIN')]);
+      expect(await offered()).toEqual([
+        ['l-1', true],
+        ['l-2', true],
+      ]);
+      expect((await offered(testUser({ schoolId: 'school-1', userId: 'admin-1', adminProfile: 'LASARE' as never }))).map(([, may]) => may)).toEqual([false, false]);
     });
 
     it('looks for the lists the pupil has answered on and the open lists of their class', async () => {

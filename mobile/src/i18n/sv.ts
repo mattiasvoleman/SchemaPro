@@ -1086,6 +1086,7 @@ export const sv = {
     changeToYes: 'Då ger du ditt samtycke.',
     closedYes: 'Frågan är avslutad. Kontakta skolan om du vill ta tillbaka ditt samtycke.',
     closedOther: 'Frågan är avslutad. Kontakta skolan om du vill ändra något.',
+    staffNo: 'Skolan har skrivit in ett nej för {names}.',
     answeredAnnounce: 'Ditt svar är sparat: {title}',
     moved: 'Frågan har avslutats eller fått ett annat svar. Det du tryckte på sparades inte.',
     asksConsent: 'Det här är en fråga om samtycke. Svara Jag samtycker eller Jag samtycker inte.',

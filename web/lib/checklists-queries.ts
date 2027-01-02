@@ -188,8 +188,9 @@ export function useChecklistActions() {
     mutationFn: ({ id, body }: { id: string; body: { studentIds: string[]; kind: string; givenOn?: string; givenBy?: string; note?: string } }) =>
       api.post<ConsentWritten>(`${BASE}/consent-lists/${id}/entries`, body),
     onSuccess: (_written, { id }) => again(CHECKLIST_KEYS.detailOf(id), CHECKLIST_KEYS.lists, CHECKLIST_KEYS.card),
-    // 409 says the list was ended, 403 that a pupil is not the reader's: the list on screen is stale.
-    onError: (_error, { id }) => again(CHECKLIST_KEYS.detailOf(id)),
+    // 409 says the list was ended, 403 that a pupil is not the reader's: the list on screen is stale, and so is a pupil's
+    // card that offered the answer.
+    onError: (_error, { id }) => again(CHECKLIST_KEYS.detailOf(id), CHECKLIST_KEYS.card),
   });
   const ask = useMutation({
     mutationFn: ({ id, body }: { id: string; body: { studentIds?: string[] } }) =>

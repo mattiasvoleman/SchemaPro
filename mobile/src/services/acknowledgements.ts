@@ -55,6 +55,8 @@ export interface AckChild {
   readonly name: string;
   /** A consent question does not ask about this child, who answers for themself. */
   readonly ofAge: boolean;
+  /** Beside a yes of the guardian's own: a no that the school wrote after the question stands about this child. */
+  readonly staffNo: boolean;
 }
 
 /** A request as its guardian sees it (ack-views.ts AckMine): their own children and their own confirmation. */
@@ -77,16 +79,16 @@ export interface AckMine {
   readonly closed: boolean;
 }
 
-/** A row as a gateway may send it: one without the consent fields asks for no consent and has ended nothing, and a child without `ofAge` is not of age. */
+/** A row as a gateway may send it: one without the consent fields asks for no consent and has ended nothing, a child without `ofAge` is not of age and one without `staffNo` has no such no. */
 type AckMineRow = Omit<AckMine, 'children' | 'consent' | 'answer' | 'answeredAt' | 'closed'> &
   Partial<Pick<AckMine, 'consent' | 'answer' | 'answeredAt' | 'closed'>> & {
-    readonly children: ReadonlyArray<{ readonly id: string; readonly name: string; readonly ofAge?: boolean }>;
+    readonly children: ReadonlyArray<{ readonly id: string; readonly name: string; readonly ofAge?: boolean; readonly staffNo?: boolean }>;
   };
 
 function asMine(row: AckMineRow): AckMine {
   return {
     ...row,
-    children: row.children.map((child) => ({ id: child.id, name: child.name, ofAge: child.ofAge === true })),
+    children: row.children.map((child) => ({ id: child.id, name: child.name, ofAge: child.ofAge === true, staffNo: child.staffNo === true })),
     consent: row.consent === true,
     answer: row.answer ?? (row.ackedAt === null ? null : 'YES'),
     answeredAt: row.answeredAt ?? row.ackedAt,

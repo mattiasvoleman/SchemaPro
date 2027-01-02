@@ -1120,6 +1120,97 @@ export async function checklistorChecks(owner: Client, api: PrismaService, marke
     }
   });
 
+  await check('cs: a consent that stands is taken back after its list has ended and after the pupil has left, the guardian’s card says it beside a yes, and nothing else is written on such a list or pupil (D10)', async () => {
+    await owner.query(`UPDATE "AckRequests" SET "createdAt" = "createdAt" - interval '2 hours' WHERE "schoolId" = $1`, [s]);
+    const card = async (requestId: string, guardian = g1) =>
+      (await ack.mine(asG(guardian))).items.find((item) => item.id === requestId)!;
+    const staffNoOf = async (requestId: string, guardian = g1) =>
+      (await card(requestId, guardian)).children.map((child) => [child.name.split(' ')[0], child.staffNo]).sort();
+    const rowOf = async (listId: string, name: string, who = asT2) => (await consents.detail(listId, who)).rows.find((r) => r.name.startsWith(name))!;
+
+    // A list that has ended: the consent given in the app can be taken back, and nothing else can be written.
+    const ended = (await consents.createList({ classId: cl1, title: 'Avslutad', body: 'Jag samtycker.' }, asT2)).id;
+    const { requestId } = await consents.ask(ended, { studentIds: [p2.id] }, asT2);
+    await agree(requestId, g1);
+    await consents.close(ended, asT2);
+    assert.deepEqual([(await rowOf(ended, 'p2')).canWrite, (await rowOf(ended, 'p2')).canWithdraw, (await rowOf(ended, 'p4')).canWithdraw], [false, true, false]);
+    assert.deepEqual(await staffNoOf(requestId), [['p2', false]]);
+    for (const kind of ['GRANTED', 'DECLINED'] as const) {
+      await assert.rejects(() => consents.record(ended, { studentIds: [p2.id], kind }, asT2), refusedWith(409, 'CONSENT_LIST_CLOSED'));
+    }
+    await assert.rejects(() => consents.record(ended, { studentIds: [p4.id], kind: 'WITHDRAWN' }, asT2), refusedWith(409, 'CONSENT_LIST_CLOSED'));
+    await assert.rejects(() => consents.record(ended, { studentIds: [p2.id, p4.id], kind: 'WITHDRAWN' }, asT2), refusedWith(409, 'CONSENT_LIST_CLOSED'));
+    // A teacher who is not the pupil's mentor is answered alike whether or not a consent stands.
+    for (const pupil of [p2, p4]) {
+      await assert.rejects(() => consents.record(ended, { studentIds: [pupil.id], kind: 'WITHDRAWN' }, asT1), refusedWith(409, 'CONSENT_LIST_CLOSED'));
+    }
+    assert.deepEqual([(await rowOf(ended, 'p2')).state, (await rowOf(ended, 'p2')).history.length], ['GRANTED', 1]);
+    // Two withdrawals at once: both read the consent as standing and both wait for the list, and the database reads the latest
+    // answer again once it has the list.
+    const holder = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+    await holder.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query(`SELECT pg_advisory_xact_lock(hashtextextended('consent-list:' || $1::text, 0))`, [ended]);
+      const both = [asT2, asAdmin].map((who) =>
+        consents.record(ended, { studentIds: [p2.id], kind: 'WITHDRAWN' }, who).then(() => 'written', (error: unknown) => error));
+      const waiting = () =>
+        count(`SELECT count(*) AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event = 'advisory' AND query LIKE '%ConsentEntries%'`);
+      for (let attempt = 0; (await waiting()) < 2; attempt++) {
+        assert.ok(attempt < 160, 'the two withdrawals did not both wait for the list');
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      await holder.query('COMMIT');
+      const outcomes = await Promise.all(both);
+      // Either of the two may have the list first; refusedWith asserts, so it is asked about the refused one alone.
+      const refused = outcomes.filter((outcome) => outcome !== 'written');
+      assert.equal(refused.length, 1, `two withdrawals at once: ${outcomes.map(String).join(' | ')}`);
+      refusedWith(409, 'CONSENT_LIST_CLOSED')(refused[0]);
+    } finally {
+      await holder.query('ROLLBACK').catch(() => undefined);
+      await holder.end();
+    }
+    assert.deepEqual([(await rowOf(ended, 'p2')).state, (await rowOf(ended, 'p2')).canWithdraw, (await rowOf(ended, 'p2')).history.length], ['WITHDRAWN', false, 2]);
+    await assert.rejects(() => consents.record(ended, { studentIds: [p2.id], kind: 'WITHDRAWN' }, asT2), refusedWith(409, 'CONSENT_LIST_CLOSED'));
+    assert.deepEqual([(await card(requestId)).answer, (await card(requestId)).closed, await staffNoOf(requestId)], ['YES', true, [['p2', true]]]);
+
+    // A pupil who is of age answers for themself, and the card says nothing of the school's answer about them.
+    await owner.query(`INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") VALUES ($1, $2, $3::date)`, [p2.id, s, today]);
+    try {
+      assert.deepEqual(await staffNoOf(requestId), [['p2', false]]);
+    } finally {
+      await owner.query(`DELETE FROM "PupilAdultDates" WHERE "userId" = $1`, [p2.id]);
+    }
+
+    // A no written after the question is said beside a yes, also when the other guardian has said no to a later one; a question asked
+    // after it says nothing.
+    const open = (await consents.createList({ classId: cl1, title: 'Öppen', body: 'Jag samtycker.' }, asT2)).id;
+    const first = (await consents.ask(open, { studentIds: [p1.id] }, asT2)).requestId;
+    await agree(first, g1);
+    await consents.record(open, { studentIds: [p1.id], kind: 'DECLINED' }, asT2);
+    assert.deepEqual(await staffNoOf(first), [['p1', true]]);
+    const second = (await consents.ask(open, { studentIds: [p1.id] }, asT2)).requestId;
+    await agree(second, g1);
+    assert.deepEqual(await staffNoOf(second), [['p1', false]]);
+    await ack.decline(second, asG(g2));
+    assert.deepEqual([await staffNoOf(first), await staffNoOf(second)], [[['p1', true]], [['p1', false]]]);
+
+    // A pupil who has left: Drift takes the consent back, a teacher (who has no such mentee) does not, and no other answer is written.
+    const left = (await consents.createList({ classId: cl1, title: 'Slutat', body: 'Jag samtycker.' }, asT2)).id;
+    await consents.record(left, { studentIds: [p1.id], kind: 'GRANTED' }, asT2);
+    await owner.query(`UPDATE "Users" SET "isActive" = false WHERE id = $1`, [p1.id]);
+    try {
+      assert.deepEqual([(await rowOf(left, 'p1', asAdmin)).canWrite, (await rowOf(left, 'p1', asAdmin)).canWithdraw], [false, true]);
+      await assert.rejects(() => consents.record(left, { studentIds: [p1.id], kind: 'GRANTED' }, asAdmin), refusedWith(422, 'CHECKLIST_UNKNOWN_PUPIL'));
+      await assert.rejects(() => consents.record(left, { studentIds: [p1.id], kind: 'WITHDRAWN' }, asT2), 'a teacher wrote an answer for a pupil who has left');
+      assert.deepEqual(await consents.record(left, { studentIds: [p1.id], kind: 'WITHDRAWN' }, asAdmin), { written: 1 });
+      assert.equal((await rowOf(left, 'p1', asAdmin)).state, 'WITHDRAWN');
+      await assert.rejects(() => consents.record(left, { studentIds: [p1.id], kind: 'WITHDRAWN' }, asAdmin), refusedWith(422, 'CHECKLIST_UNKNOWN_PUPIL'));
+    } finally {
+      await owner.query(`UPDATE "Users" SET "isActive" = true, "studentGroupId" = $2 WHERE id = $1`, [p1.id, cl1]);
+    }
+  });
+
   await sweepChecklistorSchool(owner, marker);
   void asked;
 }

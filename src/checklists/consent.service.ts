@@ -205,7 +205,8 @@ export class ConsentService {
 
   /**
    * Writes an answer for each pupil: a consent given on paper, a no, or a consent taken back. A teacher writes for
-   * their mentees only.
+   * their mentees only. A consent that stands (the latest answer that counts) can be taken back whatever has become of
+   * the list and the pupil; every other answer needs an open list and an active pupil. The database says the same.
    */
   async record(id: string, dto: RecordConsentDto, user: AuthenticatedUser): Promise<ConsentWritten> {
     const schoolId = requireSchoolId(user);
@@ -213,8 +214,11 @@ export class ConsentService {
     return this.refusing(() =>
       this.prisma.withRls(user, async (tx) => {
         const list = await this.listOf(tx, user, id);
-        if (list.closedAt) throw new ConflictException({ code: CONSENT_LIST_CLOSED, message: messageOf(CONSENT_LIST_CLOSED) });
-        await this.requireWritable(tx, user, schoolId, studentIds);
+        const standing = dto.kind === 'WITHDRAWN' ? await this.standingConsents(tx, schoolId, list.id, studentIds) : new Set<string>();
+        if (list.closedAt && !studentIds.every((studentId) => standing.has(studentId))) {
+          throw new ConflictException({ code: CONSENT_LIST_CLOSED, message: messageOf(CONSENT_LIST_CLOSED) });
+        }
+        await this.requireWritable(tx, user, schoolId, studentIds, standing);
         const day = await this.dayOf(tx, schoolId, dto.givenOn);
         await tx.consentEntry.createMany({
           data: studentIds.map((studentId) => ({
@@ -347,7 +351,7 @@ export class ConsentService {
         }),
         consents: lists.flatMap((list) => {
           const row = built.get(list.id)?.find((candidate) => candidate.studentId === studentId);
-          return row ? [{ listId: list.id, title: list.title, className: list.groupName, closed: list.closedAt !== null, state: row.state, entry: row.entry }] : [];
+          return row ? [{ listId: list.id, title: list.title, className: list.groupName, closed: list.closedAt !== null, state: row.state, entry: row.entry, canWithdraw: row.canWithdraw }] : [];
         }),
       };
     });
@@ -398,10 +402,29 @@ export class ConsentService {
     return list;
   }
 
-  /** The pupils are active pupils of the school, and for a teacher their mentees. */
-  private async requireWritable(tx: PrismaClient, user: AuthenticatedUser, schoolId: string, studentIds: string[]): Promise<void> {
+  /** Those of the pupils whose latest answer on the list that counts is a consent. */
+  private async standingConsents(tx: PrismaClient, schoolId: string, listId: string, studentIds: string[]): Promise<Set<string>> {
+    const entries = await tx.consentEntry.findMany({
+      where: { schoolId, listId, studentId: { in: studentIds }, retractedAt: null },
+      orderBy: [{ recordedAt: 'asc' }, { id: 'asc' }],
+      select: { studentId: true, kind: true },
+    });
+    // In the database's order, so the last of each pupil's answers is the one the map keeps.
+    const latest = new Map(entries.map((entry) => [entry.studentId, entry.kind]));
+    return new Set([...latest].filter(([, kind]) => kind === 'GRANTED').map(([studentId]) => studentId));
+  }
+
+  /** The pupils are active pupils of the school (or have a consent in `standing`), and for a teacher their mentees. */
+  private async requireWritable(
+    tx: PrismaClient,
+    user: AuthenticatedUser,
+    schoolId: string,
+    studentIds: string[],
+    standing: ReadonlySet<string> = new Set(),
+  ): Promise<void> {
     const pupils = await tx.user.findMany({ where: { id: { in: studentIds }, schoolId, role: 'STUDENT', isActive: true }, select: { id: true } });
-    if (pupils.length !== studentIds.length) {
+    const active = new Set(pupils.map((pupil) => pupil.id));
+    if (studentIds.some((studentId) => !active.has(studentId) && !standing.has(studentId))) {
       throw new UnprocessableEntityException({ code: CHECKLIST_UNKNOWN_PUPIL, message: messageOf(CHECKLIST_UNKNOWN_PUPIL) });
     }
     if (user.role === Role.TEACHER) {
@@ -564,6 +587,7 @@ export class ConsentService {
           history: ordered.map(view),
           ask: ask ? { askedAt: ask.askedAt.toISOString(), guardiansAsked: ask.asked, guardiansWaiting: ask.waiting } : null,
           canWrite: !list.closedAt && person.isActive && (mentees ? mentees.has(id) : adminWrites(user)),
+          canWithdraw: latest?.kind === 'GRANTED' && (mentees ? mentees.has(id) : adminWrites(user)),
           ofAge: false,
           guardianNoOn: null,
         });

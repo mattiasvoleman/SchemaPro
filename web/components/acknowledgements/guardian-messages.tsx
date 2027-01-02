@@ -260,6 +260,8 @@ function MessageCard({
   const grown = allOfAge(item);
   const adults = item.children.filter((child) => child.ofAge);
   const young = item.children.filter((child) => !child.ofAge);
+  // The school has written a no about these children after the question, and the guardian's own answer is a yes.
+  const overridden = item.answer === "YES" ? item.children.filter((child) => child.staffNo) : [];
   const waiting = item.consent ? item.answer === null && !item.closed && !grown : item.ackedAt === null;
   const receiptClass = "flex items-center gap-2 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
@@ -277,10 +279,11 @@ function MessageCard({
       ) : item.closed && !grown ? (
         <p className="text-sm">{t("guardian.unanswered")}</p>
       ) : null}
+      {overridden.length > 0 ? <p className="text-sm">{t("guardian.staffNo", { names: names(overridden.map((child) => child.name)) })}</p> : null}
       {grown ? (
         <p className="text-sm text-muted-foreground">{t("guardian.ofAgeAll", { count: adults.length })}</p>
       ) : item.closed ? (
-        <p className="text-sm text-muted-foreground">{t(item.answer === "YES" ? "guardian.closedYes" : "guardian.closedOther")}</p>
+        <p className="text-sm text-muted-foreground">{t(item.answer === "YES" && overridden.length === 0 ? "guardian.closedYes" : "guardian.closedOther")}</p>
       ) : item.answer ? (
         <Button type="button" variant="outline" disabled={pending} onClick={onChange}>
           {sending ? t("guardian.answering") : t("guardian.change")}

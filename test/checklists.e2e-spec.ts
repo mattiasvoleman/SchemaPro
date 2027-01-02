@@ -1079,7 +1079,7 @@ describe('/api/v1/checklists (e2e)', () => {
       expect(res.body.proofs).toEqual([
         expect.objectContaining({ id: PROOF, templateTitle: 'Cirkelsågen', voidedAt: '2026-11-04T08:00:00.000Z', voidedByName: 'Ada Rektor', voidReason: 'Fel elev', canVoid: true }),
       ]);
-      expect(res.body.consents).toEqual([{ listId: LIST, title: 'Fotografering', className: '7A', closed: false, state: 'MISSING', entry: null }]);
+      expect(res.body.consents).toEqual([{ listId: LIST, title: 'Fotografering', className: '7A', closed: false, state: 'MISSING', entry: null, canWithdraw: false }]);
       expect((tx().$executeRaw.mock.calls[0]![0] as { values: unknown[] }).values).toEqual(['PEOPLE', null, [PUPIL]]);
     });
 

@@ -145,9 +145,9 @@ function rowsOfOpenList(canWrite: boolean): ConsentRow[] {
   const grantedFirst = entry(8802, "GRANTED", -12, { givenBy: "Ines pappa" });
   const withdrawn = entry(8803, "WITHDRAWN", -2, { givenBy: "Ines pappa" });
   return [
-    { studentId: ella!.id, name: nameOf(ella!), className: "7A", inClass: true, state: "GRANTED", entry: granted, history: [granted], ask: null, canWrite, ofAge: false, guardianNoOn: null },
-    { studentId: ines!.id, name: nameOf(ines!), className: "7A", inClass: true, state: "WITHDRAWN", entry: withdrawn, history: [withdrawn, grantedFirst], ask: null, canWrite, ofAge: false, guardianNoOn: null },
-    { studentId: jamal!.id, name: nameOf(jamal!), className: "7A", inClass: true, state: "MISSING", entry: null, history: [], ask: null, canWrite, ofAge: false, guardianNoOn: null },
+    { studentId: ella!.id, name: nameOf(ella!), className: "7A", inClass: true, state: "GRANTED", entry: granted, history: [granted], ask: null, canWrite, canWithdraw: canWrite, ofAge: false, guardianNoOn: null },
+    { studentId: ines!.id, name: nameOf(ines!), className: "7A", inClass: true, state: "WITHDRAWN", entry: withdrawn, history: [withdrawn, grantedFirst], ask: null, canWrite, canWithdraw: false, ofAge: false, guardianNoOn: null },
+    { studentId: jamal!.id, name: nameOf(jamal!), className: "7A", inClass: true, state: "MISSING", entry: null, history: [], ask: null, canWrite, canWithdraw: false, ofAge: false, guardianNoOn: null },
   ];
 }
 
@@ -168,7 +168,7 @@ function detailsFor(context: GatewayContext): ConsentDetail[] {
   const [klara, leo] = STUDENT_LIST.filter((pupil) => pupil.studentGroupId === GROUPS.g7B.id);
   const closedRows: ConsentRow[] = [klara!, leo!].map((pupil, index) => {
     const answer = entry(8810 + index, "GRANTED", -40, { source: index === 0 ? "KVITTENS" : "REGISTERED", recordedByName: index === 0 ? null : nameOfStaff(TEACHERS.bo) });
-    return { studentId: pupil.id, name: nameOf(pupil), className: "7B", inClass: true, state: "GRANTED", entry: answer, history: [answer], ask: null, canWrite: false, ofAge: false, guardianNoOn: null };
+    return { studentId: pupil.id, name: nameOf(pupil), className: "7B", inClass: true, state: "GRANTED", entry: answer, history: [answer], ask: null, canWrite: false, canWithdraw: person.persona === "admin", ofAge: false, guardianNoOn: null };
   });
   const base = { createdByName: nameOfStaff(TEACHERS.anna) };
   const item = (id: string, title: string, classId: string, className: string, createdDays: number, rows: ConsentRow[], closedAt: string | null): ConsentListItem => ({
@@ -225,7 +225,7 @@ function cardOf(context: GatewayContext): PupilCard | Reply {
   return {
     student: { id: pupil.id, name: nameOf(pupil), className: GROUP_LIST.find((one) => one.id === pupil.studentGroupId)?.name ?? null },
     proofs: [...own, ...(own.length > 0 ? [make(voided, TEMPLATES[2]!, { ...voided })] : [])],
-    consents: row ? [{ listId: LIST_OPEN, title: detail.list.title, className: "7A", closed: false, state: row.state, entry: row.entry }] : [],
+    consents: row ? [{ listId: LIST_OPEN, title: detail.list.title, className: "7A", closed: false, state: row.state, entry: row.entry, canWithdraw: row.canWithdraw }] : [],
   };
 }
 

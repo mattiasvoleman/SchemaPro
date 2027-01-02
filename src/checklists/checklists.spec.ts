@@ -152,7 +152,7 @@ describe('checklists', () => {
   describe('messageOf', () => {
     it('is the Swedish sentence for a code the module knows', () => {
       expect(messageOf(CHECKLIST_NOT_FOUND)).toBe('Det finns inte, eller är inte ditt att se.');
-      expect(messageOf(CONSENT_LIST_CLOSED)).toBe('Listan är avslutad. Det går inte att skriva mer i den.');
+      expect(messageOf(CONSENT_LIST_CLOSED)).toBe('Listan är avslutad. Där går bara att återkalla ett samtycke.');
       expect(messageOf(CHECKLIST_TEMPLATE_EXISTS)).toBe('Det momentet finns redan i det ämnet.');
     });
 

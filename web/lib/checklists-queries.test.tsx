@@ -234,7 +234,7 @@ describe("writing", () => {
     expect(keysInvalidated()).toEqual([JSON.stringify(CHECKLIST_KEYS.lists)]);
   });
 
-  it("writes answers to a list, and reads that list, the lists and the cards again; a refusal reads only the list", async () => {
+  it("writes answers to a list, and reads that list, the lists and the cards again; a refusal reads the list and the cards", async () => {
     const { wrapper, keysInvalidated } = setup();
     const { result } = renderHook(() => useChecklistActions(), { wrapper });
     const body = { studentIds: ["p-ada"], kind: "GRANTED" };
@@ -249,7 +249,7 @@ describe("writing", () => {
     await act(async () => {
       await result.current.record.mutateAsync({ id: "l-1", body }).catch(() => undefined);
     });
-    expect(keysInvalidated().slice(3)).toEqual([JSON.stringify(CHECKLIST_KEYS.detailOf("l-1"))]);
+    expect(keysInvalidated().slice(3)).toEqual([JSON.stringify(CHECKLIST_KEYS.detailOf("l-1")), JSON.stringify(CHECKLIST_KEYS.card)]);
   });
 
   it("asks the guardians, with the pupils or with nothing for everyone who has not answered", async () => {

@@ -118,8 +118,11 @@ export interface AckMine {
   rule: AckRule;
   authorName: string;
   createdAt: string;
-  /** `ofAge`: a consent question does not ask about this child, who answers for themself. */
-  children: Array<{ id: string; name: string; ofAge: boolean }>;
+  /**
+   * `ofAge`: a consent question does not ask about this child, who answers for themself. `staffNo`: beside a yes of the guardian's
+   * own, a no that staff wrote after the question stands about this child. It says nothing of who wrote it.
+   */
+  children: Array<{ id: string; name: string; ofAge: boolean; staffNo: boolean }>;
   ackedAt: string | null;
   /** A question about a consent list: answered yes or no, and changeable until the list is closed. */
   consent: boolean;

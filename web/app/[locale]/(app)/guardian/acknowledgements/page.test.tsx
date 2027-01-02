@@ -112,8 +112,8 @@ describe("the guardian's messages", () => {
       mineItem({
         title: "Utflykten på torsdag",
         children: [
-          { id: "p-ada", name: "Ada Berg", ofAge: false },
-          { id: "p-leo", name: "Leo Berg", ofAge: false },
+          { id: "p-ada", name: "Ada Berg", ofAge: false, staffNo: false },
+          { id: "p-leo", name: "Leo Berg", ofAge: false, staffNo: false },
         ],
       }),
     ];
@@ -389,7 +389,7 @@ describe("a question about a consent", () => {
     question({ answer, answeredAt: AT, ackedAt: answer === "YES" ? AT : null, ...over });
 
   it("takes no answer when every child in it is of age, says so, and counts it as waiting on nobody", async () => {
-    state.list = [question({ rule: "ALL", children: [{ id: "p-ada", name: "Ada Berg", ofAge: true }] })];
+    state.list = [question({ rule: "ALL", children: [{ id: "p-ada", name: "Ada Berg", ofAge: true, staffNo: false }] })];
     renderPage();
 
     const card = (await screen.findByRole("article", { name: "Fotografering" })) as HTMLElement;
@@ -402,7 +402,7 @@ describe("a question about a consent", () => {
   });
 
   it("keeps an answer given before the child came of age, with no way to change it", async () => {
-    state.list = [answered("YES", { children: [{ id: "p-ada", name: "Ada Berg", ofAge: true }] })];
+    state.list = [answered("YES", { children: [{ id: "p-ada", name: "Ada Berg", ofAge: true, staffNo: false }] })];
     renderPage();
 
     const card = (await screen.findByRole("article", { name: "Fotografering" })) as HTMLElement;
@@ -415,8 +415,8 @@ describe("a question about a consent", () => {
     state.list = [
       question({
         children: [
-          { id: "p-ada", name: "Ada Berg", ofAge: true },
-          { id: "p-leo", name: "Leo Berg", ofAge: false },
+          { id: "p-ada", name: "Ada Berg", ofAge: true, staffNo: false },
+          { id: "p-leo", name: "Leo Berg", ofAge: false, staffNo: false },
         ],
       }),
     ];
@@ -512,6 +512,100 @@ describe("a question about a consent", () => {
     expect(within(silent).getByText("Du har inte svarat.")).toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
     expect(screen.queryByText("Väntar på dig")).not.toBeInTheDocument();
+  });
+
+  describe("a no that the school has written after the question", () => {
+    const ada = (staffNo: boolean) => ({ id: "p-ada", name: "Ada Berg", ofAge: false, staffNo });
+    const leo = (staffNo: boolean) => ({ id: "p-leo", name: "Leo Berg", ofAge: false, staffNo });
+
+    it("is said beside a yes, by the child it is about", async () => {
+      state.list = [answered("YES", { children: [ada(true), leo(false)] })];
+      renderPage();
+
+      const card = (await screen.findByRole("article", { name: "Fotografering" })) as HTMLElement;
+      expect(within(card).getByText("Skolan har skrivit in ett nej för Ada Berg.")).toBeInTheDocument();
+      expect(within(card).getByText(`Du samtycker, svarat ${momentText(AT)}`)).toBeInTheDocument();
+    });
+
+    it("is said as soon as the yes is in: the message is read again, since the answer to the press says nothing of it", async () => {
+      state.list = [question({ children: [ada(false)] })];
+      api.post.mockImplementationOnce(async () => {
+        state.list = [answered("YES", { children: [ada(true)] })];
+        return { ackedAt: AT };
+      });
+      const user = userEvent.setup();
+      renderPage();
+
+      await user.click(await screen.findByRole("button", { name: "Jag samtycker" }));
+
+      expect(await screen.findByText("Skolan har skrivit in ett nej för Ada Berg.")).toBeInTheDocument();
+      expect(api.get).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps what was answered when the read after a yes comes with an older answer", async () => {
+      state.list = [question({ children: [ada(false)] })];
+      api.post.mockImplementationOnce(async () => {
+        // The read answers with the card as it was before the press, but for the child.
+        state.list = [question({ children: [ada(true)] })];
+        return { ackedAt: AT };
+      });
+      const user = userEvent.setup();
+      renderPage();
+
+      await user.click(await screen.findByRole("button", { name: "Jag samtycker" }));
+
+      expect(await screen.findByText("Skolan har skrivit in ett nej för Ada Berg.")).toBeInTheDocument();
+      expect(screen.getByText(`Du samtycker, svarat ${momentText(AT)}`)).toBeInTheDocument();
+    });
+
+    it("keeps what was answered when the read after a yes arrives after the answer is on screen", async () => {
+      state.list = [question({ children: [ada(false)] })];
+      api.post.mockImplementationOnce(async () => {
+        // Late, as over a network: the answer is already written into the card when the read comes in.
+        api.get.mockImplementationOnce(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          return { items: [question({ children: [ada(true)] })], next: null };
+        });
+        return { ackedAt: AT };
+      });
+      const user = userEvent.setup();
+      renderPage();
+
+      await user.click(await screen.findByRole("button", { name: "Jag samtycker" }));
+
+      expect(await screen.findByText("Skolan har skrivit in ett nej för Ada Berg.")).toBeInTheDocument();
+      expect(screen.getByText(`Du samtycker, svarat ${momentText(AT)}`)).toBeInTheDocument();
+    });
+
+    it("reads nothing again after a no", async () => {
+      state.list = [question()];
+      api.post.mockResolvedValueOnce({ declinedAt: AT });
+      const user = userEvent.setup();
+      renderPage();
+
+      await user.click(await screen.findByRole("button", { name: "Jag samtycker inte" }));
+
+      expect(await screen.findByText(`Du samtycker inte, svarat ${momentText(AT)}`)).toBeInTheDocument();
+      expect(api.get).toHaveBeenCalledTimes(1);
+    });
+
+    it("is not said beside a no, nor to one who has not answered", async () => {
+      state.list = [answered("NO", { id: "a", title: "Nej-listan", children: [ada(true)] }), question({ id: "b", title: "Tyst lista", children: [ada(true)] })];
+      renderPage();
+
+      await screen.findByRole("article", { name: "Nej-listan" });
+      expect(screen.queryByText(/Skolan har skrivit in ett nej/)).not.toBeInTheDocument();
+    });
+
+    it("on an ended list, sends the reader to the school for any change and not to take a consent back", async () => {
+      state.list = [answered("YES", { closed: true, children: [ada(true)] })];
+      renderPage();
+
+      const card = (await screen.findByRole("article", { name: "Fotografering" })) as HTMLElement;
+      expect(within(card).getByText("Skolan har skrivit in ett nej för Ada Berg.")).toBeInTheDocument();
+      expect(within(card).getByText("Frågan är avslutad. Kontakta skolan om du vill ändra något.")).toBeInTheDocument();
+      expect(within(card).queryByText(/ta tillbaka ditt samtycke/)).not.toBeInTheDocument();
+    });
   });
 
   it.each(["ACK_CONSENT_LIST_CLOSED", "ACK_ANSWER_CHANGE_NEEDED"])("says that the question has moved on %s, and reads the list again", async (code) => {

@@ -8,6 +8,7 @@ import {
   itemsOf,
   withConfirmedPages,
   withDeclinedPages,
+  withReadChildren,
   withReadPages,
   type AckConfirmed,
   type AckDeclined,
@@ -232,16 +233,27 @@ export function useAckActions() {
       void queryClient.invalidateQueries({ queryKey: ACK_KEYS.usage });
     },
   });
-  // The message read again off the page that holds it and written into the pages loaded; undefined: it cannot be read.
-  const readBack = async (id: string): Promise<AckMine | undefined> => {
+  // The message read again off the page that holds it; undefined: it cannot be read.
+  const readOne = async (id: string): Promise<AckMine | undefined> => {
     const held = itemsOf(queryClient.getQueryData<Pages<AckMine>>(ACK_KEYS.mine));
     const at = held.findIndex((one) => one.id === id);
     // The page after the message above it starts with this one, whatever has come in since.
     const after = at > 0 ? held[at - 1]!.id : undefined;
     const page = await inTime(() => api.get<AckPage<AckMine>>(pageOf(`${BASE}/mine`, after))).catch(() => undefined);
-    const read = page?.items.find((one) => one.id === id);
+    return page?.items.find((one) => one.id === id);
+  };
+  // The same, written into the pages loaded.
+  const readBack = async (id: string): Promise<AckMine | undefined> => {
+    const read = await readOne(id);
     if (read) queryClient.setQueryData<Pages<AckMine>>(ACK_KEYS.mine, (data) => (data ? withReadPages(data, read) : data));
     return read;
+  };
+  // Whether the school has written a no about a child is told beside a yes only, so the gateway's answer to a yes says
+  // nothing of it: the message is read again. Its children are all that is written, since another press may have answered
+  // by the time the read is in.
+  const readChildren = async (id: string): Promise<void> => {
+    const read = await readOne(id);
+    if (read) queryClient.setQueryData<Pages<AckMine>>(ACK_KEYS.mine, (data) => (data ? withReadChildren(data, read) : data));
   };
   // One press on a message. With no answer of the gateway's own what was pressed may have been saved, so the
   // message is read again before anything is said of it, and saved counts as saved.
@@ -291,7 +303,10 @@ export function useAckActions() {
     mutationFn: ({ id, yes, change }: { id: string; yes: boolean; change: boolean }): Promise<AckConfirmed | AckDeclined> =>
       pressed<AckConfirmed | AckDeclined>(id, yes, (signal) =>
         yes
-          ? api.post<AckConfirmed>(`${BASE}/${id}/confirm`, { consent: true, ...(change ? { change: true } : {}) }, signal)
+          ? api.post<AckConfirmed>(`${BASE}/${id}/confirm`, { consent: true, ...(change ? { change: true } : {}) }, signal).then((done) => {
+              void readChildren(id);
+              return done;
+            })
           : api.post<AckDeclined>(`${BASE}/${id}/decline`, undefined, signal),
       ),
     onSuccess: (done, { id }) =>

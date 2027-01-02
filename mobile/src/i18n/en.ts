@@ -1080,6 +1080,7 @@ export const en: Messages = {
     changeToYes: 'You give your consent.',
     closedYes: 'The question is closed. Contact the school if you want to take your consent back.',
     closedOther: 'The question is closed. Contact the school if you want to change anything.',
+    staffNo: 'The school has written down a no for {names}.',
     answeredAnnounce: 'Your answer is saved: {title}',
     moved: 'The question has been closed or got another answer. What you pressed was not saved.',
     asksConsent: 'This is a question about your consent. Answer I consent or I do not consent.',

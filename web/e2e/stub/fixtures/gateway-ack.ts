@@ -231,7 +231,7 @@ function mineOf(context: GatewayContext): AckMine[] {
         rule: one.rule,
         authorName: one.authorName,
         createdAt: one.createdAt,
-        children: own.map((pupil) => ({ id: pupil.id, name: pupil.name, ofAge: false })),
+        children: own.map((pupil) => ({ id: pupil.id, name: pupil.name, ofAge: false, staffNo: false })),
         ackedAt: times.every((time) => time !== null) ? times.map((time) => time!).sort()[0]! : null,
         consent: false,
         answer: times.every((time) => time !== null) ? ("YES" as const) : null,

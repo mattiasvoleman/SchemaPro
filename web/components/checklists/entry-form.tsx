@@ -2,8 +2,11 @@
 
 import { useState } from "react";
 import { useProfile } from "@/components/profile-context";
+import { ApiError } from "@/lib/api";
 import { useChecklistActions } from "@/lib/checklists-queries";
 import {
+  CHECKLIST_UNKNOWN_PUPIL,
+  CONSENT_LIST_CLOSED,
   ENTRY_NOTE_MAX,
   GIVEN_BY_MAX,
   TICK_MAX,
@@ -100,7 +103,13 @@ export function EntryForm({
       const done = await record.mutateAsync({ id: listId, body: entryBody(form, studentIds, today) });
       onDone(done.written);
     } catch (error) {
-      setProblem(refusal(error));
+      // On an ended list, or for a pupil who has left, only a consent that stands is taken back: refused for one pupil, none does.
+      const noneStands =
+        kind === "WITHDRAWN" &&
+        studentIds.length === 1 &&
+        error instanceof ApiError &&
+        (error.code === CONSENT_LIST_CLOSED || error.code === CHECKLIST_UNKNOWN_PUPIL);
+      setProblem(noneStands ? t("entry.noneStands") : refusal(error));
     }
   };
 

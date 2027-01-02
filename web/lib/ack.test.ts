@@ -293,7 +293,7 @@ describe("reading a request", () => {
   });
 
   it("counts a consent question about pupils of age alone as waiting on nobody, and no other message", () => {
-    const child = (ofAge: boolean) => ({ id: "p", name: "P", ofAge });
+    const child = (ofAge: boolean) => ({ id: "p", name: "P", ofAge, staffNo: false });
     const one = { ackedAt: null, answer: null, closed: false };
     expect(allOfAge({ consent: true, children: [child(true), child(true)] })).toBe(true);
     expect(allOfAge({ consent: true, children: [child(true), child(false)] })).toBe(false);
