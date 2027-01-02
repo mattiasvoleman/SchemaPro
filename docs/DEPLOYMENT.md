@@ -10533,6 +10533,14 @@ Section 740 of `scripts/test/rls-policies.sql`, `src/family/leave.service.spec.t
 
 `src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `web/app/[locale]/(app)/student/attendance/page.test.tsx` and `web/lib/own-attendance.contract.test.ts`; in the app `mobile/src/services/ownAttendance.test.ts` and `mobile/src/screens/student/StudentAttendanceScreen.test.tsx`. On a real database: section 690 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-elevens-narvaro.ts` (en4, en5), run by the adapter probe.
 
+## 85. An Ångra tells a vikarie of a week's passes in one notice
+
+No migration. An *Ångra* (one lesson, several at once, or an absence withdrawn or shortened with its decisions undone) that takes away two or more of one person's vikariepass in one week writes that person one notice and one e-mail for them: `LESSON_COVER_WITHDRAWN` as before, its four fields those of the first pass, with `meta.lessonCount`, `week` and `lessons`. Passes the same *Ångra* gives back to somebody are gathered the same way, as a booking by week is (`LESSON_SUBSTITUTE` with `cover: true`). One pass in a week is told as before, and the class, its guardians and the lesson's teachers get the same rows as before, one for each lesson. The push already says a number; it counts the lessons.
+
+Notices written after the commit (more than 200 lessons, or a decision that ran long) are cut between people's weeks, never inside one, so a piece holds more than 25 lessons when one person's week does.
+
+A web page or app from before the release shows a week's row as its first pass and does not say how many there are.
+
 ## 86. Next year's intake is placed before the shift
 
 A pupil's home class may be in the active läsår or in the one that follows it (`src/users/placement.ts`). `POST` and `PATCH /api/v1/users` (Börja igen too), the batch an import makes and massflytt ask that rule; the SS12000 push and sync choose among the active läsår's classes only. A pupil who is in a class this year is not placed in next year's; the activation moves them.
@@ -10684,11 +10692,3 @@ The migration stays. Revert the code of the merge; the column is then neither wr
 ### 90.4 Tests
 
 `src/calendar/room-writers.inventory.spec.ts` and the marks' specs in web and app. On a real database: section 800 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-ny-sal.ts`.
-
-## 93. An Ångra tells a vikarie of a week's passes in one notice
-
-No migration. An *Ångra* (one lesson, several at once, or an absence withdrawn or shortened with its decisions undone) that takes away two or more of one person's vikariepass in one week writes that person one notice and one e-mail for them: `LESSON_COVER_WITHDRAWN` as before, its four fields those of the first pass, with `meta.lessonCount`, `week` and `lessons`. Passes the same *Ångra* gives back to somebody are gathered the same way, as a booking by week is (`LESSON_SUBSTITUTE` with `cover: true`). One pass in a week is told as before, and the class, its guardians and the lesson's teachers get the same rows as before, one for each lesson. The push already says a number; it counts the lessons.
-
-Notices written after the commit (more than 200 lessons, or a decision that ran long) are cut between people's weeks, never inside one, so a piece holds more than 25 lessons when one person's week does.
-
-A web page or app from before the release shows a week's row as its first pass and does not say how many there are.
