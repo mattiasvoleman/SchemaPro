@@ -95,7 +95,7 @@ function pupilOf(over: Partial<PupilOnboarding> = {}): PupilOnboarding {
     years: [{ id: "year-1", name: "2026/2027", isActive: true }],
     yearClass: { id: "g-7a", name: "7A" },
     classListsRefused: false,
-    guardians: [{ linkId: "link-1", guardianId: "gu-1", firstName: "Gun", lastName: "Ek", email: "gun@example.com", invitedAt: null, isActive: true }],
+    guardians: [{ linkId: "link-1", guardianId: "gu-1", firstName: "Gun", lastName: "Ek", email: "gun@example.com", phone: null, invitedAt: null, isActive: true }],
     halves: [
       { id: "g-7a-a", name: "7A halva A" },
       { id: "g-7a-b", name: "7A halva B" },
@@ -918,6 +918,22 @@ describe("the focus after the question Koppla bort", () => {
     await act(async () => land({ member: false }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(region("Vårdnadshavare")).toHaveFocus());
+  });
+
+  it("sets out a guardian's number to call from, and the mark instead for one with a protected identity", async () => {
+    const gun = pupilOf().guardians[0]!;
+    state.onboarding = pupilOf({
+      guardians: [
+        { ...gun, phone: "070-111 11 11" },
+        { ...gun, linkId: "link-2", guardianId: "gu-9", firstName: "Per", email: "per@example.com", protectedIdentity: true },
+      ],
+    });
+    open();
+    await loaded();
+    const section = within(region("Vårdnadshavare"));
+    expect(section.getByRole("link", { name: "070-111 11 11" })).toHaveAttribute("href", "tel:0701111111");
+    expect(section.getAllByRole("link", { name: /^070/ })).toHaveLength(1);
+    expect(section.getByText("Skyddad identitet")).toBeInTheDocument();
   });
 
   it("the next guardian's question, after one is unlinked, gives the focus back to its own button", async () => {

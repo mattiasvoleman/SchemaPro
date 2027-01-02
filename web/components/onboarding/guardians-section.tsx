@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { keepFocus, useAccess, useLeaveGuard } from "@/components/onboarding/access";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { FormField } from "@/components/ui/form-field";
@@ -13,6 +14,7 @@ import { Notice } from "@/components/ui/notice";
 import { SearchField } from "@/components/ui/search-field";
 import { SectionCard } from "@/components/ui/section-card";
 import { Link } from "@/i18n/navigation";
+import { dialled } from "@/lib/school-contact";
 import { apiErrorText } from "@/lib/api-error-text";
 import { useRegister, useSaved } from "@/lib/pupil-onboarding-queries";
 import { SECTIONS, type PupilOnboarding } from "@/lib/pupil-onboarding";
@@ -133,6 +135,12 @@ export function GuardiansSection({ data }: { data: PupilOnboarding }) {
                   {guardian.email ?? t("noAddress")}
                   {guardian.isActive ? null : ` · ${t("ended")}`}
                 </span>
+                {guardian.phone ? (
+                  <a className="block w-fit underline underline-offset-4" href={`tel:${dialled(guardian.phone)}`}>
+                    {guardian.phone}
+                  </a>
+                ) : null}
+                {guardian.protectedIdentity ? <Badge variant="warning">{t("protected")}</Badge> : null}
               </span>
               {writes("PERSONAL") ? (
                 <Button

@@ -112,7 +112,25 @@ describe('PupilOnboardingService.read', () => {
     await expect(service.read(PUPIL, admin)).resolves.not.toHaveProperty('pupil.protectedIdentity');
     tx['personProtection']!['findMany']!.mockResolvedValue([{ userId: PUPIL }]);
     await expect(service.read(PUPIL, admin)).resolves.toHaveProperty('pupil.protectedIdentity', true);
-    expect(tx['personProtection']!['findMany']).toHaveBeenLastCalledWith({ where: { schoolId: 'school-1', userId: PUPIL }, select: { userId: true } });
+    expect(tx['personProtection']!['findMany']).toHaveBeenLastCalledWith({ where: { schoolId: 'school-1', userId: { in: [PUPIL] } }, select: { userId: true } });
+  });
+
+  it('sets out a guardian’s number to call from, and not that of a guardian with a protected identity', async () => {
+    const OTHER = '33333333-3333-4333-8333-333333333333';
+    const { tx, service } = setup({
+      links: [
+        { ...LINK, guardian: { ...LINK.guardian, phone: ' 070-111 11 11 ' } },
+        { id: 'l2', guardian: { ...LINK.guardian, id: OTHER, firstName: 'Dold', phone: '070-222 22 22' } },
+      ],
+    });
+    tx['personProtection']!['findMany']!.mockResolvedValue([{ userId: OTHER }]);
+    const view = await service.read(PUPIL, admin);
+    expect(view.guardians.map((guardian) => [guardian.firstName, guardian.phone, guardian.protectedIdentity])).toEqual([
+      ['Vera', '070-111 11 11', undefined],
+      ['Dold', null, true],
+    ]);
+    // The mark is the guardian’s own: the pupil has none.
+    expect(view.pupil).not.toHaveProperty('protectedIdentity');
   });
 
   it('asks the database for a pupil of the school, and answers 404 for anybody else', async () => {
@@ -366,7 +384,7 @@ describe('PupilOnboardingService.read', () => {
     const { tx, service } = setup({ links: [LINK] });
     const view = await service.read(PUPIL, admin);
     expect(view.guardians).toEqual([
-      { linkId: 'l1', guardianId: GUARDIAN, firstName: 'Vera', lastName: 'Vik', email: 'vera@example.com', invitedAt: null, isActive: true },
+      { linkId: 'l1', guardianId: GUARDIAN, firstName: 'Vera', lastName: 'Vik', email: 'vera@example.com', phone: null, invitedAt: null, isActive: true },
     ]);
     expect(reads(tx)).toEqual([
       ['PEOPLE', [PUPIL, GUARDIAN]],
