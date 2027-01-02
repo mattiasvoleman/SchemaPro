@@ -199,9 +199,9 @@ function StudentRow({ item, onStatusChange, large, onCall }: StudentRowProps): R
           <Text style={styles.rowCallText}>{t('callHome.action')}</Text>
         </TouchableOpacity>
       ) : (
-        /* Read as one where there is a reason to hear with the name. */
         <View
           style={styles.rowWho}
+          // Read as one where there is a reason to hear with the name.
           accessible={item.reported}
           accessibilityLabel={item.reported ? `${item.student.displayName}, ${t('attendance.reportedAbsent')}` : undefined}
         >
