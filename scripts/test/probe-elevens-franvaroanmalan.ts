@@ -351,7 +351,9 @@ export async function ownAbsenceChecks(owner: Client, api: PrismaService, marker
       assert.deepEqual(recorded.rows.map((row) => row.ids), [[young.id, sibling.id, guardian.id].sort()]);
       // The day of age is read as the office reads it, through the row policies.
       const search = new SearchService(api);
-      assert.deepEqual((await search.search('Myndig', office, 'PUPILS')).people.map((hit) => [hit.id, hit.ofAge]), [[grown.id, true]]);
+      // 'Myndig' is also inside 'Omyndig', so the search finds both: only the one who is of age is marked.
+      const named = new Map((await search.search('Myndig', office, 'PUPILS')).people.map((hit) => [hit.id, hit.ofAge]));
+      assert.deepEqual([named.size, named.get(grown.id), named.get(young.id)], [2, true, undefined]);
       assert.deepEqual((await search.search('Syskon Probe', office, 'PUPILS')).people.filter((hit) => hit.id === sibling.id).map((hit) => hit.ofAge), [undefined]);
     });
   } finally {
