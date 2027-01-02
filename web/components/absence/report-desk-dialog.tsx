@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
@@ -77,6 +77,12 @@ export function ReportDeskDialog({
   const queryClient = useQueryClient();
   const searchRef = useRef<HTMLDivElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
+  // Who had the focus when the box was asked for. Read before the search field takes it (autoFocus), which the dialog's own
+  // bookkeeping does not see past: on close the focus would fall to the page's start.
+  const opener = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (open) opener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+  }, [open]);
 
   const [text, setText] = useState("");
   const [hits, setHits] = useState<SearchedPerson[] | null>(null);
@@ -261,7 +267,15 @@ export function ReportDeskDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto" onCloseAutoFocus={onCloseAutoFocus}>
+        <DialogContent
+          className="max-h-[90dvh] max-w-lg overflow-y-auto"
+          onCloseAutoFocus={(event) => {
+            onCloseAutoFocus?.(event);
+            if (event.defaultPrevented || !opener.current?.isConnected) return;
+            event.preventDefault();
+            opener.current.focus();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>{changing ? t("changeTitle") : t("report")}</DialogTitle>
             <DialogDescription>{changing ? t("changeBody") : t("reportBody")}</DialogDescription>

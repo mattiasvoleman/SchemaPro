@@ -195,6 +195,21 @@ describe("Frånvaroanmälda", () => {
     expect(within(box).getByRole("button", { name: "common.save" })).toHaveAttribute("aria-disabled", "true");
   });
 
+  it.each([
+    ["the button above the list", "absenceDesk.report"],
+    ["a row's Ändra", "absenceDesk.changeFor(Alva Ek)"],
+  ])("hands the focus back to %s when the box is closed", async (_case, name) => {
+    listed = [report("1", "Alva", "7B")];
+    renderPage();
+    const user = userEvent.setup();
+    const button = await screen.findByRole("button", { name });
+    await user.click(button);
+    await screen.findByRole("dialog");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(button).toHaveFocus());
+  });
+
   it("asks before it writes a day that has passed", async () => {
     const post = vi.spyOn(api, "post").mockImplementation(async (path: string) => (path === "/api/v1/search" ? HITS : {}) as never);
     renderPage();
