@@ -14,7 +14,7 @@ import {
   UseGuards,
   BadRequestException,
 } from '@nestjs/common';
-import { Throttle } from '@nestjs/throttler';
+import { AddressCeiling } from '../common/caller-throttler.guard';
 import { AnyAdministrator, Decides } from '../auth/decorators/area.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -80,7 +80,7 @@ export class AnalysisController {
    */
   @Get('key-figures')
   @UseGuards(AnalysisThrottlerGuard)
-  @Throttle({ default: PER_ADDRESS })
+  @AddressCeiling(PER_ADDRESS)
   keyFigures(@Query() query: KeyFiguresQueryDto, @CurrentUser() user: AuthenticatedUser): Promise<KeyFiguresResponse> {
     return this.analysis.keyFigures(query.academicYearId, user, { schedule: query.schedule === true });
   }
@@ -88,7 +88,7 @@ export class AnalysisController {
   /** `?academicYearId=&from=&to=` - lärartid per elev gånger skolans kostnad per timme, per skoldel och årskurs. */
   @Get('cost-basis')
   @UseGuards(AnalysisThrottlerGuard)
-  @Throttle({ default: PER_ADDRESS })
+  @AddressCeiling(PER_ADDRESS)
   costBasis(@Query() query: CostBasisQueryDto, @CurrentUser() user: AuthenticatedUser): Promise<CostBasisResponse> {
     return this.analysis.costBasis(query, user);
   }
@@ -96,7 +96,7 @@ export class AnalysisController {
   /** `?academicYearId=&from=&to=` - kontering per anställning och skoldel; for those who read HR data. */
   @Get('payroll-basis')
   @UseGuards(AnalysisThrottlerGuard)
-  @Throttle({ default: PER_ADDRESS })
+  @AddressCeiling(PER_ADDRESS)
   payrollBasis(@Query() query: PayrollQueryDto, @CurrentUser() user: AuthenticatedUser): Promise<PayrollBasisResponse> {
     return this.analysis.payrollBasis(query, user);
   }
@@ -108,7 +108,7 @@ export class AnalysisController {
    */
   @Post('payroll-basis/export')
   @UseGuards(AnalysisThrottlerGuard)
-  @Throttle({ default: PER_ADDRESS })
+  @AddressCeiling(PER_ADDRESS)
   payrollFile(@Body() dto: PayrollExportDto, @CurrentUser() user: AuthenticatedUser): Promise<PayrollFileResponse> {
     return this.analysis.payrollFile(dto, user);
   }

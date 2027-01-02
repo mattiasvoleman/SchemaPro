@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, UseGuards } from '@nestjs/common';
-import { Throttle } from '@nestjs/throttler';
+import { AddressCeiling } from '../common/caller-throttler.guard';
 import { Area } from '../auth/decorators/area.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -30,9 +30,9 @@ export class FirstScheduleController {
     return this.runs.start(dto, user);
   }
 
-  /** `GET /api/v1/first-schedule?academicYearId=` — the year's latest run, or `{ run: null }`: what the panel polls, so it is limited per login and not per address. */
+  /** `GET /api/v1/first-schedule?academicYearId=` — the year's latest run, or `{ run: null }`: what the panel polls, so it has a limit of its own per login. */
   @Get()
-  @Throttle({ default: PER_ADDRESS_RUN_READS })
+  @AddressCeiling(PER_ADDRESS_RUN_READS)
   @UseGuards(FirstScheduleThrottlerGuard)
   latest(@Query() query: FirstScheduleLatestQuery, @CurrentUser() user: AuthenticatedUser): Promise<{ run: FirstScheduleView | null }> {
     return this.runs.latest(query.academicYearId, user);

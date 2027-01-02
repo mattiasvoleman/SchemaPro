@@ -332,7 +332,7 @@ log looks *fine* is the port problem described above, not a crash.
 | `AI_ENGINE_API_KEY` | your `SOLVER_SECRET` from Step 6a |
 | `AI_ENGINE_TIMEOUT_MS` | leave it out. The API then waits as long as the engine says it can take, and follows the engine if you raise `SOLVER_MAX_TIME_SECONDS` later. If you set it, `120000` at the defaults and at least the engine's budget + `SOLVER_PROBE_SECONDS` + 35 s (`240000` at a 180 s budget): a production start with a shorter one is refused and says which number to change |
 | `THROTTLE_TTL_SECONDS` | `60` |
-| `THROTTLE_LIMIT` | `120` |
+| `THROTTLE_LIMIT` | `120` (calls a minute per login and route) |
 | `CORS_ORIGINS` | `http://localhost:3000` for now; corrected in Step 8 |
 
 > Every row above is needed. The API checks its settings on startup and
