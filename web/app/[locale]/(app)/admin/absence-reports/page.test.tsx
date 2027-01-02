@@ -195,7 +195,10 @@ describe("Frånvaroanmälda", () => {
     const bo = { id: "st-Bo", firstName: "Bo", lastName: "Ek", className: "3B" };
     const ida = { id: "st-Ida", firstName: "Ida", lastName: "Ek", className: null };
     families = { "st-Alva": { ofAge: false, siblings: [bo, ida] }, "st-Bo": { ofAge: false, siblings: [{ id: "st-Alva", firstName: "Alva", lastName: "Ek", className: "7B" }] } };
-    const post = vi.spyOn(api, "post").mockImplementation(async (path: string) => (path === "/api/v1/search" ? HITS : {}) as never);
+    const post = vi.spyOn(api, "post").mockImplementation(async (path: string, body?: unknown) => {
+      if (path !== "/api/v1/search") return {} as never;
+      return ((body as { text: string }).text === "Zed" ? { ...HITS, people: [] } : HITS) as never;
+    });
     renderPage();
     const { user, box, save } = await findPupil();
     await user.selectOptions(within(box).getByRole("combobox", { name: "guardian.absenceType" }), "APPOINTMENT");
@@ -213,9 +216,11 @@ describe("Frånvaroanmälda", () => {
     await waitFor(() => expect(within(box).getByRole("status").textContent).toContain("absenceDesk.sameGuardian(Ida Ek, absenceDesk.noClass)"));
     expect(within(box).getAllByRole("button", { name: /absenceDesk\.reportAlso/ })).toHaveLength(1);
 
-    // A new call starts over.
-    await user.type(within(box).getByRole("searchbox", { name: "absenceDesk.pupil" }), "Alva{Enter}");
+    // A new call starts over, also where it finds nobody.
+    await user.type(within(box).getByRole("searchbox", { name: "absenceDesk.pupil" }), "Zed{Enter}");
+    expect(await within(box).findByText("absenceDesk.noPupil")).toBeInTheDocument();
     expect(within(box).queryByRole("button", { name: /absenceDesk\.reportAlso/ })).toBeNull();
+    expect(within(box).getByRole("status").textContent).not.toContain("absenceDesk.sameGuardian");
   });
 
   it("says that a chosen pupil is of age", async () => {
