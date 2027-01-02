@@ -173,7 +173,7 @@ export function WeekProposalDialog({
                       nameOf={nameOf}
                     />
                   ) : null}
-                  {unassigned.length > 0 ? <ProposalUnassigned entries={unassigned} lessonText={lessonText} /> : null}
+                  {unassigned.length > 0 ? <ProposalUnassigned heading="h4" entries={unassigned} lessonText={lessonText} /> : null}
                   {asked.length > 0 ? (
                     <div className="space-y-1">
                       <h4 className="text-sm font-semibold">{t("week.askedTitle", { count: asked.length })}</h4>

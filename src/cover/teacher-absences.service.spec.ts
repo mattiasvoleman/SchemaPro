@@ -1,5 +1,6 @@
 import { Role } from '../auth/enums/role.enum';
 import { createPrismaMock, createTxMock, testUser, type PrismaMock, type TxMock } from '../../test/utils/prisma-mock';
+import { withManyNotices } from '../../test/utils/notice-mocks';
 import type { PrismaService } from '../database/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { RealtimeService } from '../realtime/realtime.service';
@@ -81,7 +82,7 @@ describe('TeacherAbsencesService', () => {
   beforeEach(() => {
     tx = createTxMock();
     prisma = createPrismaMock(tx);
-    notifications = { notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue([]), outboxMark: jest.fn().mockReturnValue(0), outboxTruncate: jest.fn() };
+    notifications = withManyNotices({ notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue([]), outboxMark: jest.fn().mockReturnValue(0), outboxTruncate: jest.fn() });
     realtime = { notifyCoverBoardChanged: jest.fn(), notifyLessonsChanged: jest.fn(), notifyLessonChanged: jest.fn() };
     const calendar = new CalendarLessonsService(
       prisma as unknown as PrismaService,

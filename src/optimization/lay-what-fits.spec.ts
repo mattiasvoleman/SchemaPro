@@ -82,7 +82,7 @@ describe('lay what fits', () => {
       const request = layWhatFitsRequest(week);
 
       expect(request).toMatchObject({ requestId: 'r-1', academicYearId: 'year-1', fixedLessons: [{ id: 'anon-fixed' }] });
-      expect(request.search).toEqual({ maxSeconds: 180, workers: 8, seed: 0 });
+      expect(request.search).toEqual({ maxSeconds: 240, workers: 4, seed: 0 });
       expect(request.deadlineSeconds).toBe(LAY_WHAT_FITS_WAIT_MS / 1000);
       expect(request).not.toHaveProperty('rules');
       // The prepared week is not changed: another reader of it sends what it sent.

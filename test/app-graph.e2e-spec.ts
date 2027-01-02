@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { APP_GUARD } from '@nestjs/core';
+import { SWEEP_ABOVE } from '../src/common/caller-throttler.guard';
 import { FEATURE_MODULES, GLOBAL_PROVIDERS } from './utils/test-app';
 
 /**
@@ -92,7 +93,7 @@ describe('The test harness is AppModule (e2e)', () => {
 
   it('applies the global guards in AppModule\'s order, Huvudman\'s between authentication and roles', () => {
     const app = appGuards;
-    expect(app).toEqual(['JwtAuthGuard', 'HuvudmanGuard', 'RolesGuard', 'AddressThrottlerGuard']);
+    expect(app).toEqual(['JwtAuthGuard', 'HuvudmanGuard', 'RolesGuard', 'CallerThrottlerGuard']);
     expect(guardsOf(GLOBAL_PROVIDERS)).toEqual(['HeaderAuthGuard', ...app.slice(1, -1)]);
   });
 
@@ -100,6 +101,13 @@ describe('The test harness is AppModule (e2e)', () => {
     const harness = withoutComments(readFileSync(join(__dirname, 'utils', 'test-app.ts'), 'utf8'));
     const throttled = /providers:\s*\[\s*\.\.\.GLOBAL_PROVIDERS,\s*\{\s*provide:\s*APP_GUARD,\s*useClass:\s*(\w+)/.exec(harness);
     expect(throttled?.[1]).toBe(appGuards[appGuards.length - 1]);
+  });
+
+  it('gives the global limit a store that sweeps its idle keys: a key is a login and a route, and logins come and go', () => {
+    expect(APP).toMatch(/storage: new WindowedThrottlerStorage\(Date\.now, \{ sweepAbove: SWEEP_ABOVE \}\)/);
+    // Enough for a school's people at work, few enough that the store stays small.
+    expect(SWEEP_ABOVE).toBeGreaterThanOrEqual(1_000);
+    expect(SWEEP_ABOVE).toBeLessThanOrEqual(100_000);
   });
 
   it('registers the interceptor that names the other lesson of a double booking (D1) on every route, after the serializer: the harness runs routes without it, so this is where its registration is held', () => {

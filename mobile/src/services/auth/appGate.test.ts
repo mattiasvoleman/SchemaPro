@@ -318,6 +318,14 @@ describe('the notice that the schedule has changed (SCHEDULE_CHANGED)', () => {
     expect(tapTarget(role, 'SCHEDULE_CHANGED', false, 'n1')).toBe(homeOf(role).notifications);
   });
 
+  it('opens the week of a week’s substitutes told as one (G5c) from the Notiser tab, and no other substitute notice', () => {
+    expect(scheduleTarget('TEACHER', 'LESSON_SUBSTITUTE', false, 'n1', true)).toBe('/(app)/schedule?notice=n1');
+    expect(scheduleTarget('SCHOOL_ADMIN', 'LESSON_SUBSTITUTE', true, 'n1', true)).toBe('/(app)/schedule?notice=n1');
+    expect(scheduleTarget('TEACHER', 'LESSON_SUBSTITUTE', false, 'n1')).toBeNull();
+    expect(scheduleTarget('GUARDIAN', 'LESSON_SUBSTITUTE', false, 'n1', true)).toBeNull();
+    expect(scheduleTarget('TEACHER', 'LESSON_CANCELLED', false, 'n1', true)).toBeNull();
+  });
+
   it('reads the notice’s id off the push, and none where there is none', () => {
     const push = (data: unknown) => ({ notification: { request: { content: { data } } } });
     expect(tapNoticeOf(push({ notificationId: 'n1', type: 'SCHEDULE_CHANGED' }))).toBe('n1');

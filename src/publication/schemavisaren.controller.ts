@@ -35,9 +35,8 @@ import { PUBLIC_SCHEDULE_NOT_FOUND } from '../common/problems';
 @Controller('api/v1/schemavisaren')
 @UseGuards(JwtAuthGuard, RolesGuard, StaffViewerThrottlerGuard)
 @Roles(Role.TEACHER, Role.SCHOOL_ADMIN)
-// The global limit keys on the caller's address, and these asks come from the web server: every teacher
-// reading the viewer would share one bucket. StaffViewerThrottlerGuard limits per person and per link
-// instead, and a person who asks for what does not exist is refused for a while (ViewerMissLimiter).
+// The global limit is skipped: StaffViewerThrottlerGuard limits per person and per link, and a person
+// who asks for what does not exist is refused for a while (ViewerMissLimiter).
 @SkipThrottle()
 export class SchemavisarenStaffController {
   constructor(

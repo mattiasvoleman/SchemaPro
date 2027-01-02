@@ -68,6 +68,7 @@ const DO_NOT_ASK: Record<string, string> = {
   'src/calendar/restore-halves.ts': "the halves a restore puts together, before the pairing: the later halves' rows are given to the first by one statement for all the chains, planned without nested loops (withoutNestedLoops) as the publication's band does it (g661)",
   'src/publication/split-band.ts': "the publication of a draft: the rows of the weeks of the halves a lesson was cut into are given to them by one statement, as a cut does it in Direkt (lesson-split.service.ts): the dozens of rows of each cut",
   'src/cover/cover.service.ts': "a vikarie's decision: a bulk is at most 200 lessons, one LEAD row each",
+  'src/cover/board-store.ts': "the board's bulk decisions: at most 200 lessons, each updated once and at most one teacher row taken off each",
   'src/cover/day-apply-store.ts': "a day's apply: at most 200 lessons, one teacher row taken off and one put in for each",
   'src/exams/exam-planner.service.ts': 'updates only: no key to a lesson is written',
   'src/lesson-log/lesson-log.service.ts': 'one row',

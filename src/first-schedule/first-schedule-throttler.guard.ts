@@ -5,12 +5,11 @@ import { PerLoginThrottlerGuard } from '../users/per-login-throttler.guard';
  * Per login, the reads of a run a minute (GET /api/v1/first-schedule). The timetable page asks every three seconds while a run goes, one question a tab, so a scheduler with
  * seven tabs open asks 140 times a minute. Six hundred is thirty tabs.
  *
- * The global limit of 120 is PER ADDRESS, and a school is one address: seven tabs, or two schedulers with a few each, were refused, and the panel then showed a picture
- * that no longer moved (memory throttle-per-login-not-per-address). The controller gives the global guard a ceiling of its own for the route (PER_ADDRESS_RUN_READS),
- * and this keys on the verified login.
+ * The global limit of 120 a login would refuse the seventh tab, and the panel would then show a picture that no longer moves. So this keys on the verified login with a limit of its own, and the
+ * controller gives the route a high ceiling per address (PER_ADDRESS_RUN_READS, AddressCeiling), for a school is one address.
  */
 export const PER_LOGIN_RUN_READS = { limit: 600, ttl: 60_000 };
-/** Per address, the global ThrottlerGuard's bucket for this route alone: high, because it is the school's address and not a person. */
+/** Per address, for this route alone: high, because it is the school's address and not a person. */
 export const PER_ADDRESS_RUN_READS = { limit: 6000, ttl: 60_000 };
 
 @Injectable()
