@@ -25,6 +25,8 @@ const CALLS: Record<string, Verdict[]> = {
   'src/calendar/calendar-lessons.service.ts': ['none', 'none', 'none', 'sets', 'sets'],
   'src/calendar/schedule-versions.service.ts': ['none'],
   'src/cover/cover.service.ts': ['none', 'none'],
+  // the status and the note of a bulk's decisions, written together
+  'src/cover/board-store.ts': ['none'],
   // the rooms of the exam's own new lessons; the rooms taken off them when the exam is changed
   'src/exams/exam-planner.service.ts': ['new', 'clears'],
   'src/optimization/room-optimization.service.ts': ['follows'],
