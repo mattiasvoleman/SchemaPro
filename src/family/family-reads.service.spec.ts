@@ -218,6 +218,19 @@ describe('FamilyReadsService', () => {
       expect(tx.user.findMany).not.toHaveBeenCalled();
       expect(tx.personProtection.findMany).not.toHaveBeenCalled();
     });
+
+    it('says nothing of pupils or reporters to a pupil, takes their day as before, and says of a report with no reporter that it is not their own', async () => {
+      tx.$queryRaw.mockResolvedValue([{ ofAge: false }]);
+      tx.absenceReport.findMany.mockResolvedValue([report('office', CHILD_A, ADMIN_ID), report('nobody', CHILD_A, null), report('own', CHILD_A, CHILD_A)]);
+      const rows = await service.absenceReports({ date: '2026-10-14' }, testUser({ schoolId: SCHOOL_ID, role: Role.STUDENT, userId: CHILD_A }));
+      expect(rows.map((row) => [row.id, row.byOther, row.pupil, row.reporter])).toEqual([
+        ['office', true, undefined, undefined],
+        ['nobody', true, undefined, undefined],
+        ['own', undefined, undefined, undefined],
+      ]);
+      expect((tx.absenceReport.findMany.mock.calls[0]![0] as { take: number }).take).toBe(FAMILY_READ_LIMIT);
+      expect(tx.user.findMany).not.toHaveBeenCalled();
+    });
   });
 
   /*

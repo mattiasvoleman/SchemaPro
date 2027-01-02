@@ -50,7 +50,19 @@ export function stillToReport(offered: readonly Sibling[], found: readonly Sibli
   return [...new Map([...offered, ...found].map((sibling) => [sibling.id, sibling])).values()].filter((sibling) => !reported.has(sibling.id));
 }
 
-export const newDraft = (date: string, now: string): Draft => ({ date, until: date, part: "DAY", from: now, to: "10:00", type: "SICK", note: "" });
+const clockOf = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+
+/**
+ * The times a part of the day starts with, from the clock now (HH:MM): comes later at 10.00 before ten, else on the next whole
+ * hour; between two times from now and an hour on. Never past midnight.
+ */
+export function timesFor(part: Part, now: string): { from: string; to: string } {
+  const at = Number(now.slice(0, 2)) * 60 + Number(now.slice(3, 5));
+  const to = part === "BETWEEN" ? at + 60 : at < 10 * 60 ? 10 * 60 : (Math.floor(at / 60) + 1) * 60;
+  return { from: now, to: clockOf(Math.min(to, 23 * 60 + 59)) };
+}
+
+export const newDraft = (date: string, now: string): Draft => ({ date, until: date, part: "DAY", ...timesFor("LATE", now), type: "SICK", note: "" });
 
 /** The draft a report is changed from. */
 export function draftOf(report: AbsenceReport, now: string): Draft {
@@ -95,6 +107,13 @@ export function timesHold(draft: Draft): boolean {
   return startTime === undefined || (startTime !== "" && endTime !== undefined && endTime > startTime);
 }
 
+/** Why the times cannot be sent, or null where they can. */
+export function timesProblem(draft: Draft): "timesMissing" | "timesWrong" | null {
+  if (timesHold(draft)) return null;
+  const { startTime, endTime } = timesOf(draft);
+  return startTime === "" || endTime === "" ? "timesMissing" : "timesWrong";
+}
+
 /** No answer of the gateway's own: the report may be on its way in, or already written. DATABASE_BUSY says that nothing was done. */
 export function isUnanswered(error: unknown): boolean {
   return !(error instanceof ApiError) || ((error.status >= 500 || error.code === NETWORK_FAILURE) && error.code !== "DATABASE_BUSY");
@@ -102,11 +121,12 @@ export function isUnanswered(error: unknown): boolean {
 
 /**
  * What became of a report that got no answer, read off the pupil's reports of the day: "arrived" where one by `me` with the
- * same type and times is listed, "unknown" where the list could not be read or a server on the way gave up waiting, else
+ * same type, times and note is listed, "unknown" where the list could not be read or a server on the way gave up waiting, else
  * "notListed".
  */
 export function lostReport(error: unknown, sent: ReportBody, me: string, listed: readonly AbsenceReport[] | null): "arrived" | "notListed" | "unknown" {
-  if (listed === null) return "unknown";
+  // The day's list says nothing of the other days, and an earlier report of the first one reads the same.
+  if (listed === null || "endDate" in sent) return "unknown";
   const clock = (value: string | null) => value?.slice(0, 5) ?? undefined;
   const found = listed.some(
     (report) =>
@@ -114,6 +134,7 @@ export function lostReport(error: unknown, sent: ReportBody, me: string, listed:
       report.studentId === sent.studentId &&
       report.date.slice(0, 10) === sent.date &&
       report.type === sent.type &&
+      (report.note ?? "") === ("note" in sent ? sent.note : "") &&
       clock(report.startTime) === ("startTime" in sent ? sent.startTime : undefined) &&
       clock(report.endTime) === ("endTime" in sent ? sent.endTime : undefined),
   );

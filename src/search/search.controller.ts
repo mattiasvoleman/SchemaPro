@@ -25,6 +25,6 @@ export class SearchController {
   @HttpCode(200)
   @ReadsOnly('A search: a POST so that the text, often a name, is in the body; the register it searches is one the huvudman’s reader reads.')
   search(@Body() dto: SearchDto, @CurrentUser() user: AuthenticatedUser): Promise<SearchView> {
-    return this.searches.search(dto.text, user);
+    return this.searches.search(dto.text, user, dto.only);
   }
 }

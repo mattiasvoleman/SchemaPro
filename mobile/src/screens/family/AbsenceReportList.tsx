@@ -44,8 +44,15 @@ export function AbsenceReportList({ reports, me, todayFor, nameOf, onRemoved }: 
     [onRemoved, t],
   );
 
-  const timesOf = (report: AbsenceReportRow): string | null =>
-    report.startTime ? `${report.startTime.slice(0, 5)}–${report.endTime?.slice(0, 5) ?? ''}` : null;
+  // Comes later and goes home are stored with 00:00 and 23:59, which are no times anybody reads out.
+  const timesOf = (report: AbsenceReportRow): string | null => {
+    if (!report.startTime) return null;
+    const from = report.startTime.slice(0, 5);
+    const to = report.endTime?.slice(0, 5) ?? '';
+    if (from === '00:00' && to !== '') return t('guardian.timeUntil', { time: to });
+    if (to === '23:59') return t('guardian.timeFrom', { time: from });
+    return `${from}–${to}`;
+  };
   // Two parts of one day are told apart by their times.
   const whenOf = (report: AbsenceReportRow): string =>
     [formatDate(report.date.slice(0, 10), locale), timesOf(report)].filter(Boolean).join(', ');

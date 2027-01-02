@@ -18,7 +18,10 @@
  *        nothing and takes nothing back, and reports for a child not of age;
  *   ea8  the school writes a report, is told of a saved absent mark, and the
  *        guardian reads the report as not theirs to take back;
- *   ea9  the school is told of the siblings of the pupil a call is about, never
+ *   ea9  the school takes a day of a granted leave off, and writes nothing else;
+ *   ea10 Sök with only: 'PUPILS' finds the pupil behind twenty-five adults of
+ *        one surname, and answers and logs no adult;
+ *   ea11 the school is told of the siblings of the pupil a call is about, never
  *        one of age or one with a protected identity.
  *
  * Imported by prisma-adapter-probe.ts, which hands in its `check`.
@@ -31,6 +34,7 @@ import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-
 import type { PrismaService } from '../../src/database/prisma.service';
 import { FamilyReadsService } from '../../src/family/family-reads.service';
 import { FamilyService } from '../../src/family/family.service';
+import { SearchService } from '../../src/search/search.service';
 
 type Check = (label: string, body: () => Promise<void>) => Promise<void>;
 
@@ -263,7 +267,50 @@ export async function ownAbsenceChecks(owner: Client, api: PrismaService, marker
       await assert.rejects(service.removeAbsenceReport(written.id, as(guardian)), (error: unknown) => codeOf(error) === 'ABSENCE_ONLY_REPORTER');
     });
 
-    await check('(ea9) the school is told of the siblings of the pupil a call is about, never one of age or one with a protected identity', async () => {
+    /** An administrator of the probe's school, as the office is signed in. */
+    const officeOf = async (label: string): Promise<AuthenticatedUser> => {
+      const authId = randomUUID();
+      const userId = await id(
+        `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt")
+         VALUES ($1, $2, 'Expedition', $3, 'SCHOOL_ADMIN', 'EXPEDITION', $4, true, now()) RETURNING id`,
+        [s, `${marker}-egen-anmalan-${label}@example.invalid`, label, authId],
+      );
+      return { schoolId: s, channel: 'WEB', authId, userId, role: Role.SCHOOL_ADMIN, adminProfile: 'EXPEDITION' };
+    };
+
+    await check('(ea9) the school takes a day of a granted leave off, and writes nothing else', async () => {
+      const office = await officeOf('ledighet');
+      const day = await plus(monday, 22);
+      const leave = await stored(young.id, guardian.id, day, true);
+      const [listed] = (await reads.absenceReports({ date: day } as never, office)).filter((row) => row.id === leave);
+      assert.deepEqual([listed?.removable, listed?.reporter?.kind], [true, 'LEAVE']);
+      await service.removeAbsenceReport(leave, office);
+      assert.deepEqual((await owner.query(`SELECT id FROM "AbsenceReports" WHERE "studentId" = $1 AND date = $2`, [young.id, day])).rows, []);
+    });
+
+    await check("(ea10) Sök with only: 'PUPILS' finds the pupil behind twenty-five adults of one surname, and answers and logs no adult", async () => {
+      const office = await officeOf('sok');
+      await owner.query(
+        `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+         SELECT $1, $2 || n || '@example.invalid', 'Anna', 'Testsson', 'GUARDIAN', gen_random_uuid(), true, now() FROM generate_series(1, 25) n`,
+        [s, `${marker}-egen-anmalan-testsson-`],
+      );
+      const pupil = await person('STUDENT', 'Zelda');
+      await owner.query(`UPDATE "Users" SET "lastName" = 'Testsson' WHERE id = $1`, [pupil.id]);
+      const search = new SearchService(api);
+
+      const everybody = await search.search('Testsson', office);
+      assert.deepEqual([everybody.people.length, everybody.people.some((hit) => hit.id === pupil.id), everybody.more], [20, false, true]);
+      const pupils = await search.search('Testsson', office, 'PUPILS');
+      assert.deepEqual([pupils.people.map((hit) => hit.id), pupils.groups, pupils.rooms, pupils.more], [[pupil.id], [], [], false]);
+      const recorded = await owner.query<{ n: number }>(
+        `SELECT cardinality("subjectIds")::int AS n FROM "PersonalDataAccess" WHERE "schoolId" = $1 AND "actorId" = $2 AND kind = 'PEOPLE' ORDER BY n`,
+        [s, office.userId],
+      );
+      assert.deepEqual(recorded.rows.map((row) => row.n), [1, 20]);
+    });
+
+    await check('(ea11) the school is told of the siblings of the pupil a call is about, never one of age or one with a protected identity', async () => {
       const sibling = await person('STUDENT', 'Syskon');
       const hidden = await person('STUDENT', 'Skyddat');
       await owner.query(`INSERT INTO "PersonProtections" ("userId", "schoolId", source) VALUES ($1, $2, 'MANUAL')`, [hidden.id, s]);
@@ -275,13 +322,7 @@ export async function ownAbsenceChecks(owner: Client, api: PrismaService, marker
         hidden.id,
         classmate.id,
       ]);
-      const adminAuth = randomUUID();
-      const adminId = await id(
-        `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt")
-         VALUES ($1, $2, 'Syskon', 'Expedition', 'SCHOOL_ADMIN', 'EXPEDITION', $3, true, now()) RETURNING id`,
-        [s, `${marker}-egen-anmalan-syskon@example.invalid`, adminAuth],
-      );
-      const office: AuthenticatedUser = { schoolId: s, channel: 'WEB', authId: adminAuth, userId: adminId, role: Role.SCHOOL_ADMIN, adminProfile: 'EXPEDITION' };
+      const office = await officeOf('expedition-syskon');
 
       assert.deepEqual(await reads.siblings({ studentId: young.id }, office), {
         ofAge: false,
@@ -293,7 +334,7 @@ export async function ownAbsenceChecks(owner: Client, api: PrismaService, marker
       const recorded = await owner.query<{ ids: string[] }>(
         `SELECT ARRAY(SELECT x::text FROM unnest("subjectIds") x ORDER BY x) AS ids FROM "PersonalDataAccess"
           WHERE "schoolId" = $1 AND "actorId" = $2 AND kind = 'GUARDIANS'`,
-        [s, adminId],
+        [s, office.userId],
       );
       assert.deepEqual(recorded.rows.map((row) => row.ids), [[young.id, sibling.id, guardian.id].sort()]);
     });

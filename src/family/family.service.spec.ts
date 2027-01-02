@@ -511,6 +511,20 @@ describe('FamilyService', () => {
       expect(recordedReads(tx)).toEqual([]);
     });
 
+    it('logs the read where the register holds marks, though none is within the report’s time', async () => {
+      await expect(service.createAbsenceReport(dto({ startTime: '18:00', endTime: '19:00' }) as any, testUser({ channel: 'WEB' }))).resolves.toMatchObject({ registeredAbsent: 0 });
+      expect(recordedReads(tx)).toEqual([{ kind: 'ATTENDANCE', channel: 'WEB', ids: [STUDENT_ID] }]);
+    });
+
+    it('says nothing of the register to a pupil of age, and reads none of it', async () => {
+      tx.$queryRaw.mockResolvedValue([{ ofAge: true }]);
+      tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
+      jest.useFakeTimers({ now: new Date('2026-08-07T08:00:00.000Z') });
+      const answer = await service.createAbsenceReport(dto() as any, testUser({ role: Role.STUDENT, userId: STUDENT_ID, schoolId: SCHOOL_ID }));
+      expect(answer).not.toHaveProperty('registeredAbsent');
+      expect(tx.attendanceRecord.findMany).not.toHaveBeenCalled();
+    });
+
     it('says nothing of the register to a guardian, and reads none of it', async () => {
       tx.guardianStudent.findFirst.mockResolvedValue({ id: LINK_ID });
       const answer = await service.createAbsenceReport(dto() as any, guardianUser());
@@ -852,6 +866,16 @@ describe('FamilyService', () => {
       });
       expect(written()).toEqual(['2026-08-20', '2026-08-24', '2026-08-25']);
       expect(answer).toMatchObject({ alreadyReported: ['2026-08-21'] });
+    });
+
+    it('asks the register about every school day of the period for the school, those reported already among them', async () => {
+      tx.absenceReport.findMany.mockResolvedValue([{ date: at('2026-08-21') }]);
+      tx.attendanceRecord.findMany.mockResolvedValue([]);
+
+      await service.createAbsenceReport(several() as any, testUser({ schoolId: SCHOOL_ID }));
+
+      const [query] = tx.attendanceRecord.findMany.mock.calls[0] as [{ where: { calendarLesson: { date: { in: Date[] } } } }];
+      expect(query.where.calendarLesson.date.in.map((date) => date.toISOString().slice(0, 10)).sort()).toEqual(['2026-08-20', '2026-08-21', '2026-08-24', '2026-08-25']);
     });
 
     it('refuses when every school day is reported already', async () => {

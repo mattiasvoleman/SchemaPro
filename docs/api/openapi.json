@@ -45633,6 +45633,12 @@
             "type": "string",
             "minLength": 2,
             "maxLength": 100
+          },
+          "only": {
+            "type": "string",
+            "enum": [
+              "PUPILS"
+            ]
           }
         },
         "required": [

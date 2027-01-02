@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { byClass, DAY_LIMIT, draftOf, isCapped, isUnanswered, lostReport, newDraft, pupilCount, reportBody, stillToReport, timesHold } from "@/lib/absence-desk";
+import { byClass, DAY_LIMIT, draftOf, isCapped, isUnanswered, lostReport, newDraft, pupilCount, reportBody, stillToReport, timesFor, timesHold, timesProblem } from "@/lib/absence-desk";
+import { absenceSpan } from "@/lib/absence-span";
 import { ApiError } from "@/lib/api";
 import { NETWORK_FAILURE } from "@/lib/network-failure";
 import type { AbsenceReport } from "@/lib/types";
@@ -111,5 +112,73 @@ describe("the day's list", () => {
 
   it("counts pupils, not reports", () => {
     expect(pupilCount([...rows, of("6", "Bo", "Ek", "10A")])).toBe(5);
+  });
+});
+
+describe("a lost answer: what the list can and cannot say", () => {
+  const lost = new ApiError(0, "offline", NETWORK_FAILURE);
+  const earlier = report({ startTime: "00:00:00", endTime: "10:00:00" });
+
+  it("says nothing is known of several days, though the first one is listed already", () => {
+    const sent = reportBody("st-1", { ...draft, until: "2026-10-16" });
+    expect(lostReport(lost, sent, "admin-1", [report()])).toBe("unknown");
+  });
+
+  it.each([
+    ["another end", { part: "LATE" as const, to: "11:00" }],
+    ["another start", { part: "BETWEEN" as const, from: "08:00", to: "10:00" }],
+  ])("does not take a report of %s for the one that was sent", (_case, change) => {
+    expect(lostReport(lost, reportBody("st-1", { ...draft, ...change }), "admin-1", [earlier])).toBe("notListed");
+  });
+});
+
+describe("the times a part of the day starts with", () => {
+  it.each([
+    ["08:15", "LATE" as const, "10:00"],
+    ["09:59", "LATE" as const, "10:00"],
+    ["10:00", "LATE" as const, "11:00"],
+    ["13:20", "LATE" as const, "14:00"],
+    ["23:30", "LATE" as const, "23:59"],
+    ["08:15", "BETWEEN" as const, "09:15"],
+    ["23:30", "BETWEEN" as const, "23:59"],
+  ])("at %s, %s runs to %s", (now, part, to) => {
+    expect(timesFor(part, now)).toEqual({ from: now, to });
+  });
+
+  it("a new draft is ready for a pupil who comes later", () => {
+    expect(newDraft("2026-10-14", "11:30")).toMatchObject({ part: "DAY", from: "11:30", to: "12:00" });
+  });
+
+  it("reads a report of comes later back as that", () => {
+    expect(draftOf(report({ startTime: "00:00:00", endTime: "10:00:00" }), "11:30")).toMatchObject({ part: "LATE", to: "10:00" });
+  });
+
+  it("says whether a time is missing or the two do not hold together", () => {
+    expect(timesProblem(draft)).toBeNull();
+    expect(timesProblem({ ...draft, part: "LATE", to: "" })).toBe("timesMissing");
+    expect(timesProblem({ ...draft, part: "LEAVES", from: "" })).toBe("timesMissing");
+    expect(timesProblem({ ...draft, part: "BETWEEN", from: "10:00", to: "09:00" })).toBe("timesWrong");
+  });
+});
+
+describe("the times of a report as they are read", () => {
+  const words = { fullDay: () => "hela", until: (time: string) => `till ${time}`, from: (time: string) => `från ${time}` };
+  it.each([
+    [null, null, "hela"],
+    ["00:00:00", "10:00:00", "till 10:00"],
+    ["13:10:00", "23:59:00", "från 13:10"],
+    ["09:00:00", "10:00:00", "09:00–10:00"],
+  ])("%s to %s is %s", (startTime, endTime, said) => {
+    expect(absenceSpan({ startTime, endTime }, words)).toBe(said);
+  });
+});
+
+describe("a lost answer and the note", () => {
+  const lost = new ApiError(0, "offline", NETWORK_FAILURE);
+  it("does not take an earlier report with another note for the one that was sent", () => {
+    const sent = reportBody("st-1", { ...draft, note: "Feber" });
+    expect(lostReport(lost, sent, "admin-1", [report()])).toBe("notListed");
+    expect(lostReport(lost, sent, "admin-1", [report({ note: "Feber" })])).toBe("arrived");
+    expect(lostReport(lost, reportBody("st-1", draft), "admin-1", [report({ note: "Feber" })])).toBe("notListed");
   });
 });
