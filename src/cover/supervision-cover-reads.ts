@@ -113,6 +113,23 @@ export interface PassCalendar {
   inactiveFrom: Map<string, string>;
 }
 
+/** A lov row as `closedFor` reads it: a tioårig läsår's lov are stated in its own numbering, and an area's span is NIOARIG. */
+export function closureOf(
+  row: { startDate: Date; endDate: Date; minGradeLevel: number | null; maxGradeLevel: number | null },
+  numbering: GradeNumbering,
+): ClosedRange {
+  const span =
+    row.minGradeLevel === null || row.maxGradeLevel === null
+      ? null
+      : toNioarigSpan({ min: row.minGradeLevel, max: row.maxGradeLevel }, numbering);
+  return {
+    startDate: asDay(row.startDate),
+    endDate: asDay(row.endDate),
+    minGradeLevel: span?.min ?? row.minGradeLevel,
+    maxGradeLevel: span?.max ?? row.maxGradeLevel,
+  };
+}
+
 export async function readPassCalendar(
   tx: PrismaClient,
   args: { areaIds: readonly string[]; yearIds: readonly string[]; teacherIds: readonly string[]; timezone: string },
@@ -151,20 +168,9 @@ export async function readPassCalendar(
   const numberingOf = new Map(years.map((year) => [year.id, (year.gradeNumbering ?? 'NIOARIG') as GradeNumbering]));
   const closures = new Map<string, ClosedRange[]>();
   for (const row of breaks) {
-    // A tioårig läsår's lov are stated in its own numbering; the area's span is NIOARIG.
-    const numbering = numberingOf.get(row.academicYearId) ?? 'NIOARIG';
-    const span =
-      row.minGradeLevel === null || row.maxGradeLevel === null
-        ? null
-        : toNioarigSpan({ min: row.minGradeLevel, max: row.maxGradeLevel }, numbering);
     closures.set(row.academicYearId, [
       ...(closures.get(row.academicYearId) ?? []),
-      {
-        startDate: asDay(row.startDate),
-        endDate: asDay(row.endDate),
-        minGradeLevel: span?.min ?? row.minGradeLevel,
-        maxGradeLevel: span?.max ?? row.maxGradeLevel,
-      },
+      closureOf(row, numberingOf.get(row.academicYearId) ?? 'NIOARIG'),
     ]);
   }
   return {

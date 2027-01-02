@@ -13,9 +13,9 @@
 //
 // That is the whole reason the create and update calls are not plain CRUD.
 // Entering a sportlov throws away a week of pupils' calendar lessons; the
-// endpoint answers with how many it took (src/resources/school-breaks.service.ts,
-// removeLessonsInside) and the count is printed in a live region that stays on
-// screen. Three cheaper designs were rejected:
+// endpoint answers with how many it took (src/resources/school-breaks.service.ts)
+// and the count is printed in a live region that stays on screen. Three cheaper
+// designs were rejected:
 //
 //   * a toast alone — sonner dismisses itself after a few seconds, and "42
 //     lektioner togs bort" is not a thing to say once and let scroll away;
@@ -102,6 +102,7 @@ import {
   useSchoolBreakActions,
   useSchoolBreaks,
   useSubjects,
+  type RemovedLesson,
 } from "@/lib/queries";
 import {
   creditsInside,
@@ -151,6 +152,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { RemovedLessons } from "@/components/schedule/removed-lessons";
 import { apiErrorText } from "@/lib/api-error-text";
 
 const KINDS: BreakKind[] = ["HOLIDAY", "STAFF_DAY"];
@@ -215,6 +217,8 @@ const EMPTY_FORM: BreakForm = {
 interface RemovalNotice {
   name: string;
   removed: number;
+  /** Of those, the ones put on the day by hand: named under the sentence. */
+  oneOffs: readonly RemovedLesson[];
   /** Set when a whole calendar was saved at once (Skolans kalender): the lov made and moved, and no single name. */
   calendar?: { created: number; updated: number };
 }
@@ -426,7 +430,7 @@ export default function BreaksPage() {
       // Read off the ANSWER, not off `body`: the name that goes into the
       // sentence is the one the row now holds, and the count is a fact only the
       // server had.
-      setNotice({ name: saved.name, removed: saved.removedCalendarLessons });
+      setNotice({ name: saved.name, removed: saved.removedCalendarLessons, oneOffs: saved.removedExtraOrMovedLessons ?? [] });
       toast.success(editing ? tCommon("updated") : tCommon("created"));
       setDialogOpen(false);
     } catch (error) {
@@ -526,23 +530,25 @@ export default function BreaksPage() {
         the page's space-y-4 does not draw a second gap around nothing, and
         still in the accessibility tree, which display:none would take it out
         of — and back in WITH its text, the very thing this region exists to
-        avoid. The Notice inside has no role of its own; this region speaks.
+        avoid. The Notice around it has no role of its own; this region speaks.
+
+        The list of lessons is beside it and not in it: an atomic region reads
+        all it holds at once, and a hundred rows are not an announcement. The
+        region says how many; the list is there to be read.
       */}
-      <div
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        className={notice ? undefined : "sr-only"}
-      >
-        {notice ? (
-          <Notice role={null} className="max-w-prose leading-relaxed">
-            {notice.calendar
-              ? t("calendar.savedNotice", { ...notice.calendar, removed: notice.removed })
-              : notice.removed > 0
-                ? t("removedLessons", { name: notice.name, count: notice.removed })
-                : t("removedNone", { name: notice.name })}
-          </Notice>
-        ) : null}
+      <div className={notice ? undefined : "sr-only"}>
+        <Notice role={null} className="max-w-prose leading-relaxed">
+          <div role="status" aria-live="polite" aria-atomic="true">
+            {notice
+              ? notice.calendar
+                ? t("calendar.savedNotice", { ...notice.calendar, removed: notice.removed })
+                : notice.removed > 0
+                  ? t("removedLessons", { name: notice.name, count: notice.removed })
+                  : t("removedNone", { name: notice.name })
+              : null}
+          </div>
+          {notice ? <RemovedLessons lessons={notice.oneOffs} /> : null}
+        </Notice>
       </div>
 
       {refetchFailed ? (
@@ -865,6 +871,7 @@ export default function BreaksPage() {
                 setNotice({
                   name: "",
                   removed: result.removedCalendarLessons,
+                  oneOffs: result.removedExtraOrMovedLessons ?? [],
                   calendar: { created: result.created, updated: result.updated },
                 })
               }

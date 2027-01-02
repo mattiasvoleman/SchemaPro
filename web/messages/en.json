@@ -2595,7 +2595,13 @@
     "gradeHint": "The break applies to every class with students in the span. Teaching groups without a year of their own are not affected — their lessons stay and remain visible in the calendar.",
     "gradeAll": "The whole school",
     "gradeRange": "Years {min}–{max}",
-    "deletesWarning": "Saving removes published lessons inside the period from the calendar. Lessons that have already happened, been cancelled, or had attendance recorded are left alone. Shortening or deleting the break does not bring back lessons that were already removed.",
+    "deletesWarning": "Saving removes the published lessons, lunch sittings and recesses on the days this break closes that were not closed already, extra lessons and lessons moved there among them. Lessons that have already happened, been cancelled, or had attendance recorded are left alone, and whatever is put on a closed day afterwards stays. Booked substitutes are told. Shortening or deleting the break does not bring back what was removed.",
+    "removedOneOffs": {
+      "title": "{count, plural, =1 {Among those removed was one extra lesson, or one moved to that day:} other {Among those removed were # extra lessons or lessons moved to those days:}}",
+      "previewTitle": "{count, plural, =1 {Among those to be removed is one extra lesson, or one moved to that day:} other {Among those to be removed are # extra lessons or lessons moved to those days:}}",
+      "extra": "{when} {subject}, {group} (extra lesson)",
+      "moved": "{when} {subject}, {group} (moved there)"
+    },
     "removedLessons": "{name} saved. {count, plural, =1 {1 published lesson was removed from the calendar.} other {# published lessons were removed from the calendar.}}",
     "removedNone": "{name} saved. No published lessons needed removing.",
     "deleteBody": "The break leaves the list and the curriculum's hours count that week as taught again. The lessons removed when the break was entered do not come back.",
@@ -2656,6 +2662,7 @@
       "counting": "Counting what it removes…",
       "countFailed": "The lessons could not be counted. {count, plural, =1 {1 break} other {# breaks}} can be saved anyway, and the number of lessons removed is shown afterwards.",
       "willSave": "{count, plural, =1 {1 break is saved} other {# breaks are saved}}. {lessons, plural, =0 {No published lessons are removed.} =1 {1 published lesson is removed from the calendar.} other {# published lessons are removed from the calendar.}}",
+      "listed": "{count, plural, =1 {1 of them is an extra or moved lesson, listed below.} other {# of them are extra or moved lessons, listed below.}}",
       "save": "{count, plural, =0 {Add} =1 {Add 1 break} other {Add # breaks}}",
       "saved": "{count, plural, =1 {1 break was saved} other {# breaks were saved}}.",
       "savedNotice": "{created, plural, =0 {} =1 {1 break was added. } other {# breaks were added. }}{updated, plural, =0 {} =1 {1 break was moved. } other {# breaks were moved. }}{removed, plural, =0 {No published lessons needed removing.} =1 {1 published lesson was removed from the calendar.} other {# published lessons were removed from the calendar.}}"

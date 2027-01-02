@@ -389,6 +389,25 @@ describe("Vad som sägs när lektioner försvinner", () => {
     expect(notice().textContent).toBe("removedLessons(Sportlov|42)");
   });
 
+  it("names the extra and moved-in lessons among them, under the count", async () => {
+    createMock.mockResolvedValue({
+      ...savedAs({ ...HOSTLOV, name: "Sportlov" }, 3),
+      removedExtraOrMovedLessons: [{ date: "2027-02-23", startTime: "08:00", subjectName: "Matematik", groupName: "8A", kind: "EXTRA" }],
+    });
+    render(<BreaksPage />);
+    const user = await openCreate();
+
+    fireEvent.change(screen.getByLabelText("name"), { target: { value: "Sportlov" } });
+    fillDates("2027-02-22", "2027-02-26");
+    await user.click(screen.getByRole("button", { name: "save" }));
+
+    const panel = notice().parentElement!;
+    expect(within(panel).getByText("title(1)")).toBeInTheDocument();
+    expect(within(panel).getAllByRole("listitem")).toHaveLength(1);
+    // Beside the region, not in it: the region is atomic, and would read every row.
+    expect(within(notice()).queryByRole("listitem")).toBeNull();
+  });
+
   it("says so when a lov removed nothing, rather than going quiet", async () => {
     // Silence would be ambiguous exactly where it must not be: an admin who
     // saved a sportlov and heard nothing cannot tell "no lessons were
@@ -463,8 +482,9 @@ describe("Vad som sägs när lektioner försvinner", () => {
     fillDates("2027-02-22", "2027-02-26");
     await user.click(screen.getByRole("button", { name: "save" }));
 
-    expect(notice().innerHTML).not.toContain("destructive");
-    expect(notice().className).not.toContain("sr-only");
+    const box = notice().closest("[data-tone]")!.parentElement!;
+    expect(box.innerHTML).not.toContain("destructive");
+    expect(box.className).not.toContain("sr-only");
   });
 
   it("says on the delete confirm that the lessons do not come back", async () => {

@@ -506,9 +506,20 @@ export interface SchoolBreakInput {
   maxGradeLevel: number | null;
 }
 
+/** A lesson a lov takes that the week did not have: added by hand, or moved there. The day and the clock are the school's. */
+export interface RemovedLesson {
+  date: string;
+  startTime: string;
+  subjectName: string;
+  groupName: string;
+  kind: "EXTRA" | "MOVED";
+}
+
 export interface SchoolBreakWriteResult extends SchoolBreak {
   /** Published, still-scheduled, register-free lessons the break threw away. */
   removedCalendarLessons: number;
+  /** Of those, the ones added by hand or moved there; absent from a gateway that does not say. */
+  removedExtraOrMovedLessons?: RemovedLesson[];
 }
 
 export function useSchoolBreakActions() {

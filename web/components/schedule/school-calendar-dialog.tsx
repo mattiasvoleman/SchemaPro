@@ -18,6 +18,7 @@ import { useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Loader2, Upload } from "lucide-react";
+import { RemovedLessons } from "@/components/schedule/removed-lessons";
 import {
   calendarBody,
   diffCalendar,
@@ -335,12 +336,19 @@ export function SchoolCalendarDialog({ open, onOpenChange, year, breaks, onSaved
           ) : count.isError ? (
             tc("countFailed", { count: savable })
           ) : (
-            tc("willSave", { count: savable, lessons: lessons ?? 0 })
+            <>
+              {tc("willSave", { count: savable, lessons: lessons ?? 0 })}
+              {/* The list below is not read out; that it is there is, before anything is saved. */}
+              {(lessons ?? 0) > 0 && (count.data?.removedExtraOrMovedLessons?.length ?? 0) > 0
+                ? ` ${tc("listed", { count: count.data!.removedExtraOrMovedLessons!.length })}`
+                : null}
+            </>
           )}
         </div>
         {savable > 0 && (lessons ?? 0) > 0 ? (
           <Notice role={null} className="leading-relaxed">
             {t("deletesWarning")}
+            <RemovedLessons lessons={count.data?.removedExtraOrMovedLessons ?? []} preview />
           </Notice>
         ) : null}
 
