@@ -35,7 +35,9 @@ import {
   matchesPupil,
   metIn,
   namesOf,
+  allOfAge,
   pupilStanding,
+  pupilsAsked,
   pupilsNotMet,
   reminderOf,
   setChosen,
@@ -257,6 +259,7 @@ describe("reading a request", () => {
     name: "n",
     className: null,
     met,
+    ofAge: false,
     guardians: states.map(guardian),
   });
 
@@ -278,6 +281,27 @@ describe("reading a request", () => {
   it("keeps the pupils still to hear from", () => {
     const rows = [row(true, "CONFIRMED"), row(false, "WAITING")];
     expect(pupilsNotMet(rows)).toEqual([rows[1]]);
+  });
+
+  it("says a pupil of age answers on the list, and waits on them for nothing", () => {
+    const grown = { ...row(false, "WAITING"), id: "grown", ofAge: true };
+    const rows = [row(true, "CONFIRMED"), row(false, "WAITING"), grown];
+    expect(pupilStanding(grown)).toBe("OF_AGE");
+    expect(pupilStanding({ ...row(true, "CONFIRMED"), ofAge: true })).toBe("OF_AGE");
+    expect(pupilsAsked(rows)).toEqual(rows.slice(0, 2));
+    expect(pupilsNotMet(rows)).toEqual([rows[1]]);
+  });
+
+  it("counts a consent question about pupils of age alone as waiting on nobody, and no other message", () => {
+    const child = (ofAge: boolean) => ({ id: "p", name: "P", ofAge });
+    const one = { ackedAt: null, answer: null, closed: false };
+    expect(allOfAge({ consent: true, children: [child(true), child(true)] })).toBe(true);
+    expect(allOfAge({ consent: true, children: [child(true), child(false)] })).toBe(false);
+    expect(allOfAge({ consent: false, children: [child(true)] })).toBe(false);
+    expect(allOfAge({ consent: true, children: [] })).toBe(false);
+    expect(waitingFor([{ ...one, consent: true, children: [child(true)] }])).toBe(0);
+    expect(waitingFor([{ ...one, consent: true, children: [child(true), child(false)] }])).toBe(1);
+    expect(waitingFor([{ ...one, consent: false, children: [child(true)] }])).toBe(1);
   });
 
   it("says how full a limit is: ok, near from three quarters of it, reached at all of it", () => {
@@ -320,9 +344,11 @@ describe("reading a request", () => {
   });
 
   it("calls a request done when every pupil the reader sees is, and not when the reader sees none", () => {
-    expect(isDone({ pupils: 3, met: 3 })).toBe(true);
-    expect(isDone({ pupils: 3, met: 2 })).toBe(false);
-    expect(isDone({ pupils: 0, met: 0 })).toBe(false);
+    expect(isDone({ pupils: 3, met: 3, allOfAge: false })).toBe(true);
+    expect(isDone({ pupils: 3, met: 2, allOfAge: false })).toBe(false);
+    expect(isDone({ pupils: 0, met: 0, allOfAge: false })).toBe(false);
+    // A question about pupils of age alone is done: they answer on the list.
+    expect(isDone({ pupils: 0, met: 0, allOfAge: true })).toBe(true);
   });
 });
 

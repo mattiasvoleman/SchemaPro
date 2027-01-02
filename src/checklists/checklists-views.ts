@@ -110,6 +110,10 @@ export interface ConsentRow {
   ask: ConsentAskView | null;
   /** The caller may write an answer for this pupil (their mentee; an administrator under Drift: all). */
   canWrite: boolean;
+  /** Of age, so the pupil answers for themself and the guardians are not asked; said only to a caller who may write the answer. */
+  ofAge: boolean;
+  /** The day of a guardian's no in Rastra that still stands, whatever row decides the state; said only to a caller who may write the answer. */
+  guardianNoOn: string | null;
 }
 
 export interface ConsentListItem {
@@ -143,6 +147,8 @@ export interface ConsentAsked {
   pupils: number;
   guardians: number;
   withoutGuardian: string[];
+  /** Chosen pupils who are of age and were not asked about: they answer for themselves. */
+  ofAge: number;
 }
 
 export interface ConsentClosed {

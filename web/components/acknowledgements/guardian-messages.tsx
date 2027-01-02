@@ -10,6 +10,8 @@ import {
   ACK_CONSENT_LIST_CLOSED,
   ACK_CUSTODY_ENDED,
   ACK_NOT_FOUND,
+  ACK_PUPIL_OF_AGE,
+  allOfAge,
   itemsOf,
   waitingFor,
   type AckMine,
@@ -75,7 +77,8 @@ export function GuardianMessages() {
   const items = itemsOf(mine.data);
   const pending = confirm.isPending || answer.isPending;
   const [gone, setGone] = useState(false);
-  const [moved, setMoved] = useState(false);
+  // Why a press was not taken, when the question has changed under the reader.
+  const [moved, setMoved] = useState<"moved" | "ofAgeRefused" | null>(null);
   // The consent question whose answer the guardian is about to change; asked before it is sent.
   const [changing, setChanging] = useState<AckMine | null>(null);
   const [failed, setFailed] = useState<{ id: string; how: Failed } | null>(null);
@@ -98,7 +101,7 @@ export function GuardianMessages() {
   const press = async (item: AckMine, yes: boolean | null = null) => {
     if (pending) return;
     setGone(false);
-    setMoved(false);
+    setMoved(null);
     setFailed(null);
     try {
       if (yes === null) await confirm.mutateAsync(item.id);
@@ -109,8 +112,8 @@ export function GuardianMessages() {
       if (error instanceof ApiError && (error.code === ACK_CUSTODY_ENDED || error.code === ACK_NOT_FOUND)) {
         setGone(true);
         setAnnouncement("");
-      } else if (error instanceof ApiError && (error.code === ACK_CONSENT_LIST_CLOSED || error.code === ACK_ANSWER_CHANGE_NEEDED)) {
-        setMoved(true);
+      } else if (error instanceof ApiError && (error.code === ACK_CONSENT_LIST_CLOSED || error.code === ACK_ANSWER_CHANGE_NEEDED || error.code === ACK_PUPIL_OF_AGE)) {
+        setMoved(error.code === ACK_PUPIL_OF_AGE ? "ofAgeRefused" : "moved");
         setAnnouncement("");
       } else {
         setFailed({ id: item.id, how: error instanceof PressFailure ? error.kind : "FAILED" });
@@ -198,7 +201,7 @@ export function GuardianMessages() {
       ) : null}
       {moved ? (
         <Notice tone="warning" role="alert" title={t("guardian.movedTitle")}>
-          {t("guardian.moved")}
+          {t(`guardian.${moved}`)}
         </Notice>
       ) : null}
       {list()}
@@ -253,7 +256,11 @@ function MessageCard({
     if (focusReceipt && (item.consent ? item.answeredAt : item.ackedAt)) receipt.current?.focus();
   }, [focusReceipt, item.consent, item.ackedAt, item.answeredAt]);
 
-  const waiting = item.consent ? item.answer === null && !item.closed : item.ackedAt === null;
+  // A consent question does not ask about a child who is of age: all of them, and the card takes no answer.
+  const grown = allOfAge(item);
+  const adults = item.children.filter((child) => child.ofAge);
+  const young = item.children.filter((child) => !child.ofAge);
+  const waiting = item.consent ? item.answer === null && !item.closed && !grown : item.ackedAt === null;
   const receiptClass = "flex items-center gap-2 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
   const consent = () => (
@@ -267,10 +274,12 @@ function MessageCard({
           )}
           {t(item.answer === "YES" ? "guardian.answeredYes" : "guardian.answeredNo", { moment: moment(item.answeredAt) })}
         </p>
-      ) : item.closed ? (
+      ) : item.closed && !grown ? (
         <p className="text-sm">{t("guardian.unanswered")}</p>
       ) : null}
-      {item.closed ? (
+      {grown ? (
+        <p className="text-sm text-muted-foreground">{t("guardian.ofAgeAll", { count: adults.length })}</p>
+      ) : item.closed ? (
         <p className="text-sm text-muted-foreground">{t(item.answer === "YES" ? "guardian.closedYes" : "guardian.closedOther")}</p>
       ) : item.answer ? (
         <Button type="button" variant="outline" disabled={pending} onClick={onChange}>
@@ -314,8 +323,13 @@ function MessageCard({
           {t("guardian.about", { names: names(item.children.map((child) => child.name)) })}
         </p>
       ) : null}
+      {item.consent && !grown && adults.length > 0 ? (
+        <p className="text-sm">
+          {t("guardian.ofAgeSome", { asked: names(young.map((child) => child.name)), grown: names(adults.map((child) => child.name)), count: adults.length })}
+        </p>
+      ) : null}
       <p className="whitespace-pre-wrap text-sm">{item.body}</p>
-      {item.rule === "ALL" ? (
+      {item.rule === "ALL" && !grown ? (
         <p className="text-sm text-muted-foreground">{t(item.consent ? "guardian.allRuleConsent" : "guardian.allRule")}</p>
       ) : null}
       {item.consent ? (

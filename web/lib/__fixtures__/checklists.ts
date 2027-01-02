@@ -129,6 +129,8 @@ export const consentRow = (id: string, name: string, over: Partial<ConsentRow> =
   history: [],
   ask: null,
   canWrite: true,
+  ofAge: false,
+  guardianNoOn: null,
   ...over,
 });
 

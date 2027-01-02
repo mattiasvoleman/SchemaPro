@@ -45,6 +45,7 @@ import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { CONSENT_FOOTER } from '../../src/checklists/checklists';
 import { ConsentService } from '../../src/checklists/consent.service';
+import { PupilOnboardingService } from '../../src/users/pupil-onboarding.service';
 import { InstructionService } from '../../src/checklists/instruction.service';
 import type { PrismaService } from '../../src/database/prisma.service';
 import type { OutboxEntry } from '../../src/notifications/notification-outbox';
@@ -1063,6 +1064,59 @@ export async function checklistorChecks(owner: Client, api: PrismaService, marke
         else steps.push({ do: 'close' });
       }
       await play(`r${run}`, steps);
+    }
+  });
+
+  await check('cr: a pupil of age: left out of the ask and of the guardians’ answers, marked on the list, and Ny elev says what the list says', async () => {
+    await owner.query(`UPDATE "AckRequests" SET "createdAt" = "createdAt" - interval '2 hours' WHERE "schoolId" = $1`, [s]);
+    const list = (await consents.createList({ classId: cl1, title: 'Myndig', body: 'Jag samtycker till fotografering.' }, asT2)).id;
+    // Both are asked about while they are young: p1 (g1 and g2) and p2 (g1).
+    const { requestId } = await consents.ask(list, { studentIds: [p1.id, p2.id] }, asT2);
+    // And one question about p1 alone.
+    const aloneList = (await consents.createList({ classId: cl1, title: 'Myndig ensam', body: 'Jag samtycker.' }, asT2)).id;
+    const alone = (await consents.ask(aloneList, { studentIds: [p1.id] }, asT2)).requestId;
+    const overview = async (id: string, who = asT2) => {
+      const item = (await ack.list(who)).items.find((one) => one.id === id)!;
+      return [item.pupils, item.met, item.waiting, item.allOfAge];
+    };
+    const onboarding = new PupilOnboardingService(api);
+    const left = async () =>
+      (await onboarding.read(p1.id, asAdmin)).remaining.flatMap((step) => ('listId' in step && step.listId === list ? [step.code] : []));
+    const onList = async (who = asT2) =>
+      (await consents.detail(list, who)).rows
+        .filter((row) => /^p[12] /.test(row.name))
+        .map((row) => [row.name.split(' ')[0], row.ofAge, row.state])
+        .sort();
+    assert.deepEqual(await left(), []);
+    await owner.query(`INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") VALUES ($1, $3, $4::date), ($2, $3, $4::date)`, [p1.id, p3.id, s, today]);
+    try {
+      // The overview counts no pupil of age, as the request's page does; one about such a pupil alone says so.
+      assert.deepEqual(await overview(requestId), [1, 0, 1, false]);
+      assert.deepEqual(await overview(alone), [0, 0, 0, true]);
+      // A pupil who is not on the list is no question of theirs, of age or not: 422, not a try again.
+      await assert.rejects(() => consents.ask(list, { studentIds: [p3.id] }, asAdmin), refusedWith(422, 'CONSENT_PUPIL_NOT_ON_LIST'));
+      assert.deepEqual(await onList(), [['p1', true, 'MISSING'], ['p2', false, 'ASKED']]);
+      // A reader of the list is told of no pupil of age, and sees the same answers.
+      assert.deepEqual(await onList(asLasare), [['p1', false, 'MISSING'], ['p2', false, 'ASKED']]);
+      assert.deepEqual(await left(), ['CONSENT_NOT_RECORDED']);
+      const own = (await ack.mine(asG(g1))).items.find((item) => item.id === requestId)!;
+      assert.deepEqual(own.children.map((child) => [child.name.split(' ')[0], child.ofAge]).sort(), [['p1', true], ['p2', false]]);
+      await assert.rejects(() => agree(requestId, g2), refusedWith(409, 'ACK_PUPIL_OF_AGE'));
+      await assert.rejects(() => ack.decline(requestId, asG(g2)), refusedWith(409, 'ACK_PUPIL_OF_AGE'));
+      await agree(requestId, g1);
+      assert.deepEqual(await onList(), [['p1', true, 'MISSING'], ['p2', false, 'GRANTED']]);
+      assert.deepEqual(await overview(requestId), [1, 1, 0, false]);
+      const staff = (await ack.detail(requestId, asT2)).pupils;
+      assert.deepEqual(staff.map((pupil) => [pupil.name.split(' ')[0], pupil.ofAge]).sort(), [['p1', true], ['p2', false]]);
+
+      // A new question leaves the pupil of age out and says how many; with nobody else chosen there is none to send.
+      await assert.rejects(() => consents.ask(list, { studentIds: [p1.id] }, asT2), refusedWith(422, 'CONSENT_ALL_OF_AGE'));
+      const other = (await consents.createList({ classId: cl1, title: 'Myndig igen', body: 'Jag samtycker.' }, asT2)).id;
+      const sent = await consents.ask(other, { studentIds: [p1.id, p2.id] }, asT2);
+      assert.deepEqual([sent.pupils, sent.ofAge], [1, 1]);
+      assert.equal(await count(`SELECT count(*) AS n FROM "AckReceipts" WHERE "requestId" = $1 AND "studentId" = $2`, [sent.requestId, p1.id]), 0);
+    } finally {
+      await owner.query(`DELETE FROM "PupilAdultDates" WHERE "userId" IN ($1, $2)`, [p1.id, p3.id]);
     }
   });
 

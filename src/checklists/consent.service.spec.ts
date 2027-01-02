@@ -742,6 +742,39 @@ describe('ConsentService', () => {
     });
   });
 
+  describe('a pupil of age', () => {
+    it('is said on the rows the caller may write, and on no other', async () => {
+      const { tx, service } = setup();
+      school(tx);
+      answers(tx, { 'app.consent_pupils_of_age': [{ ids: ['p-2', 'p-7'] }], 'app.ack_status': [] });
+      const detail = await service.detail('l-1', admin);
+      // p-7 left the school, so nobody writes for them and nothing is said.
+      expect(detail.rows.filter((row) => row.ofAge).map((row) => row.studentId)).toEqual(['p-2']);
+    });
+
+    it('is said on no row of a closed list, which nobody writes on', async () => {
+      const { tx, service } = setup();
+      school(tx);
+      tx['consentList']!['findFirst']!.mockResolvedValue(listRow({ closedAt: new Date('2026-10-20T08:00:00Z') }));
+      answers(tx, { 'app.consent_pupils_of_age': [{ ids: ['p-2'] }], 'app.ack_status': [] });
+      const detail = await service.detail('l-1', admin);
+      expect(detail.rows.every((row) => row.ofAge === false)).toBe(true);
+    });
+  });
+
+  describe('a guardian’s no that stands', () => {
+    it('is said with its day on the rows the caller may write, and asks about this list', async () => {
+      const { tx, service } = setup();
+      school(tx);
+      answers(tx, { 'app.consent_noes_standing': [{ id: 'p-2', on: '2026-10-05' }, { id: 'p-7', on: '2026-10-05' }], 'app.ack_status': [] });
+      const detail = await service.detail('l-1', admin);
+      // p-7 left the school, so nobody writes for them and nothing is said.
+      expect(detail.rows.filter((row) => row.guardianNoOn).map((row) => [row.studentId, row.guardianNoOn])).toEqual([['p-2', '2026-10-05']]);
+      const call = tx.$queryRaw.mock.calls.find((one) => sqlOf(one[0]).includes('app.consent_noes_standing'))!;
+      expect(call.slice(1)).toEqual(['l-1']);
+    });
+  });
+
   describe('a no that was changed to a yes', () => {
     it('stays in the history and decides nothing', async () => {
       const { tx, service } = setup();
@@ -1091,7 +1124,7 @@ describe('ConsentService', () => {
       school(tx);
       asking(tx, ack);
       const asked = await service.ask('l-1', {}, admin);
-      expect(asked).toEqual({ requestId: 'req-9', pupils: 2, guardians: 3, withoutGuardian: ['p-5'] });
+      expect(asked).toEqual({ requestId: 'req-9', pupils: 2, guardians: 3, withoutGuardian: ['p-5'], ofAge: 0 });
       expect(ack.createThen).toHaveBeenCalledTimes(1);
       const [dto, user, then] = ack.createThen.mock.calls[0]!;
       expect(dto).toEqual({
@@ -1112,6 +1145,50 @@ describe('ConsentService', () => {
       expect(other.tx['consentAsk']!['createMany']).toHaveBeenCalledWith({ data: [{ ackRequestId: 'req-10', schoolId: 'school-1', listId: 'l-1' }] });
     });
 
+    it('leaves the pupils of age out, of those who have no answer and of those it is told to ask, and says how many', async () => {
+      const { tx, ack, service } = setup();
+      school(tx);
+      asking(tx, ack);
+      answers(tx, { 'app.consent_pupils_of_age': [{ ids: ['p-2'] }], 'app.ack_status': [status('req-1', 'p-3')] });
+      // Bo and Eva have no answer; Bo is of age.
+      await expect(service.ask('l-1', {}, admin)).resolves.toMatchObject({ ofAge: 1 });
+      expect(ack.createThen.mock.calls[0]![0].studentIds).toEqual(['p-5']);
+      // The database is asked about the list, never about pupils the caller names.
+      const call = tx.$queryRaw.mock.calls.find((one) => sqlOf(one[0]).includes('app.consent_pupils_of_age'))!;
+      expect(call.slice(1)).toEqual(['l-1']);
+      await expect(service.ask('l-1', { studentIds: ['p-2', 'p-4', 'p-5'] }, admin)).resolves.toMatchObject({ ofAge: 1 });
+      expect(ack.createThen.mock.calls[1]![0].studentIds).toEqual(['p-4', 'p-5']);
+    });
+
+    it('answers 422 CONSENT_ALL_OF_AGE when every pupil to ask about is of age, and writes nothing', async () => {
+      const { tx, ack, service } = setup();
+      school(tx);
+      asking(tx, ack);
+      answers(tx, { 'app.consent_pupils_of_age': [{ ids: ['p-2', 'p-5'] }], 'app.ack_status': [status('req-1', 'p-3')] });
+      for (const dto of [{}, { studentIds: ['p-2'] }, { studentIds: ['p-5', 'p-2'] }]) {
+        await expect(service.ask('l-1', dto, admin)).rejects.toMatchObject({
+          status: 422,
+          response: { code: 'CONSENT_ALL_OF_AGE', message: 'Myndiga elever svarar själva, så det finns ingen att fråga. Skriv in deras svar på listan.' },
+        });
+      }
+      expect(ack.createThen).not.toHaveBeenCalled();
+    });
+
+    it('answers a pupil who came of age while the question was written as 409 WRITE_CONFLICT, not as an unknown pupil', async () => {
+      const { tx, ack, service } = setup();
+      school(tx);
+      ack.createThen.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('Invalid `consentAsk.createMany()` invocation', {
+          code: 'P2010',
+          clientVersion: 'test',
+          meta: { driverAdapterError: { cause: { originalCode: 'CL422', originalMessage: 'CONSENT_PUPIL_OF_AGE' } } },
+        }),
+      );
+      const error = await service.ask('l-1', { studentIds: ['p-2'] }, admin).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(error).toMatchObject({ response: { code: 'WRITE_CONFLICT' } });
+    });
+
     it('asks the pupils it is told to, each once, after seeing that they are pupils of the school', async () => {
       const { tx, ack, service } = setup();
       school(tx);
@@ -1121,12 +1198,42 @@ describe('ConsentService', () => {
       expect(tx['user']!['findMany']).toHaveBeenCalledWith({ where: { id: { in: ['p-4', 'p-2'] }, schoolId: 'school-1', role: 'STUDENT', isActive: true }, select: { id: true } });
     });
 
-    it('does not read the class’s pupils when it is told which to ask', async () => {
+    it('does not build the list’s rows when it is told which to ask, only whether those are on it', async () => {
       const { tx, ack, service } = setup();
       school(tx);
       asking(tx, ack);
       await service.ask('l-1', { studentIds: ['p-2'] }, admin);
-      expect(tx['consentEntry']!['findMany']).not.toHaveBeenCalled();
+      expect(tx['consentEntry']!['findMany']).toHaveBeenCalledTimes(1);
+      expect(tx['consentEntry']!['findMany']).toHaveBeenCalledWith({ where: { schoolId: 'school-1', listId: 'l-1', studentId: { in: ['p-2'] } }, select: { studentId: true } });
+      expect(tx.$queryRaw.mock.calls.some((call) => sqlOf(call[0]).includes('app.ack_status'))).toBe(false);
+    });
+
+    it('answers 422 CONSENT_PUPIL_NOT_ON_LIST for a pupil of the school who is neither in the class nor answered on the list', async () => {
+      const { tx, ack, service } = setup();
+      school(tx);
+      asking(tx, ack);
+      directory(tx, [person('p-2', 'Bo', 'Två'), person('p-9', 'Ove', 'Annan', { studentGroupId: 'c-2' })]);
+      tx['consentEntry']!['findMany']!.mockResolvedValue([]);
+      await expect(service.ask('l-1', { studentIds: ['p-2', 'p-9'] }, admin)).rejects.toMatchObject({
+        status: 422,
+        response: { code: 'CONSENT_PUPIL_NOT_ON_LIST', message: 'En av eleverna står inte på listan.' },
+      });
+      expect(ack.createThen).not.toHaveBeenCalled();
+      // With an answer on the list they are on it, whatever their class.
+      tx['consentEntry']!['findMany']!.mockResolvedValue([{ studentId: 'p-9' }]);
+      await service.ask('l-1', { studentIds: ['p-2', 'p-9'] }, admin);
+      expect(ack.createThen.mock.calls[0]![0].studentIds).toEqual(['p-2', 'p-9']);
+    });
+
+    it('asks about those with an answer on a list whose class is gone, and about nobody else', async () => {
+      const { tx, ack, service } = setup();
+      school(tx);
+      asking(tx, ack);
+      tx['consentList']!['findFirst']!.mockResolvedValue(listRow({ studentGroupId: null }));
+      tx['consentEntry']!['findMany']!.mockResolvedValue([{ studentId: 'p-2' }]);
+      await service.ask('l-1', { studentIds: ['p-2'] }, admin);
+      await expect(service.ask('l-1', { studentIds: ['p-2', 'p-4'] }, admin)).rejects.toMatchObject({ response: { code: 'CONSENT_PUPIL_NOT_ON_LIST' } });
+      expect(ack.createThen).toHaveBeenCalledTimes(1);
     });
 
     it('finds nobody to ask for a läsare, who can write for no pupil', async () => {

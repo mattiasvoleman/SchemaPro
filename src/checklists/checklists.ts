@@ -56,6 +56,9 @@ export const CONSENT_NOT_A_CLASS = 'CONSENT_NOT_A_CLASS';
 export const CONSENT_NOT_YOUR_CLASS = 'CONSENT_NOT_YOUR_CLASS';
 export const CONSENT_NOBODY_TO_ASK = 'CONSENT_NOBODY_TO_ASK';
 export const CONSENT_KVITTENS_OFF = 'ACK_DISABLED';
+/** Every pupil of the ask is of age: they answer for themselves, and the guardians are not asked (422). */
+export const CONSENT_ALL_OF_AGE = 'CONSENT_ALL_OF_AGE';
+export const CONSENT_PUPIL_NOT_ON_LIST = 'CONSENT_PUPIL_NOT_ON_LIST';
 
 /**
  * The SQLSTATE a function, trigger or constraint raised, as the adapter reports it: a raw refusal is P2010 with the
@@ -100,6 +103,8 @@ const MESSAGES: Readonly<Record<string, string>> = {
   [CONSENT_NOT_A_CLASS]: 'Klassen finns inte i skolan.',
   [CONSENT_NOT_YOUR_CLASS]: 'Du kan bara göra samtyckeslistor för klasser du är mentor för.',
   [CONSENT_NOBODY_TO_ASK]: 'Det finns ingen att fråga: ingen av eleverna har en vårdnadshavare, eller så saknar ingen samtycke.',
+  [CONSENT_ALL_OF_AGE]: 'Myndiga elever svarar själva, så det finns ingen att fråga. Skriv in deras svar på listan.',
+  [CONSENT_PUPIL_NOT_ON_LIST]: 'En av eleverna står inte på listan.',
 };
 
 export function messageOf(code: string): string {

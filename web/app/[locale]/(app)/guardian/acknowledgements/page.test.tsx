@@ -112,8 +112,8 @@ describe("the guardian's messages", () => {
       mineItem({
         title: "Utflykten på torsdag",
         children: [
-          { id: "p-ada", name: "Ada Berg" },
-          { id: "p-leo", name: "Leo Berg" },
+          { id: "p-ada", name: "Ada Berg", ofAge: false },
+          { id: "p-leo", name: "Leo Berg", ofAge: false },
         ],
       }),
     ];
@@ -388,6 +388,45 @@ describe("a question about a consent", () => {
   const answered = (answer: "YES" | "NO", over: Parameters<typeof mineItem>[0] = {}) =>
     question({ answer, answeredAt: AT, ackedAt: answer === "YES" ? AT : null, ...over });
 
+  it("takes no answer when every child in it is of age, says so, and counts it as waiting on nobody", async () => {
+    state.list = [question({ rule: "ALL", children: [{ id: "p-ada", name: "Ada Berg", ofAge: true }] })];
+    renderPage();
+
+    const card = (await screen.findByRole("article", { name: "Fotografering" })) as HTMLElement;
+    expect(within(card).getByText("Eleven är myndig och svarar själv. Kontakta skolan om du har frågor.")).toBeInTheDocument();
+    expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(card).queryByText("Väntar på dig")).not.toBeInTheDocument();
+    expect(within(card).queryByText("Du har inte svarat.")).not.toBeInTheDocument();
+    expect(within(card).queryByText(/alla vårdnadshavare svara/)).not.toBeInTheDocument();
+    expect(screen.getByText("Inget meddelande väntar på dig")).toBeInTheDocument();
+  });
+
+  it("keeps an answer given before the child came of age, with no way to change it", async () => {
+    state.list = [answered("YES", { children: [{ id: "p-ada", name: "Ada Berg", ofAge: true }] })];
+    renderPage();
+
+    const card = (await screen.findByRole("article", { name: "Fotografering" })) as HTMLElement;
+    expect(within(card).getByText(`Du samtycker, svarat ${momentText(AT)}`)).toBeInTheDocument();
+    expect(within(card).getByText(/Eleven är myndig/)).toBeInTheDocument();
+    expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("says which child the answer is about when another of them is of age", async () => {
+    state.list = [
+      question({
+        children: [
+          { id: "p-ada", name: "Ada Berg", ofAge: true },
+          { id: "p-leo", name: "Leo Berg", ofAge: false },
+        ],
+      }),
+    ];
+    renderPage();
+
+    const card = (await screen.findByRole("article", { name: "Fotografering" })) as HTMLElement;
+    expect(within(card).getByText("Ditt svar gäller Leo Berg. Ada Berg är myndig och svarar själv.")).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Jag samtycker" })).toBeEnabled();
+  });
+
   it("is answered with two buttons and no confirmation, and counts as waiting", async () => {
     state.list = [question()];
     renderPage();
@@ -484,6 +523,18 @@ describe("a question about a consent", () => {
     await user.click(await screen.findByRole("button", { name: "Jag samtycker" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Frågan har avslutats eller fått ett annat svar sedan sidan lästes.");
+    await waitFor(() => expect(api.get.mock.calls.length).toBeGreaterThan(1));
+  });
+
+  it("says of a child who has come of age that they answer for themself, and reads the list again", async () => {
+    state.list = [question()];
+    api.post.mockRejectedValue(new ApiError(409, "x", "ACK_PUPIL_OF_AGE"));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "Jag samtycker" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Myndiga elever svarar själva. Kontakta skolan om du har frågor.");
     await waitFor(() => expect(api.get.mock.calls.length).toBeGreaterThan(1));
   });
 

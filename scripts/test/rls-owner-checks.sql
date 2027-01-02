@@ -11853,3 +11853,71 @@ BEGIN
     (SELECT bool_and(u.role = 'SCHOOL_ADMIN')::text || ' ' || (count(*) > 0)::text FROM nj_pupil p CROSS JOIN LATERAL app.consent_list_watchers(lst, school, p.id) w(id) JOIN "Users" u ON u.id = w.id), 'true true');
 END $$;
 ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Section 830o, on the owner's side: a consent question and a pupil of age (20270515090000): the rules only the owner
+-- runs, the bridge and the reminder. Fixtures: rls-kvittens-school. p1 has g1 and g2, p2 has g1, p3 has g3.
+-- ---------------------------------------------------------------------------
+BEGIN;
+-- A consent question on a list of p1's class, written as the owner; the id of the list is kept in app.test_ma_list.
+CREATE FUNCTION pg_temp.ma_request(p_title text, p_pairs text) RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE
+  school uuid := (SELECT id FROM "Schools" WHERE slug = 'rls-kvittens-school');
+  lst uuid := gen_random_uuid();
+  req uuid;
+BEGIN
+  INSERT INTO "ConsentLists" (id, "schoolId", "studentGroupId", title, body)
+  VALUES (lst, school, (SELECT "studentGroupId" FROM "Users" WHERE id = pg_temp.kvo_user('kv-p1')), p_title, 'Text');
+  req := pg_temp.kvo_request(school, pg_temp.kvo_user('kv-full'), p_title, 'ALL', p_pairs);
+  INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (req, school, lst);
+  PERFORM set_config('app.test_ma_list', lst::text, true);
+  RETURN req;
+END $$;
+
+DO $$
+DECLARE
+  school uuid := (SELECT id FROM "Schools" WHERE slug = 'rls-kvittens-school');
+  p1 uuid := pg_temp.kvo_user('kv-p1');
+  p2 uuid := pg_temp.kvo_user('kv-p2');
+  grown uuid; mixed uuid; siblings uuid; plain uuid;
+  lst uuid;
+  told text;
+BEGIN
+  INSERT INTO "AckSettings" ("schoolId", enabled, "remindAfterDays") VALUES (school, true, 2)
+    ON CONFLICT ("schoolId") DO UPDATE SET enabled = true, "remindAfterDays" = 2;
+  grown := pg_temp.ma_request('M1', 'p1:g2');
+  mixed := pg_temp.ma_request('M2', 'p1:g1,p1:g2,p3:g3');
+  siblings := pg_temp.ma_request('M3', 'p1:g1,p2:g1');
+  lst := current_setting('app.test_ma_list')::uuid;
+  plain := pg_temp.kvo_request(school, pg_temp.kvo_user('kv-full'), 'M0', 'ALL', 'p1:g1');
+  PERFORM pg_temp.kvo_expect('830o before the day',
+    concat_ws(' ', app.consent_question_ended(grown, p1, school), app.consent_ask_of_age(grown, p1, school)), 'f f');
+
+  INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") VALUES (p1, school, (now() AT TIME ZONE 'Europe/Stockholm')::date);
+  PERFORM pg_temp.kvo_expect('830o a consent question about a pupil of age is over and settled, and no other is',
+    concat_ws(' ', app.consent_question_ended(grown, p1, school), app.consent_question_settled(grown, p1, school),
+                   app.consent_question_ended(siblings, p2, school), app.consent_ask_of_age(plain, p1, school), app.consent_question_ended(plain, p1, school)),
+    't t f f f');
+  -- The rule is the table's, whoever writes.
+  BEGIN
+    INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (plain, school, lst);
+    RAISE EXCEPTION 'kvittens 830o: the owner wrote a consent question about a pupil of age';
+  EXCEPTION WHEN SQLSTATE 'CL422' THEN
+    IF SQLERRM <> 'CONSENT_PUPIL_OF_AGE' THEN RAISE; END IF;
+  END;
+
+  -- The bridge, should a receipt change by another road than ack_decline: nothing is written about the pupil of age.
+  UPDATE "AckReceipts" SET "declinedAt" = now() WHERE "requestId" = siblings AND "guardianId" = pg_temp.kvo_user('kv-g1');
+  PERFORM pg_temp.kvo_expect('830o the list takes the younger alone',
+    (SELECT string_agg(substr(u.email, 4, 2) || '=' || e.kind::text, ' ' ORDER BY u.email) FROM "ConsentEntries" e JOIN "Users" u ON u.id = e."studentId" WHERE e."listId" = lst),
+    'p2=DECLINED');
+
+  -- The reminder: a question about the pupil of age alone is not needed; beside another pupil, that one's guardian is reminded.
+  UPDATE "AckRequests" SET "remindAt" = now() - interval '1 hour' WHERE id IN (grown, mixed);
+  PERFORM pg_temp.kvo_expect('830o nobody is reminded about the pupil of age', (SELECT count(*)::text FROM app.ack_remind_request(grown)), '0');
+  PERFORM pg_temp.kvo_expect('830o and the reminder is not needed', (SELECT "reminderOutcome"::text FROM "AckRequests" WHERE id = grown), 'NOT_NEEDED');
+  SELECT string_agg(substr(u.email, 4, 2), ',' ORDER BY u.email) INTO told
+    FROM app.ack_remind_request(mixed) d JOIN "Users" u ON u.id = d.user_id;
+  PERFORM pg_temp.kvo_expect('830o the other pupil''s guardian is reminded', told, 'g3');
+END $$;
+ROLLBACK;

@@ -67,7 +67,7 @@ const ack = (id: string, over: Partial<AckMine> = {}): AckMine => ({
   rule: 'ANY',
   authorName: 'Anna Lind',
   createdAt: '2026-10-13T07:00:00.000Z',
-  children: [{ id: 'c-1', name: 'Alva Elev' }],
+  children: [{ id: 'c-1', name: 'Alva Elev', ofAge: false }],
   ackedAt: null,
   consent: false,
   answer: null,
@@ -186,7 +186,7 @@ afterEach(async () => {
 describe('AcknowledgementsScreen', () => {
   describe('the list', () => {
     it('draws a message with its title, sender and time, its text, the children it is about, the rule and one button', async () => {
-      read([ack('a1', { children: [{ id: 'c-1', name: 'Alva Elev' }, { id: 'c-2', name: 'Bo Elev' }] })]);
+      read([ack('a1', { children: [{ id: 'c-1', name: 'Alva Elev', ofAge: false }, { id: 'c-2', name: 'Bo Elev', ofAge: false }] })]);
       tree = await render();
       expect(hasText(tree, sv('acks.title'))).toBe(true);
       expect(hasText(tree, '1 meddelande väntar på din bekräftelse')).toBe(true);
@@ -871,6 +871,42 @@ describe('AcknowledgementsScreen', () => {
       expect(hasText(tree, '1 meddelande väntar på dig')).toBe(true);
       expect(touchable(tree, YES).props.accessibilityLabel).toBe('Jag samtycker: Foton på webbplatsen');
       expect(touchable(tree, NO).props.accessibilityLabel).toBe('Jag samtycker inte: Foton på webbplatsen');
+    });
+
+    const alva = { id: 'c-1', name: 'Alva Elev', ofAge: true };
+    const bo = { id: 'c-2', name: 'Bo Elev', ofAge: false };
+
+    it('takes no answer when every child in it is of age, says so, and waits for nothing', async () => {
+      read([question({ children: [alva] })]);
+      tree = await render();
+      expect(hasText(tree, 'Eleven är myndig och svarar själv. Kontakta skolan om du har frågor.')).toBe(true);
+      expect(hasText(tree, YES)).toBe(false);
+      expect(hasText(tree, NO)).toBe(false);
+      expect(hasText(tree, 'Skolan ber alla vårdnadshavare svara')).toBe(false);
+      expect(hasText(tree, 'Inget meddelande väntar på dig')).toBe(true);
+    });
+
+    it('keeps an answer given before the child came of age, with no way to change it', async () => {
+      read([said('YES', { children: [alva] })]);
+      tree = await render();
+      expect(hasText(tree, 'Du samtycker, svarat tis 13 okt 08:00')).toBe(true);
+      expect(hasText(tree, 'Eleven är myndig och svarar själv. Kontakta skolan om du har frågor.')).toBe(true);
+      expect(touchables(tree, CHANGE)).toHaveLength(0);
+    });
+
+    it('says of an ended question about a child of age only who answers', async () => {
+      read([question({ children: [alva], closed: true })]);
+      tree = await render();
+      expect(hasText(tree, 'Eleven är myndig och svarar själv. Kontakta skolan om du har frågor.')).toBe(true);
+      expect(hasText(tree, 'Du har inte svarat.')).toBe(false);
+    });
+
+    it('says which child the answer is about when another of them is of age', async () => {
+      read([question({ children: [alva, bo] })]);
+      tree = await render();
+      expect(hasText(tree, 'Ditt svar gäller Bo Elev. Alva Elev är myndig och svarar själv.')).toBe(true);
+      expect(touchables(tree, YES)).toHaveLength(1);
+      expect(hasText(tree, '1 meddelande väntar på dig')).toBe(true);
     });
 
     it('sends a yes as an answer that changes nothing, and shows it with the way to change it', async () => {

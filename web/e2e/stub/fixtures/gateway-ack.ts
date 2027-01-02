@@ -60,7 +60,7 @@ function guardianRow(
 }
 
 function pupilRow(pupil: (typeof STUDENT_LIST)[number], guardians: AckGuardianRow[]): AckPupilRow {
-  return { id: pupil.id, name: nameOf(pupil), className: classOf(pupil), met: guardians.some((one) => one.state === "CONFIRMED"), guardians };
+  return { id: pupil.id, name: nameOf(pupil), className: classOf(pupil), met: guardians.some((one) => one.state === "CONFIRMED"), ofAge: false, guardians };
 }
 
 /** The page the query asks for: `limit` items after the id `after`, and the id to ask after for the next. */
@@ -86,6 +86,8 @@ const DETAILS: AckDetail[] = [
     reminder: "SCHEDULED",
     mayStopReminder: false,
     consent: false,
+    reminderWaits: false,
+    reminderDue: false,
     pupils: [
       pupilRow(STUDENTS.ella, [guardianRow(GUARDIANS.sara, "CONFIRMED", at(0, "08:12"))]),
       pupilRow(STUDENTS.ines, [guardianRow(GUARDIANS.tom, "WAITING")]),
@@ -104,6 +106,8 @@ const DETAILS: AckDetail[] = [
     reminder: "SCHEDULED",
     mayStopReminder: false,
     consent: false,
+    reminderWaits: false,
+    reminderDue: false,
     pupils: [
       pupilRow(STUDENTS.ella, [guardianRow(GUARDIANS.sara, "WAITING")]),
       pupilRow(STUDENTS.hugo, [guardianRow(GUARDIANS.sara, "WAITING")]),
@@ -123,6 +127,8 @@ const DETAILS: AckDetail[] = [
     reminder: "SENT",
     mayStopReminder: false,
     consent: false,
+    reminderWaits: false,
+    reminderDue: false,
     pupils: [
       pupilRow(STUDENTS.ella, [guardianRow(GUARDIANS.sara, "CONFIRMED", at(-6, "17:40"), at(-6, "13:01"))]),
       pupilRow(STUDENTS.hugo, [guardianRow(GUARDIANS.sara, "CONFIRMED", at(-6, "17:40"), at(-6, "13:01"))]),
@@ -203,6 +209,7 @@ function listItem(one: AckDetail): AckListItem {
     pupils: one.pupils.length,
     met: one.pupils.filter((pupil) => pupil.met).length,
     waiting: one.pupils.reduce((sum, pupil) => sum + pupil.guardians.filter((guardian) => guardian.state === "WAITING").length, 0),
+    allOfAge: one.pupils.length > 0 && one.pupils.every((pupil) => pupil.ofAge),
     remindAt: one.remindAt,
     reminder: one.reminder,
   };
@@ -224,7 +231,7 @@ function mineOf(context: GatewayContext): AckMine[] {
         rule: one.rule,
         authorName: one.authorName,
         createdAt: one.createdAt,
-        children: own.map((pupil) => ({ id: pupil.id, name: pupil.name })),
+        children: own.map((pupil) => ({ id: pupil.id, name: pupil.name, ofAge: false })),
         ackedAt: times.every((time) => time !== null) ? times.map((time) => time!).sort()[0]! : null,
         consent: false,
         answer: times.every((time) => time !== null) ? ("YES" as const) : null,

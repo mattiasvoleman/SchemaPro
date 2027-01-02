@@ -10839,3 +10839,34 @@ Merge. The web and the app read the new fields and the new text where the API gi
 ### 95.5 Tests
 
 `src/resources/school-break-opening.spec.ts`, `school-break-notices.spec.ts` and `school-breaks.service.spec.ts`, the web's specs of Lov & studiedagar and of the notice text, and the app's `notificationText.test.ts`. On a real database: `scripts/test/probe-skolans-kalender.ts`, (km)–(ks) and (ku)–(kw).
+
+`src/resources/school-break-closing.spec.ts` and `school-breaks.service.spec.ts`, and the web's `components/schedule/removed-lessons.test.tsx` and the specs of Lov & studiedagar. On a real database: `scripts/test/probe-skolans-kalender.ts`, with each profile that may save a lov against the row rules (kh, ki), a publication at the same time in both orders (kj), a locked recipient (kk) and a register saved at the same moment (kl).
+
+## 96. A consent question does not ask about a pupil who is of age
+
+Migration `20270515090000_en_samtyckesfraga_gar_inte_till_en_myndig_elevs_vardnadshavare`.
+
+### 96.1 The rule
+
+A pupil who is of age (`app.pupil_has_come_of_age`: a day in `PupilAdultDates` that has come, Europe/Stockholm; a pupil with no day is not of age) answers for themself, and the school writes that answer on the list.
+
+- No consent question is written about such a pupil, by anybody: an `AFTER INSERT` trigger on `ConsentAsks` refuses a request with a receipt about one (`CONSENT_PUPIL_OF_AGE`). *Fråga alla som saknar svar* leaves them out and says how many (`ofAge`); a choice of such pupils alone is 422 `CONSENT_ALL_OF_AGE`, and a choice with a pupil who is not on the list is 422 `CONSENT_PUPIL_NOT_ON_LIST`. A pupil who comes of age between the read and the write is 409 `WRITE_CONFLICT`, and nothing is sent.
+- A guardian's yes or no does not write the receipt about such a pupil. Where the question is about no other child of theirs the answer is 409 `ACK_PUPIL_OF_AGE`. Where it is also about a child who is not of age, the answer is about that child, and the page says so.
+- No answer writes, takes back or tells of anything on the list about such a pupil, and nobody is reminded about them.
+- What already stands on the list stands until something new is written. Ordinary messages (Kvittens) take no account of age.
+- In the overview of Kvittens a consent question is done when everyone who is to answer it has answered. One about pupils of age alone is done, and says that the pupils answer on the list.
+- Who may write a pupil's answer sees *Myndig* on the row (`app.consent_pupils_of_age(list)`, which takes the list's id and no pupil, and never answers the day). Who only reads the list is told nothing.
+- The same readers are told, before they write a consent, that a guardian's latest word about the pupil is no (`app.consent_noes_standing(list)`, whatever row decides the state).
+- A request's page says of a passed reminder time that the reminder waits while a no holds it back (`app.ack_reminder_waits(request)`), that it goes with the next send while someone is left to remind (`app.ack_reminder_due(request)`), and otherwise that none is needed. Both are for the staff who read the request.
+
+### 96.2 Order
+
+Apply the migration, then merge. The migration takes `ConsentAsks` in `SHARE ROW EXCLUSIVE` for the trigger, with `lock_timeout` 5 s, and goes as one transaction: if it refuses, run `prisma migrate resolve --rolled-back 20270515090000_en_samtyckesfraga_gar_inte_till_en_myndig_elevs_vardnadshavare` and deploy again. The migration goes before the API. Between the two, an answer or a question about a pupil of age gets the database's refusal, and nothing is written or sent.
+
+### 96.3 Rollback
+
+Revert the code of the merge. The functions and the trigger of the migration stay, and the rule holds.
+
+### 96.4 Tests
+
+Sections 830 (`scripts/test/rls-policies.sql`) and 830o (`rls-owner-checks.sql`), check `cr` of `scripts/test/probe-checklistor.ts`, `src/checklists/consent.service.spec.ts`, `src/ack/ack.service.spec.ts`, `test/checklists.e2e-spec.ts`, and the web's and the app's specs of the consent list and of the guardian's messages.

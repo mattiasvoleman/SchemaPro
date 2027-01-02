@@ -39,6 +39,8 @@ export const ACK_CUSTODY_ENDED = 'ACK_CUSTODY_ENDED';
 export const ACK_CONSENT_LIST_CLOSED = 'ACK_CONSENT_LIST_CLOSED';
 /** A no becomes a yes only when the caller says it changes the answer (KV412): an app that knows of no "no" shows it as unanswered. */
 export const ACK_ANSWER_CHANGE_NEEDED = 'ACK_ANSWER_CHANGE_NEEDED';
+/** A consent question about pupils of age alone takes no answer from a guardian (KV409). */
+export const ACK_PUPIL_OF_AGE = 'ACK_PUPIL_OF_AGE';
 /** A no to a request that asks for no consent (KV422). */
 export const ACK_NOT_A_CONSENT_ASK = 'ACK_NOT_A_CONSENT_ASK';
 /** A yes to a consent question says that it is one (`consent`): a confirmation that says nothing about consent gives none. */

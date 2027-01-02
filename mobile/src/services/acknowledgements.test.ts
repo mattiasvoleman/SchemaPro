@@ -47,7 +47,7 @@ const ack = (id: string, createdAt: string, over: Partial<AckMine> = {}): AckMin
   rule: 'ANY',
   authorName: 'Anna Lind',
   createdAt,
-  children: [{ id: 'c-1', name: 'Alva Elev' }],
+  children: [{ id: 'c-1', name: 'Alva Elev', ofAge: false }],
   ackedAt: null,
   consent: false,
   answer: null,
@@ -95,6 +95,17 @@ describe('fetchMyAcks', () => {
     fetchMock.mockResolvedValue(answer(200, { items: [], next: null }));
     await fetchMyAcks({ after: 'x&limit=100' });
     expect(fetchMock.mock.calls[0][0]).toBe(`${BASE}/mine?after=x%26limit%3D100`);
+  });
+
+  it('reads a child the gateway says nothing about as not of age', async () => {
+    const row = ack('a-1', '2026-11-02T08:00:00.000Z', { consent: true });
+    const items = [{ ...row, children: [{ id: 'c-1', name: 'Alva Elev' }, { id: 'c-2', name: 'Bo Elev', ofAge: true }] }];
+    fetchMock.mockResolvedValue(answer(200, { items, next: null }));
+    const page = await fetchMyAcks();
+    expect(page.items[0]?.children).toEqual([
+      { id: 'c-1', name: 'Alva Elev', ofAge: false },
+      { id: 'c-2', name: 'Bo Elev', ofAge: true },
+    ]);
   });
 
   it('hands back the cursor the gateway answers, for the older page', async () => {
@@ -298,6 +309,7 @@ describe('answerAck', () => {
   it.each([
     [409, 'ACK_CONSENT_LIST_CLOSED', 'MOVED'],
     [409, 'ACK_ANSWER_CHANGE_NEEDED', 'MOVED'],
+    [409, 'ACK_PUPIL_OF_AGE', 'OF_AGE'],
     [400, 'CONSENT_ANSWER_REQUIRED', 'ASKS_CONSENT'],
     [409, 'ACK_CUSTODY_ENDED', 'ENDED'],
     [422, 'ACK_NOT_A_CONSENT_ASK', 'FAILED'],
@@ -344,6 +356,14 @@ describe('the list', () => {
     expect(
       waitingCount([ack('a', '2026-11-01T08:00:00.000Z'), ack('b', '2026-11-02T08:00:00.000Z', { ackedAt: '2026-11-02T09:00:00.000Z' })]),
     ).toBe(1);
+  });
+
+  it('counts no consent question whose children are all of age, and every other message about them', () => {
+    const grown = [{ id: 'c-1', name: 'Alva Elev', ofAge: true }];
+    const young = { id: 'c-2', name: 'Bo Elev', ofAge: false };
+    expect(waitingCount([ack('a', '2026-11-01T08:00:00.000Z', { consent: true, children: grown })])).toBe(0);
+    expect(waitingCount([ack('a', '2026-11-01T08:00:00.000Z', { consent: true, children: [...grown, young] })])).toBe(1);
+    expect(waitingCount([ack('a', '2026-11-01T08:00:00.000Z', { children: grown })])).toBe(1);
   });
 
   it('counts neither a question answered no nor an ended one', () => {
@@ -403,6 +423,7 @@ describe('what the screen says of an outcome', () => {
     [{ kind: 'GONE' }, 'neutral', 'Meddelandet finns inte längre.', 'The message no longer exists.'],
     [{ kind: 'NOT_GUARDIAN' }, 'danger', 'Bara en vårdnadshavare kan svara.', 'Only a guardian can answer.'],
     [{ kind: 'MOVED' }, 'warning', 'Frågan har avslutats eller fått ett annat svar. Det du tryckte på sparades inte.', 'The question has been closed or got another answer. What you pressed was not saved.'],
+    [{ kind: 'OF_AGE' }, 'warning', 'Det du tryckte på sparades inte. Myndiga elever svarar själva.', 'What you pressed was not saved. Pupils of age answer for themselves.'],
     [
       { kind: 'ASKS_CONSENT' },
       'warning',
@@ -423,6 +444,7 @@ describe('what the screen says of an outcome', () => {
     expect(isStale({ kind: 'ENDED' })).toBe(true);
     expect(isStale({ kind: 'GONE' })).toBe(true);
     expect(isStale({ kind: 'MOVED' })).toBe(true);
+    expect(isStale({ kind: 'OF_AGE' })).toBe(true);
     expect(isStale({ kind: 'ASKS_CONSENT' })).toBe(true);
     for (const kind of ['OFFLINE', 'LOST', 'LOST_UNREAD', 'FAILED', 'NOT_GUARDIAN'] as const) expect(isStale({ kind })).toBe(false);
     expect(isStale({ kind: 'DECLINED', declinedAt: '2026-11-04T09:30:00.000Z' })).toBe(false);

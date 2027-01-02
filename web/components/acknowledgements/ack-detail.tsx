@@ -10,6 +10,7 @@ import {
   ACK_NOT_STAFF,
   metIn,
   pupilStanding,
+  pupilsAsked,
   pupilsNotMet,
   reminderOf,
   type AckGuardianRow,
@@ -27,8 +28,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { useAckText } from "./use-ack-text";
 
-const STANDING_BADGE = { MET: "success", DECLINED: "secondary", WAITING: "warning", NOBODY: "secondary" } as const;
-const STANDING_KEY = { MET: "pupilMet", DECLINED: "pupilDeclined", WAITING: "pupilWaiting", NOBODY: "pupilNobody" } as const;
+const STANDING_BADGE = { MET: "success", DECLINED: "secondary", WAITING: "warning", NOBODY: "secondary", OF_AGE: "secondary" } as const;
+const STANDING_KEY = { MET: "pupilMet", DECLINED: "pupilDeclined", WAITING: "pupilWaiting", NOBODY: "pupilNobody", OF_AGE: "pupilOfAge" } as const;
 
 /**
  * One request as its sender reads it: the text, the rule and the reminder, and
@@ -99,22 +100,26 @@ export function AckDetailView({
     }
   };
 
-  const guardianState = (guardian: AckGuardianRow): string => {
+  // A guardian who had answered before the pupil came of age still shows it; one who had not is not waited for.
+  const guardianState = (guardian: AckGuardianRow, ofAge: boolean): string => {
     if (guardian.state === "CONFIRMED") {
       return t("detail.guardianConfirmed", { moment: guardian.ackedAt ? moment(guardian.ackedAt) : "" });
     }
     if (guardian.state === "DECLINED") {
       return t("detail.guardianDeclined", { moment: guardian.declinedAt ? moment(guardian.declinedAt) : "" });
     }
-    return t(guardian.state === "WAITING" ? "detail.guardianWaiting" : "detail.guardianEnded");
+    if (guardian.state === "WAITING") return t(ofAge ? "detail.guardianOfAge" : "detail.guardianWaiting");
+    return t("detail.guardianEnded");
   };
 
   const reminder = (): string => {
     if (!detail) return "";
     const kind = reminderOf(detail);
-    // A consent question whose time has passed with nothing sent waits for a no to be changed; a date in the past is no promise.
-    if (kind === "SCHEDULED" && detail.consent && Date.parse(detail.remindAt!) <= now) {
-      return t("detail.reminderHeld", { moment: moment(detail.remindAt!) });
+    // A time that has passed with nothing sent is no promise: the reminder waits while a guardian's no stands, goes
+    // with the next send if someone is left to remind, and is otherwise not needed.
+    if (kind === "SCHEDULED" && Date.parse(detail.remindAt!) <= now) {
+      const passed = detail.reminderWaits ? "reminderHeld" : detail.reminderDue === false ? "reminderNotNeeded" : "reminderDue";
+      return t(`detail.${passed}`, { moment: moment(detail.remindAt!) });
     }
     // The moment a reminder went (written to the inboxes, and for SENT also mailed), or the one it is due: the other states have none to say.
     const at = kind === "SENT" || kind === "WRITTEN" ? detail.reminderSentAt : kind === "SCHEDULED" ? detail.remindAt : null;
@@ -200,7 +205,7 @@ export function AckDetailView({
             <li key={guardian.id} className="flex flex-wrap justify-between gap-x-4">
               <span>{guardian.name}</span>
               <span className="text-muted-foreground">
-                {guardianState(guardian)}
+                {guardianState(guardian, pupil.ofAge === true)}
                 {guardian.remindedAt ? ` · ${t("detail.guardianReminded", { moment: moment(guardian.remindedAt) })}` : ""}
               </span>
             </li>
@@ -232,6 +237,7 @@ export function AckDetailView({
       return <LoadError variant="inline" title={t("detail.loadFailed")} hint={t("detail.loadFailedHint")} />;
     }
     const shown = onlyWaiting ? pupilsNotMet(detail.pupils) : detail.pupils;
+    const asked = pupilsAsked(detail.pupils);
     return (
       <>
         <p className="whitespace-pre-wrap rounded-md bg-muted px-3 py-2 text-sm">{detail.body}</p>
@@ -250,7 +256,9 @@ export function AckDetailView({
           <div className="space-y-0.5">
             <h3 className="text-sm font-semibold">{t("detail.pupilsTitle")}</h3>
             <p className="text-sm text-muted-foreground">
-              {t("detail.summary", { met: metIn(detail), pupils: detail.pupils.length })}
+              {detail.pupils.length > 0 && asked.length === 0
+                ? t("list.onList")
+                : t("detail.summary", { met: metIn({ pupils: asked }), pupils: asked.length })}
             </p>
           </div>
           <div className="flex items-center gap-2">

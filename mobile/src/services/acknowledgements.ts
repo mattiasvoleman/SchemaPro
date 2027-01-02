@@ -12,7 +12,8 @@ import type { Tone } from '../theme/tokens';
  *
  * TWO KINDS OF MESSAGE. An ordinary one is confirmed, once. A question about a
  * consent (`consent`) is answered yes or no, and the answer can be changed
- * until the school ends the list (`closed`). A yes says that it is one
+ * until the school ends the list (`closed`). A question does not ask about a
+ * child who is of age (`ofAge`): they answer for themselves. A yes says that it is one
  * (`consent: true` in the body), since the gateway takes no consent from a tap
  * that says only "read"; a yes that takes back a no says that too (`change`).
  *
@@ -38,8 +39,9 @@ import type { Tone } from '../theme/tokens';
  * The refusals carry a `code` (ack.service.ts): ACK_NOT_FOUND (404, the
  * message is gone or is not this person's), ACK_CUSTODY_ENDED (409, they are
  * no longer the child's guardian), ACK_NOT_A_GUARDIAN (403),
- * ACK_CONSENT_LIST_CLOSED and ACK_ANSWER_CHANGE_NEEDED (409, the question has
- * been ended or answered since the list was read) and CONSENT_ANSWER_REQUIRED
+ * ACK_CONSENT_LIST_CLOSED, ACK_ANSWER_CHANGE_NEEDED and ACK_PUPIL_OF_AGE (409,
+ * the question has been ended or answered, or the child has come of age, since
+ * the list was read) and CONSENT_ANSWER_REQUIRED
  * (400, a confirmation of a message that asks for a consent). The screen words
  * each in the reader's language rather than show the gateway's Swedish.
  */
@@ -51,6 +53,8 @@ export type AckAnswer = 'YES' | 'NO';
 export interface AckChild {
   readonly id: string;
   readonly name: string;
+  /** A consent question does not ask about this child, who answers for themself. */
+  readonly ofAge: boolean;
 }
 
 /** A request as its guardian sees it (ack-views.ts AckMine): their own children and their own confirmation. */
@@ -73,13 +77,16 @@ export interface AckMine {
   readonly closed: boolean;
 }
 
-/** A row as a gateway may send it: one without the consent fields asks for no consent and has ended nothing. */
-type AckMineRow = Omit<AckMine, 'consent' | 'answer' | 'answeredAt' | 'closed'> &
-  Partial<Pick<AckMine, 'consent' | 'answer' | 'answeredAt' | 'closed'>>;
+/** A row as a gateway may send it: one without the consent fields asks for no consent and has ended nothing, and a child without `ofAge` is not of age. */
+type AckMineRow = Omit<AckMine, 'children' | 'consent' | 'answer' | 'answeredAt' | 'closed'> &
+  Partial<Pick<AckMine, 'consent' | 'answer' | 'answeredAt' | 'closed'>> & {
+    readonly children: ReadonlyArray<{ readonly id: string; readonly name: string; readonly ofAge?: boolean }>;
+  };
 
 function asMine(row: AckMineRow): AckMine {
   return {
     ...row,
+    children: row.children.map((child) => ({ id: child.id, name: child.name, ofAge: child.ofAge === true })),
     consent: row.consent === true,
     answer: row.answer ?? (row.ackedAt === null ? null : 'YES'),
     answeredAt: row.answeredAt ?? row.ackedAt,
@@ -106,9 +113,14 @@ export function newestFirst(rows: readonly AckMine[]): AckMine[] {
   return [...rows].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
 }
 
-/** How many of the messages in hand still wait for this guardian (more may wait on a page not yet asked for): neither confirmed nor answered, and not ended. */
+/** A consent question that asks this guardian about nobody: every child in it is of age. */
+export function allOfAge(row: Pick<AckMine, 'consent' | 'children'>): boolean {
+  return row.consent && row.children.length > 0 && row.children.every((child) => child.ofAge);
+}
+
+/** How many of the messages in hand still wait for this guardian (more may wait on a page not yet asked for): neither confirmed nor answered, not ended, and about somebody. */
 export function waitingCount(rows: readonly AckMine[]): number {
-  return rows.filter((row) => row.ackedAt === null && row.answer !== 'NO' && !row.closed).length;
+  return rows.filter((row) => row.ackedAt === null && row.answer !== 'NO' && !row.closed && !allOfAge(row)).length;
 }
 
 /** The query string for what is set, and nothing for what is not. */
@@ -148,6 +160,8 @@ export type ConfirmOutcome =
   | { readonly kind: 'DECLINED'; readonly declinedAt: string }
   /** ACK_CONSENT_LIST_CLOSED or ACK_ANSWER_CHANGE_NEEDED: the question has been ended or answered since the list was read. */
   | { readonly kind: 'MOVED' }
+  /** ACK_PUPIL_OF_AGE: every child the question is about has come of age since the list was read. */
+  | { readonly kind: 'OF_AGE' }
   /** CONSENT_ANSWER_REQUIRED: the message asks for a consent, which the card in hand did not say. */
   | { readonly kind: 'ASKS_CONSENT' }
   /** ACK_CUSTODY_ENDED: the message no longer concerns this guardian. */
@@ -189,6 +203,8 @@ function failureOf(error: unknown): SendOutcome {
     case 'ACK_CONSENT_LIST_CLOSED':
     case 'ACK_ANSWER_CHANGE_NEEDED':
       return { kind: 'MOVED' };
+    case 'ACK_PUPIL_OF_AGE':
+      return { kind: 'OF_AGE' };
     case 'CONSENT_ANSWER_REQUIRED':
       return { kind: 'ASKS_CONSENT' };
     default:
@@ -267,6 +283,7 @@ const NOTE_KEY: Record<Refusal, { readonly tone: Tone; readonly key: MessageKey 
   GONE: { tone: 'neutral', key: 'acks.gone' },
   NOT_GUARDIAN: { tone: 'danger', key: 'acks.notGuardian' },
   MOVED: { tone: 'warning', key: 'acks.moved' },
+  OF_AGE: { tone: 'warning', key: 'acks.ofAgeRefused' },
   ASKS_CONSENT: { tone: 'warning', key: 'acks.asksConsent' },
   OFFLINE: { tone: 'warning', key: 'acks.offline' },
   LOST: { tone: 'warning', key: 'acks.lost' },
@@ -293,5 +310,5 @@ export function noteOf(outcome: ConfirmOutcome, t: Translate, answering = false)
 
 /** The refusals after which the message has moved on without the guardian: the list is read again. */
 export function isStale(outcome: ConfirmOutcome): boolean {
-  return outcome.kind === 'ENDED' || outcome.kind === 'GONE' || outcome.kind === 'MOVED' || outcome.kind === 'ASKS_CONSENT';
+  return outcome.kind === 'ENDED' || outcome.kind === 'GONE' || outcome.kind === 'MOVED' || outcome.kind === 'OF_AGE' || outcome.kind === 'ASKS_CONSENT';
 }

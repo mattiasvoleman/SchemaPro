@@ -46410,7 +46410,8 @@ DECLARE
     'app.ack_enabled()', 'app.ack_remind_after_days()', 'app.ack_mentee_ids()', 'app.ack_asks_open(uuid, uuid)', 'app.ack_is_author(uuid)',
     'app.ack_my_request_ids()', 'app.ack_mentee_request_ids()', 'app.ack_authored_request_ids()', 'app.ack_status(uuid[])',
     'app.ack_open_pairs(uuid)', 'app.ack_confirm(uuid, boolean)', 'app.ack_decline(uuid)', 'app.ack_consent_asks()', 'app.ack_remind_queue(integer)', 'app.ack_remind_request(uuid)',
-    'app.ack_stop_reminder(uuid)', 'app.ack_reminder_mirrored(uuid)', 'app.ack_usage(integer)'];
+    'app.ack_stop_reminder(uuid)', 'app.ack_reminder_mirrored(uuid)', 'app.ack_usage(integer)', 'app.ack_reminder_waits(uuid)',
+    'app.ack_reminder_due(uuid)'];
   def record;
   holds boolean;
 BEGIN
@@ -46473,8 +46474,8 @@ BEGIN
     END IF;
   END LOOP;
 
-  -- The two rules of a consent question the functions above call are the owner's: definer functions nobody runs.
-  FOREACH fn IN ARRAY ARRAY['app.consent_list_watchers(uuid, uuid, uuid)', 'app.consent_question_ended(uuid, uuid, uuid)', 'app.consent_question_settled(uuid, uuid, uuid)'] LOOP
+  -- The rules of a consent question the functions above call are the owner's: definer functions nobody runs.
+  FOREACH fn IN ARRAY ARRAY['app.consent_list_watchers(uuid, uuid, uuid)', 'app.consent_question_ended(uuid, uuid, uuid)', 'app.consent_question_settled(uuid, uuid, uuid)', 'app.consent_ask_of_age(uuid, uuid, uuid)'] LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = fn::regprocedure AND prosecdef
                       AND EXISTS (SELECT 1 FROM unnest(proconfig) c WHERE c LIKE 'search_path=%')) THEN
       RAISE EXCEPTION 'kvittens 374: % is not a definer function with a search path of its own', fn;
@@ -54602,10 +54603,12 @@ DECLARE
   owner_only constant text[] := ARRAY[
     'app.checklist_templates_stamp()', 'app.instruction_proofs_stamp()', 'app.consent_lists_stamp()', 'app.consent_entries_stamp()',
     'app.consent_asks_guard()', 'app.consent_from_kvittens()', 'app.consent_list_watchers(uuid, uuid, uuid)',
-    'app.consent_question_ended(uuid, uuid, uuid)', 'app.consent_question_settled(uuid, uuid, uuid)'];
+    'app.consent_question_ended(uuid, uuid, uuid)', 'app.consent_question_settled(uuid, uuid, uuid)',
+    'app.consent_ask_of_age(uuid, uuid, uuid)', 'app.consent_asks_of_age_guard()'];
   api_may constant text[] := ARRAY[
     'app.checklist_taught_ids()', 'app.checklist_visible_ids()', 'app.checklist_class_ids()', 'app.checklist_mentee_class_ids()',
-    'app.checklist_protected_ids(uuid[])', 'app.checklist_void_proof(uuid, text)', 'app.checklist_close_list(uuid)'];
+    'app.checklist_protected_ids(uuid[])', 'app.checklist_void_proof(uuid, text)', 'app.checklist_close_list(uuid)',
+    'app.consent_pupils_of_age(uuid)', 'app.consent_noes_standing(uuid)'];
 BEGIN
   -- Row security on; every arm for the API's role alone.
   FOREACH tbl IN ARRAY tables LOOP
@@ -54647,7 +54650,7 @@ BEGIN
     END LOOP;
   END LOOP;
 
-  -- Functions: the owner's eight are nobody's; the API's role runs the other seven; no other role runs any. Fifteen in all.
+  -- Functions: the owner's eleven are nobody's; the API's role runs the other nine; no other role runs any. Twenty in all.
   IF (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
        WHERE n.nspname = 'app' AND (p.proname LIKE 'checklist\_%' OR p.proname LIKE 'instruction\_%' OR p.proname LIKE 'consent\_%')) <> cardinality(owner_only || api_may) THEN
     RAISE EXCEPTION 'checklistor 433: the app schema has % checklist functions, not the %',
@@ -54696,6 +54699,11 @@ BEGIN
       RAISE EXCEPTION 'checklistor 433: % is missing, off or not a BEFORE trigger on %', want, tbl;
     END IF;
   END LOOP;
+  -- The rule for a pupil of age is asked after row security: an AFTER INSERT row trigger.
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'consent_asks_of_age_guard' AND tgrelid = '"ConsentAsks"'::regclass AND tgenabled = 'O'
+                    AND tgtype & 1 = 1 AND tgtype & 2 = 0 AND tgtype & 4 = 4) THEN
+    RAISE EXCEPTION 'checklistor 433: the rule for a pupil of age is missing, off or not an AFTER INSERT row trigger';
+  END IF;
 
   -- The kinds.
   IF (SELECT array_agg(enumlabel::text ORDER BY enumsortorder) FROM pg_enum WHERE enumtypid = '"ConsentEntryKind"'::regtype) IS DISTINCT FROM ARRAY['GRANTED', 'DECLINED', 'WITHDRAWN']
@@ -61340,6 +61348,8 @@ INSERT INTO tl_want SELECT 'F', v.name, v.owner FROM (VALUES
     ('app.absence_stats_window()', 'ADMIN_TOO'),
     ('app.ack_day_limit(p_kind text)', 'ADMIN_TOO'),
     ('app.ack_open_pairs(p_request uuid)', 'ADMIN_TOO'),
+    ('app.ack_reminder_waits(p_request uuid)', 'ADMIN_TOO'),
+    ('app.ack_reminder_due(p_request uuid)', 'ADMIN_TOO'),
     ('app.ack_receipts_limit()', 'ADMIN_TOO'),
     ('app.ack_status(p_requests uuid[])', 'ADMIN_TOO'),
     ('app.ack_stop_reminder(p_request uuid)', 'ADMIN_TOO'),
@@ -61359,6 +61369,8 @@ INSERT INTO tl_want SELECT 'F', v.name, v.owner FROM (VALUES
     ('app.class_teacher_change_guard()', 'ADMIN_TOO'),
     ('app.class_teacher_master_refusal_in(p_school uuid, p_teacher uuid, p_class uuid, p_master uuid)', 'OUT'),
     ('app.coming_exams(p_from date, p_to date)', 'ADMIN_TOO'),
+    ('app.consent_noes_standing(p_list uuid)', 'ADMIN_TOO'),
+    ('app.consent_pupils_of_age(p_list uuid)', 'ADMIN_TOO'),
     ('app.cover_confirm(p_lesson uuid)', 'OUT'),
     ('app.cover_my_passes(p_from timestamp with time zone, p_to timestamp with time zone)', 'OUT'),
     ('app.cover_recipient_answer_is_narrow()', 'OUT'),
@@ -75713,5 +75725,380 @@ BEGIN
   DELETE FROM "GuardianStudents" WHERE "guardianId" = pg_temp.clf('g2') AND "studentId" = pg_temp.clf('p1');
   PERFORM pg_temp.cl_as('g2');
   PERFORM pg_temp.cl_refuses(format('SELECT app.ack_decline(%L)', req), 'KV410', 'a no after custody has ended');
+END $$;
+ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Section 830: a consent question and a pupil of age (20270515090000). Fixtures: rls-checklistor-school; 820's helpers.
+-- A day of age is counted from today in Europe/Stockholm, so that no case depends on the calendar. The bridge, the
+-- reminder and the owner's rules are 830o's (rls-owner-checks.sql).
+--
+--   p1 and p2 are in 7A, which t2 mentors; p3 is in 7B.
+-- ---------------------------------------------------------------------------
+
+-- The pupil's day of age, counted from today: 0 today, -1 yesterday, 1 tomorrow.
+CREATE FUNCTION pg_temp.ma_day(p_pupil text, p_days integer) RETURNS void LANGUAGE sql AS $$
+  INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom")
+  VALUES (pg_temp.clf(p_pupil), pg_temp.clf('school'), (now() AT TIME ZONE 'Europe/Stockholm')::date + p_days)
+  ON CONFLICT ("userId") DO UPDATE SET "adultFrom" = EXCLUDED."adultFrom"
+$$;
+-- The pupils of age of a list, as the caller is told them: 'p1,p3'.
+CREATE FUNCTION pg_temp.ma_grown(p_list uuid) RETURNS text LANGUAGE sql AS $$
+  SELECT coalesce(string_agg(w.who, ',' ORDER BY w.who), '')
+    FROM (SELECT CASE g.id WHEN pg_temp.clf('p1') THEN 'p1' WHEN pg_temp.clf('p2') THEN 'p2' WHEN pg_temp.clf('p3') THEN 'p3' ELSE 'other' END AS who
+            FROM unnest(app.consent_pupils_of_age(p_list)) AS g(id)) w
+$$;
+-- What a statement is refused with: SQLSTATE and the refusal's name.
+CREATE FUNCTION pg_temp.ma_refusal(p_sql text) RETURNS text LANGUAGE plpgsql AS $$
+BEGIN
+  BEGIN
+    EXECUTE p_sql;
+  EXCEPTION WHEN OTHERS THEN
+    RETURN SQLSTATE || ' ' || SQLERRM;
+  END;
+  RETURN 'none';
+END $$;
+
+-- 830, the day: a pupil is of age from it, and no question is written about one who is.
+BEGIN;
+SELECT pg_temp.cl_as('full');
+DO $$
+DECLARE
+  school uuid;
+  req uuid;
+  plain uuid;
+  lst uuid;
+  d integer;
+BEGIN
+  PERFORM pg_temp.cl_load();
+  school := pg_temp.clf('school');
+  req := pg_temp.nj_ask('Före dagen', 'p1:g1');
+  lst := current_setting('app.test_nj_list')::uuid;
+  PERFORM pg_temp.cl_expect('830 a pupil with no day is not of age', pg_temp.ma_grown(lst), '');
+  PERFORM pg_temp.ma_day('p1', 1);
+  PERFORM pg_temp.cl_expect('830 nor the day before it', pg_temp.ma_grown(lst), '');
+  PERFORM pg_temp.nj_ask('I morgon', 'p1:g1,p1:g2');
+
+  FOREACH d IN ARRAY ARRAY[0, -1] LOOP
+    PERFORM pg_temp.ma_day('p1', d);
+    PERFORM pg_temp.cl_expect('830 of age from the day, ' || d, pg_temp.ma_grown(lst), 'p1');
+    PERFORM pg_temp.cl_expect('830 a question about a pupil of age, ' || d,
+      pg_temp.ma_refusal(format('SELECT pg_temp.nj_ask(%L, %L)', 'Dag ' || d, 'p1:g1')), 'CL422 CONSENT_PUPIL_OF_AGE');
+    PERFORM pg_temp.cl_expect('830 and with a pupil of age among others, ' || d,
+      pg_temp.ma_refusal(format('SELECT pg_temp.nj_ask(%L, %L)', 'Två ' || d, 'p2:g1,p1:g2')), 'CL422 CONSENT_PUPIL_OF_AGE');
+  END LOOP;
+  -- The others are asked, and an ordinary message is sent about a pupil of age.
+  PERFORM pg_temp.nj_ask('Bara den omyndige', 'p2:g1');
+  plain := gen_random_uuid();
+  INSERT INTO "AckRequests" (id, "schoolId", title, body, rule) VALUES (plain, school, 'Utflykt', 'Vi åker.', 'ALL');
+  INSERT INTO "AckReceipts" ("requestId", "schoolId", "studentId", "guardianId") VALUES (plain, school, pg_temp.clf('p1'), pg_temp.clf('g1'));
+  -- One who may not write the link is answered by row security, not by the rule.
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM pg_temp.cl_refuses(format('INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (%L, %L, %L)', plain, school, lst),
+                             '42501', 'a guardian linking a question');
+END $$;
+ROLLBACK;
+
+-- 830, asked while both were young: the answer is for the younger alone from the other's day.
+BEGIN;
+SELECT pg_temp.cl_as('full');
+DO $$
+DECLARE
+  school uuid;
+  req uuid;
+  lst uuid;
+  what text;
+BEGIN
+  PERFORM pg_temp.cl_load();
+  school := pg_temp.clf('school');
+  req := pg_temp.nj_ask('Syskon', 'p1:g1,p1:g2,p2:g1');
+  lst := current_setting('app.test_nj_list')::uuid;
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_confirm(req);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('830 g1''s yes before the day', pg_temp.nj_receipts(req), 'p1:g1=y p1:g2=- p2:g1=y');
+  PERFORM pg_temp.ma_day('p1', 0);
+
+  -- A guardian asked about the pupil of age alone is refused, each way.
+  PERFORM pg_temp.cl_as('g2');
+  FOREACH what IN ARRAY ARRAY['ack_confirm(%L)', 'ack_confirm(%L, true)', 'ack_decline(%L)'] LOOP
+    PERFORM pg_temp.cl_expect('830 g2 ' || what, pg_temp.ma_refusal(format('SELECT app.' || what, req)), 'KV409 ACK_PUPIL_OF_AGE');
+  END LOOP;
+
+  -- The other guardian's no is for the younger alone: one withdrawal, one notice.
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_decline(req);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('830 the no leaves the row of the pupil of age', pg_temp.nj_receipts(req), 'p1:g1=y p1:g2=- p2:g1=n');
+  PERFORM pg_temp.cl_expect('830 nothing about p1 on the list', pg_temp.nj_rows(lst, 'p1'), '');
+  PERFORM pg_temp.cl_expect('830 p2 withdrawn', pg_temp.nj_rows(lst, 'p2'), 'GRANTED/KVITTENS,WITHDRAWN/KVITTENS');
+  PERFORM pg_temp.cl_expect('830 the maker is told of p2 alone',
+    (SELECT string_agg(n."meta" -> 'children' -> 0 ->> 'name', ', ') FROM "Notifications" n WHERE n."type" = 'CONSENT_WITHDRAWN' AND n."meta" ->> 'listId' = lst::text),
+    'Checklistor Elev Två');
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_confirm(req, true);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('830 and back', pg_temp.nj_receipts(req), 'p1:g1=y p1:g2=- p2:g1=y');
+
+  -- Nobody is waited for about the pupil of age; asked and answered are as they were.
+  PERFORM pg_temp.cl_expect('830 nobody waits for g2',
+    (SELECT string_agg(CASE s.student_id WHEN pg_temp.clf('p1') THEN 'p1' ELSE 'p2' END || ' ' || s.asked || '/' || s.acked || '/' || s.waiting || '/' || s.met::text,
+                       ', ' ORDER BY s.asked DESC) FROM app.ack_status(ARRAY[req]) s),
+    'p1 2/1/0/false, p2 1/1/0/true');
+END $$;
+ROLLBACK;
+
+-- 830, a no and a yes left on the row of a pupil of age decide nothing about the sibling: no change is asked for because
+-- of the one, and the time answered is not the other's.
+BEGIN;
+SELECT pg_temp.cl_as('full');
+DO $$
+DECLARE
+  req uuid;
+  other uuid;
+  said timestamptz;
+BEGIN
+  PERFORM pg_temp.cl_load();
+  req := pg_temp.nj_ask('Nej före dagen', 'p1:g1,p2:g1');
+  other := pg_temp.nj_ask('Ja före dagen', 'p1:g1,p2:g1');
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_decline(req);
+  PERFORM app.ack_confirm(other);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.ma_day('p1', 0);
+
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_confirm(req, true);
+  PERFORM pg_temp.cl_expect('830 the yes leaves the no of the pupil of age', pg_temp.nj_receipts(req), 'p1:g1=n p2:g1=y');
+  PERFORM pg_temp.cl_expect('830 the no of the pupil of age asks for no change',
+    pg_temp.ma_refusal(format('SELECT app.ack_confirm(%L)', req)), 'none');
+  PERFORM app.ack_decline(other);
+  said := app.ack_confirm(other, true);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('830 and the time answered is the sibling''s',
+    (SELECT (r."ackedAt" = said)::text FROM "AckReceipts" r
+      WHERE r."requestId" = other AND r."studentId" = pg_temp.clf('p2') AND r."guardianId" = pg_temp.clf('g1')), 'true');
+END $$;
+ROLLBACK;
+
+-- 830, what stands on the list stands, and an ordinary message is answered whatever the pupil's age.
+BEGIN;
+SELECT pg_temp.cl_as('full');
+DO $$
+DECLARE
+  school uuid;
+  req uuid;
+  plain uuid;
+  lst uuid;
+BEGIN
+  PERFORM pg_temp.cl_load();
+  school := pg_temp.clf('school');
+  req := pg_temp.nj_ask('Samtyckt före dagen', 'p1:g1,p1:g2');
+  lst := current_setting('app.test_nj_list')::uuid;
+  plain := gen_random_uuid();
+  INSERT INTO "AckRequests" (id, "schoolId", title, body, rule) VALUES (plain, school, 'Utflykt', 'Vi åker.', 'ALL');
+  INSERT INTO "AckReceipts" ("requestId", "schoolId", "studentId", "guardianId")
+  VALUES (plain, school, pg_temp.clf('p1'), pg_temp.clf('g1')), (plain, school, pg_temp.clf('p1'), pg_temp.clf('g2'));
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_confirm(req);
+  PERFORM pg_temp.cl_as('g2');
+  PERFORM app.ack_confirm(req);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('830 granted before the day', pg_temp.nj_rows(lst, 'p1'), 'GRANTED/KVITTENS');
+  PERFORM pg_temp.ma_day('p1', -1);
+
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM pg_temp.cl_expect('830 a no after the day', pg_temp.ma_refusal(format('SELECT app.ack_decline(%L)', req)), 'KV409 ACK_PUPIL_OF_AGE');
+  PERFORM app.ack_confirm(plain);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('830 the consent stands', pg_temp.nj_rows(lst, 'p1'), 'GRANTED/KVITTENS');
+  PERFORM pg_temp.cl_expect('830 and nobody is told of anything',
+    (SELECT count(*)::text FROM "Notifications" n WHERE n."type" = 'CONSENT_WITHDRAWN' AND n."meta" ->> 'listId' = lst::text), '0');
+  PERFORM pg_temp.cl_expect('830 the ordinary message is confirmed', pg_temp.nj_receipts(plain), 'p1:g1=y p1:g2=-');
+  PERFORM pg_temp.cl_expect('830 and waits for the other guardian',
+    (SELECT s.asked || '/' || s.acked || '/' || s.waiting FROM app.ack_status(ARRAY[plain]) s), '2/1/1');
+  -- The staff write the pupil's own answer, over what a guardian said before.
+  INSERT INTO "ConsentEntries" ("schoolId", "listId", "studentId", kind, "givenOn") VALUES (school, lst, pg_temp.clf('p1'), 'WITHDRAWN', current_date);
+  PERFORM pg_temp.cl_expect('830 the answer written by the school', pg_temp.nj_rows(lst, 'p1'), 'GRANTED/KVITTENS,WITHDRAWN/REGISTERED');
+END $$;
+ROLLBACK;
+
+-- 830, who is told which pupils of a list are of age: those who may write the pupil's answer, and about the list's pupils.
+BEGIN;
+SELECT pg_temp.cl_as('full');
+DO $$
+DECLARE
+  school uuid;
+  lst uuid;
+  other uuid;
+  who text;
+BEGIN
+  PERFORM pg_temp.cl_load();
+  school := pg_temp.clf('school');
+  -- p3 is of another class than the list's, and on it because the list has asked about them.
+  PERFORM pg_temp.nj_ask('Vem får veta', 'p2:g1,p3:g3');
+  lst := current_setting('app.test_nj_list')::uuid;
+  PERFORM pg_temp.nj_ask('Bara klassen', 'p2:g1');
+  other := current_setting('app.test_nj_list')::uuid;
+  PERFORM pg_temp.ma_day('p1', 0);
+  PERFORM pg_temp.ma_day('p3', 0);
+
+  PERFORM pg_temp.cl_expect('830 an administrator is told of the class and of the asked', pg_temp.ma_grown(lst), 'p1,p3');
+  PERFORM pg_temp.cl_expect('830 and of no pupil the list does not hold', pg_temp.ma_grown(other), 'p1');
+  INSERT INTO "ConsentEntries" ("schoolId", "listId", "studentId", kind, "givenOn") VALUES (school, other, pg_temp.clf('p3'), 'GRANTED', current_date);
+  PERFORM pg_temp.cl_expect('830 a row on the list is holding it', pg_temp.ma_grown(other), 'p1,p3');
+  PERFORM pg_temp.cl_expect('830 no list, no pupil', pg_temp.ma_grown(gen_random_uuid()), '');
+  PERFORM pg_temp.cl_as('t2');
+  PERFORM pg_temp.cl_expect('830 the mentor of the class is told of their mentees alone', pg_temp.ma_grown(lst), 'p1');
+  FOREACH who IN ARRAY ARRAY['t1', 't3', 'lasare', 'g1', 'p1', 'p2', 'annan-admin'] LOOP
+    PERFORM pg_temp.cl_as(who);
+    PERFORM pg_temp.cl_expect('830 ' || who || ' is told of nobody', pg_temp.ma_grown(lst), '');
+  END LOOP;
+END $$;
+ROLLBACK;
+
+-- The pupils a list's reader is told have a standing no, each with its day when that is not today: 'p1,p2'.
+CREATE FUNCTION pg_temp.ma_noes(p_list uuid) RETURNS text LANGUAGE sql AS $$
+  SELECT coalesce(string_agg(w.who || CASE WHEN w.said_on = (now() AT TIME ZONE 'Europe/Stockholm')::date THEN '' ELSE ':' || w.said_on::text END, ',' ORDER BY w.who), '')
+    FROM (SELECT CASE n.student_id WHEN pg_temp.clf('p1') THEN 'p1' WHEN pg_temp.clf('p2') THEN 'p2' WHEN pg_temp.clf('p3') THEN 'p3' ELSE 'other' END AS who, n.said_on
+            FROM app.consent_noes_standing(p_list) n) w
+$$;
+
+-- 830, a no that stands: told to those who may write the pupil's answer, whatever row decides the state.
+BEGIN;
+SELECT pg_temp.cl_as('full');
+DO $$
+DECLARE
+  school uuid;
+  req uuid;
+  lst uuid;
+  who text;
+BEGIN
+  PERFORM pg_temp.cl_load();
+  school := pg_temp.clf('school');
+  req := pg_temp.nj_ask('Stående nej', 'p1:g1,p1:g2,p2:g1,p3:g3');
+  lst := current_setting('app.test_nj_list')::uuid;
+  PERFORM pg_temp.cl_expect('830 nobody has answered', pg_temp.ma_noes(lst), '');
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_decline(req);
+  PERFORM pg_temp.cl_as('g3');
+  PERFORM app.ack_decline(req);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('830 the noes, with today', pg_temp.ma_noes(lst), 'p1,p2,p3');
+  INSERT INTO "ConsentEntries" ("schoolId", "listId", "studentId", kind, "givenOn") VALUES (school, lst, pg_temp.clf('p1'), 'DECLINED', current_date);
+  PERFORM pg_temp.cl_expect('830 a no stands behind what staff have written', pg_temp.ma_noes(lst), 'p1,p2,p3');
+  PERFORM pg_temp.cl_as('t2');
+  PERFORM pg_temp.cl_expect('830 the mentor of the class is told of their mentees alone', pg_temp.ma_noes(lst), 'p1,p2');
+  FOREACH who IN ARRAY ARRAY['t1', 't3', 'lasare', 'g1', 'g2', 'p1', 'annan-admin'] LOOP
+    PERFORM pg_temp.cl_as(who);
+    PERFORM pg_temp.cl_expect('830 ' || who || ' is told of no no', pg_temp.ma_noes(lst), '');
+  END LOOP;
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.ma_day('p2', 0);
+  PERFORM pg_temp.cl_expect('830 no guardian''s no stands for a pupil of age', pg_temp.ma_noes(lst), 'p1,p3');
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_confirm(req, true);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('830 a yes since is the guardian''s latest word', pg_temp.ma_noes(lst), 'p3');
+  DELETE FROM "GuardianStudents" WHERE "guardianId" = pg_temp.clf('g3') AND "studentId" = pg_temp.clf('p3');
+  PERFORM pg_temp.cl_expect('830 one who may no longer answer has no standing no', pg_temp.ma_noes(lst), '');
+END $$;
+ROLLBACK;
+
+-- 830, a yes to a later question of the list takes away the no to an earlier one.
+BEGIN;
+SELECT pg_temp.cl_as('full');
+DO $$
+DECLARE
+  school uuid;
+  req uuid;
+  again uuid := gen_random_uuid();
+  lst uuid;
+BEGIN
+  PERFORM pg_temp.cl_load();
+  school := pg_temp.clf('school');
+  req := pg_temp.nj_ask('Först nej', 'p1:g1');
+  lst := current_setting('app.test_nj_list')::uuid;
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_decline(req);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('830 the no stands', pg_temp.ma_noes(lst), 'p1');
+  INSERT INTO "AckRequests" (id, "schoolId", title, body, rule) VALUES (again, school, 'Samtycke: Sedan ja', 'Text', 'ALL');
+  INSERT INTO "AckReceipts" ("requestId", "schoolId", "studentId", "guardianId") VALUES (again, school, pg_temp.clf('p1'), pg_temp.clf('g1'));
+  INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (again, school, lst);
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_confirm(again);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('830 and the later yes takes it away', pg_temp.ma_noes(lst), '');
+END $$;
+ROLLBACK;
+
+-- 830, a reminder that waits because a no stands: told to those who read the request.
+BEGIN;
+SELECT pg_temp.cl_as('full');
+DO $$
+DECLARE
+  req uuid;
+  alone uuid;
+  plain uuid;
+  part uuid;
+  ended uuid;
+  lst uuid;
+  school uuid;
+  who text;
+BEGIN
+  PERFORM pg_temp.cl_load();
+  school := pg_temp.clf('school');
+  req := pg_temp.nj_ask('Påminnelsen väntar', 'p1:g1,p1:g2');
+  alone := pg_temp.nj_ask('Den enda har svarat', 'p2:g1');
+  part := pg_temp.nj_ask('En hålls, en går', 'p1:g1,p1:g2,p3:g3');
+  ended := pg_temp.nj_ask('Avslutad efter ett nej', 'p1:g1,p1:g2');
+  lst := current_setting('app.test_nj_list')::uuid;
+  plain := gen_random_uuid();
+  INSERT INTO "AckRequests" (id, "schoolId", title, body, rule) VALUES (plain, school, 'Utflykt', 'Vi åker.', 'ALL');
+  INSERT INTO "AckReceipts" ("requestId", "schoolId", "studentId", "guardianId")
+  VALUES (plain, school, pg_temp.clf('p1'), pg_temp.clf('g1')), (plain, school, pg_temp.clf('p1'), pg_temp.clf('g2'));
+  PERFORM pg_temp.cl_expect('830 nothing waits before a no', app.ack_reminder_waits(req)::text, 'false');
+  PERFORM pg_temp.cl_expect('830 and someone is left to remind', app.ack_reminder_due(req)::text, 'true');
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_decline(req);
+  PERFORM app.ack_decline(alone);
+  PERFORM app.ack_decline(part);
+  PERFORM app.ack_decline(ended);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('830 nothing waits while someone can be reminded', app.ack_reminder_waits(part)::text, 'false');
+  PERFORM pg_temp.cl_expect('830 and that one is due', app.ack_reminder_due(part)::text, 'true');
+  PERFORM app.checklist_close_list(lst);
+  PERFORM pg_temp.cl_expect('830 an ended list waits for nothing', app.ack_reminder_waits(ended)::text, 'false');
+  PERFORM pg_temp.cl_expect('830 and reminds nobody', app.ack_reminder_due(ended)::text, 'false');
+  PERFORM pg_temp.cl_expect('830 the other guardian is not reminded while the no stands', app.ack_reminder_waits(req)::text, 'true');
+  PERFORM pg_temp.cl_expect('830 nobody is left to remind when the one asked has answered', app.ack_reminder_waits(alone)::text, 'false');
+  PERFORM pg_temp.cl_expect('830 an ordinary message waits for no no', app.ack_reminder_waits(plain)::text, 'false');
+  PERFORM pg_temp.cl_expect('830 nobody is due while the no stands', app.ack_reminder_due(req)::text, 'false');
+  PERFORM pg_temp.cl_expect('830 nor when the one asked has answered', app.ack_reminder_due(alone)::text, 'false');
+  PERFORM pg_temp.cl_expect('830 an ordinary message is due', app.ack_reminder_due(plain)::text, 'true');
+  PERFORM pg_temp.cl_as('t2');
+  PERFORM pg_temp.cl_expect('830 the mentor is told', app.ack_reminder_waits(req)::text, 'true');
+  FOREACH who IN ARRAY ARRAY['t1', 't3', 'g1', 'g2', 'p1', 'annan-admin'] LOOP
+    PERFORM pg_temp.cl_as(who);
+    PERFORM pg_temp.cl_expect('830 ' || who || ' is told of no wait', app.ack_reminder_waits(req)::text, 'false');
+    PERFORM pg_temp.cl_expect('830 ' || who || ' is told of nobody due', app.ack_reminder_due(plain)::text, 'false');
+  END LOOP;
+  PERFORM pg_temp.cl_as('t2');
+  PERFORM pg_temp.cl_expect('830 the mentor is told who is due', app.ack_reminder_due(plain)::text, 'true');
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_confirm(req, true);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('830 and nothing waits when the no has become a yes', app.ack_reminder_waits(req)::text, 'false');
+  PERFORM pg_temp.cl_expect('830 and the other guardian is due', app.ack_reminder_due(req)::text, 'true');
+  PERFORM pg_temp.ma_day('p1', 0);
+  PERFORM pg_temp.cl_expect('830 nobody is due about a pupil of age', app.ack_reminder_due(req)::text, 'false');
+  PERFORM pg_temp.cl_expect('830 an ordinary message takes no account of age', app.ack_reminder_due(plain)::text, 'true');
+  PERFORM pg_temp.cl_as('g1');
+  PERFORM app.ack_confirm(plain);
+  PERFORM pg_temp.cl_as('g2');
+  PERFORM app.ack_confirm(plain);
+  PERFORM pg_temp.cl_as('full');
+  PERFORM pg_temp.cl_expect('830 nobody is due when all have confirmed', app.ack_reminder_due(plain)::text, 'false');
 END $$;
 ROLLBACK;

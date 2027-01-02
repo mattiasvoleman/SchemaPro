@@ -5,6 +5,7 @@ import { AckService } from '../ack/ack.service';
 import { Role } from '../auth/enums/role.enum';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { requireSchoolId, requireUserId } from '../common/utils/request-context';
+import { WRITE_CONFLICT } from '../common/utils/prisma-errors';
 import { todayInZone } from '../common/utils/time';
 import { PrismaService } from '../database/prisma.service';
 import {
@@ -13,6 +14,8 @@ import {
   CHECKLIST_NOT_FOUND,
   CHECKLIST_NOT_YOUR_PUPIL,
   CHECKLIST_UNKNOWN_PUPIL,
+  CONSENT_ALL_OF_AGE,
+  CONSENT_PUPIL_NOT_ON_LIST,
   CONSENT_FOOTER,
   CONSENT_KVITTENS_OFF,
   CONSENT_LIST_CLOSED,
@@ -26,6 +29,7 @@ import {
   canVoidProof,
   messageOf,
   protectedAmong,
+  refusalName,
   translateRefusal,
 } from './checklists';
 import type {
@@ -42,6 +46,8 @@ import type {
 import { consentStateOf, countStates, inOrder, type ConsentKind, type StateAsk } from './consent-state';
 import type { AskConsentDto, ConsentListsQueryDto, CreateConsentListDto, RecordConsentDto } from './dto/checklists.dto';
 
+/** The name the database refuses a consent question about a pupil of age with (consent_asks_of_age_guard, CL422). */
+const CONSENT_PUPIL_OF_AGE = 'CONSENT_PUPIL_OF_AGE';
 const fullName = (person: { firstName: string; lastName: string }) => `${person.firstName} ${person.lastName}`;
 const dayOf = (date: Date) => date.toISOString().slice(0, 10);
 const asDay = (day: string) => new Date(`${day}T00:00:00.000Z`);
@@ -164,7 +170,13 @@ export class ConsentService {
   async detail(id: string, user: AuthenticatedUser, forPaper = false): Promise<ConsentDetail> {
     return this.prisma.withRls(user, async (tx) => {
       const list = await this.listOf(tx, user, id);
-      const all = (await this.build(tx, user, [list])).get(list.id) ?? [];
+      const ofAge = await this.pupilsOfAge(tx, list.id);
+      const noes = await this.noesStanding(tx, list.id);
+      const all = ((await this.build(tx, user, [list])).get(list.id) ?? []).map((row) => ({
+        ...row,
+        ofAge: row.canWrite && ofAge.has(row.studentId),
+        guardianNoOn: row.canWrite ? (noes.get(row.studentId) ?? null) : null,
+      }));
       const marked = forPaper ? await protectedAmong(tx, all.map((row) => row.studentId)) : new Set<string>();
       const rows = all.filter((row) => !marked.has(row.studentId));
       const item = (await this.items(tx, user, [list], new Map([[list.id, rows]])))[0]!;
@@ -235,12 +247,19 @@ export class ConsentService {
       if (dto.studentIds) {
         studentIds = [...new Set(dto.studentIds)];
         await this.requireWritable(tx, user, schoolId, studentIds);
+        await this.requireOnList(tx, schoolId, list, studentIds);
       } else {
         const rows = (await this.build(tx, user, [list])).get(list.id) ?? [];
         studentIds = rows.filter((row) => row.inClass && row.canWrite && row.state === 'MISSING').map((row) => row.studentId);
       }
-      if (studentIds.length === 0) throw new UnprocessableEntityException({ code: CONSENT_NOBODY_TO_ASK, message: messageOf(CONSENT_NOBODY_TO_ASK) });
-      return { list, studentIds };
+      // A pupil of age answers for themself: no guardian is asked about them.
+      const ofAge = await this.pupilsOfAge(tx, list.id);
+      const asked = studentIds.filter((studentId) => !ofAge.has(studentId));
+      if (asked.length === 0) {
+        const code = studentIds.length > 0 ? CONSENT_ALL_OF_AGE : CONSENT_NOBODY_TO_ASK;
+        throw new UnprocessableEntityException({ code, message: messageOf(code) });
+      }
+      return { list, studentIds: asked, ofAge: studentIds.length - asked.length };
     });
     try {
       const { created } = await this.ack.createThen(
@@ -257,8 +276,12 @@ export class ConsentService {
         },
         { consent: true },
       );
-      return { requestId: created.id, pupils: created.pupils, guardians: created.guardians, withoutGuardian: created.withoutGuardian };
+      return { requestId: created.id, pupils: created.pupils, guardians: created.guardians, withoutGuardian: created.withoutGuardian, ofAge: chosen.ofAge };
     } catch (error) {
+      // A pupil who came of age between the reading above and the writing: nothing was written, and the next try leaves them out.
+      if (refusalName(error) === CONSENT_PUPIL_OF_AGE) {
+        throw new ConflictException({ code: WRITE_CONFLICT, message: 'Något ändrades medan frågan skrevs, så inget skickades. Försök igen.' });
+      }
       const refusal = translateRefusal(error);
       if (refusal) throw refusal;
       throw error;
@@ -347,6 +370,18 @@ export class ConsentService {
     }
   }
 
+  /** The list's pupils of age among those the caller may write for; the database says who, and never the day. */
+  private async pupilsOfAge(tx: PrismaClient, listId: string): Promise<Set<string>> {
+    const [row] = await tx.$queryRaw<Array<{ ids: string[] | null }>>`SELECT app.consent_pupils_of_age(${listId}::uuid)::text[] AS "ids"`;
+    return new Set(row?.ids ?? []);
+  }
+
+  /** The list's pupils a guardian has a standing no about, with its day, among those the caller may write for. */
+  private async noesStanding(tx: PrismaClient, listId: string): Promise<Map<string, string>> {
+    const rows = await tx.$queryRaw<Array<{ id: string; on: string }>>`SELECT student_id::text AS "id", said_on::text AS "on" FROM app.consent_noes_standing(${listId}::uuid)`;
+    return new Map(rows.map((row) => [row.id, row.on]));
+  }
+
   private async kvittensOn(tx: PrismaClient): Promise<boolean> {
     const [row] = await tx.$queryRaw<Array<{ on: boolean | null }>>`SELECT app.ack_enabled() AS "on"`;
     return row?.on === true;
@@ -374,6 +409,18 @@ export class ConsentService {
       if (studentIds.some((id) => !mentees.has(id))) {
         throw new ForbiddenException({ code: CHECKLIST_NOT_YOUR_PUPIL, message: messageOf(CHECKLIST_NOT_YOUR_PUPIL) });
       }
+    }
+  }
+
+  /** The pupils are on the list: in its class, or with an answer on it. Only such a pupil can be asked about. */
+  private async requireOnList(tx: PrismaClient, schoolId: string, list: ListRow, studentIds: string[]): Promise<void> {
+    const members = list.studentGroupId
+      ? await tx.user.findMany({ where: { id: { in: studentIds }, schoolId, studentGroupId: list.studentGroupId }, select: { id: true } })
+      : [];
+    const answered = await tx.consentEntry.findMany({ where: { schoolId, listId: list.id, studentId: { in: studentIds } }, select: { studentId: true } });
+    const on = new Set([...members.map((member) => member.id), ...answered.map((entry) => entry.studentId)]);
+    if (studentIds.some((studentId) => !on.has(studentId))) {
+      throw new UnprocessableEntityException({ code: CONSENT_PUPIL_NOT_ON_LIST, message: messageOf(CONSENT_PUPIL_NOT_ON_LIST) });
     }
   }
 
@@ -517,6 +564,8 @@ export class ConsentService {
           history: ordered.map(view),
           ask: ask ? { askedAt: ask.askedAt.toISOString(), guardiansAsked: ask.asked, guardiansWaiting: ask.waiting } : null,
           canWrite: !list.closedAt && person.isActive && (mentees ? mentees.has(id) : adminWrites(user)),
+          ofAge: false,
+          guardianNoOn: null,
         });
       }
       rows.sort((a, b) => a.name.localeCompare(b.name, 'sv') || (a.studentId < b.studentId ? -1 : 1));
