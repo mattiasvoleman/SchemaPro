@@ -826,7 +826,7 @@ export class CoverService {
   /** What a decision that puts nobody new on a lesson writes, one at a time into the transaction (board-store.ts keeps and writes the same for a whole bulk). */
   private directBoardWrites(tx: PrismaClient): BoardWrites {
     return {
-      updateLesson: (id, data) => tx.calendarLesson.update({ where: { id }, data }),
+      updateLesson: (id, data) => tx.calendarLesson.update({ where: { id }, data: { status: data.status, cancelCause: data.cancelCause, note: data.note } }),
       removeTeacher: async (lessonId, teacherId, role) => {
         await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: lessonId, teacherId, ...(role ? { role } : {}) } });
       },

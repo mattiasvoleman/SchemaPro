@@ -389,7 +389,11 @@ export class CalendarLessonsService {
     // before the absence page started saying TEACHER_UNAVAILABLE.
     const data: LessonCancellation = { status: 'CANCELLED', note: dto.reason ?? lesson.note, cancelCause: dto.cause ?? 'MANUAL' };
     if (options.write) return options.write(lesson.id, data);
-    return tx.calendarLesson.update({ where: { id: lesson.id }, data, select: { id: true, status: true, note: true } });
+    return tx.calendarLesson.update({
+      where: { id: lesson.id },
+      data: { status: data.status, note: data.note, cancelCause: data.cancelCause },
+      select: { id: true, status: true, note: true },
+    });
   }
 
   async reinstate(id: string, user: AuthenticatedUser): Promise<LessonActionResult> {
