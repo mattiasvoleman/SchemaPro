@@ -65,9 +65,9 @@ STEP_SECONDS = 4.0
 #: The workers of a run that names none. Always said: CP-SAT's own choice may count the cores of
 #: the machine and not the limit of the container.
 DEFAULT_WORKERS = 8
-#: The rounds of one run; the pooled part of a two-part run takes this share of them. On a large week
-#: the clock is to end the run and not these (a step takes a second or more there); they end a small
-#: week's, whose steps are proved at once and would otherwise be taken until the clock is out.
+#: The rounds of one run; the pooled part of a two-part run takes this share of them. The clock is
+#: to end a run whose steps take a second or more; these end one whose every step is proved at once,
+#: which would otherwise go on until the clock is out.
 ROUNDS = 200
 POOLED_SHARE = 2 / 3
 #: The longest the engine may take to check an answer.
