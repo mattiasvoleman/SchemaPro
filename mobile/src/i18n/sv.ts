@@ -216,6 +216,8 @@ export const sv = {
     reportFailed: 'Frånvaron gick inte att anmäla.',
     reportsTitle: 'Anmäld frånvaro',
     reportedByOther: 'Anmäld av någon annan. Hör av dig till skolan om den är fel.',
+    timeUntil: 'till {time}',
+    timeFrom: 'från {time}',
     reportsEmpty: 'Inga frånvaroanmälningar ännu.',
     showAllReports: 'Visa alla {count} anmälningar',
     deleteA11y: 'Ta bort anmälan för {name}, {date}',

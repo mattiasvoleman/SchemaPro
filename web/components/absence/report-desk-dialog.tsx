@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { useTranslations } from "next-intl";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
 import { useProfile } from "@/components/profile-context";
@@ -16,8 +16,9 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { SearchField } from "@/components/ui/search-field";
 import { Textarea } from "@/components/ui/textarea";
-import { draftOf, isUnanswered, lostReport, newDraft, reportBody, timesHold, type Draft, type Part, type ReportBody } from "@/lib/absence-desk";
-import { api } from "@/lib/api";
+import { draftOf, isUnanswered, lostReport, newDraft, reportBody, timesFor, timesProblem, type Draft, type Part, type ReportBody } from "@/lib/absence-desk";
+import { absenceSpan } from "@/lib/absence-span";
+import { api, ApiError } from "@/lib/api";
 import { apiErrorText } from "@/lib/api-error-text";
 import { GUARDIAN_KEYS } from "@/lib/guardian-keys";
 import { MIN_SEARCH, type SearchedPerson, type SearchView } from "@/lib/school-search";
@@ -25,6 +26,8 @@ import type { AbsenceReport, AbsenceReportType } from "@/lib/types";
 
 const TYPES: AbsenceReportType[] = ["SICK", "APPOINTMENT", "OTHER"];
 const PARTS: Part[] = ["DAY", "LATE", "LEAVES", "BETWEEN"];
+/** The reports the box names of the chosen pupil before it counts the rest. */
+const ALREADY_NAMED = 5;
 
 interface Chosen {
   id: string;
@@ -41,6 +44,9 @@ interface Written {
 
 const nowClock = () => new Date().toTimeString().slice(0, 5);
 
+/** What is wrong with the report that was changed, said by the API where somebody else was first. */
+const GONE = "ABSENCE_REPORT_NOT_FOUND";
+
 /**
  * *Anmäl frånvaro* for the school: search the pupil, save. The box stays open for the next call. With `changing` it changes
  * that report: the new one is written first and the old one removed after, so that a pupil is never left without either.
@@ -50,16 +56,23 @@ export function ReportDeskDialog({
   onOpenChange,
   today,
   changing,
+  onReplaced,
+  onCloseAutoFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** The school's own date today. */
   today: string;
   changing: AbsenceReport | null;
+  /** The report that was changed is gone from the list, and with it the button that opened the box. */
+  onReplaced?: () => void;
+  /** Where focus goes once the box has closed, as a dialog's own. */
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const t = useTranslations("absenceDesk");
   const tGuardian = useTranslations("guardian");
   const tCommon = useTranslations("common");
+  const locale = useLocale();
   const { profile } = useProfile();
   const queryClient = useQueryClient();
   const searchRef = useRef<HTMLDivElement>(null);
@@ -67,6 +80,8 @@ export function ReportDeskDialog({
 
   const [text, setText] = useState("");
   const [hits, setHits] = useState<SearchedPerson[] | null>(null);
+  // Sök answers at most twenty of everything it holds, adults among them: a pupil may be among those left out.
+  const [more, setMore] = useState(false);
   const [searching, setSearching] = useState(false);
   const [chosen, setChosen] = useState<Chosen | null>(null);
   const [draft, setDraft] = useState<Draft>(() => newDraft(today, nowClock()));
@@ -74,10 +89,26 @@ export function ReportDeskDialog({
   const [asking, setAsking] = useState(false);
   // What the last save said, which stays in the box beside the next call.
   const [said, setSaid] = useState<string[]>([]);
+  // Which opening this is, and whether the box is open: an answer that comes after it was closed is said in a toast and touches nothing in it.
+  const opening = useRef(0);
+  const isOpen = useRef(open);
+  useEffect(() => {
+    isOpen.current = open;
+  }, [open]);
+
+  // What is reported already about the chosen pupil those days, so that a second caller is not written twice unawares. A read that fails says nothing.
+  const oneDay = draft.until > draft.date ? null : draft.date;
+  const reported = useQuery({
+    queryKey: [...GUARDIAN_KEYS.absenceReports, "desk", chosen?.id ?? null, oneDay],
+    queryFn: () => api.get<AbsenceReport[]>(`/api/v1/absence-reports?${oneDay ? `date=${oneDay}&` : ""}studentId=${chosen!.id}`),
+    enabled: open && chosen !== null,
+    retry: false,
+  });
 
   // Each opening starts over: a new call, or the report that is changed.
   useEffect(() => {
     if (!open) return;
+    opening.current += 1;
     setText("");
     setHits(null);
     setSaid([]);
@@ -109,14 +140,16 @@ export function ReportDeskDialog({
   const search = async (event: React.FormEvent) => {
     event.preventDefault();
     const asked = text.trim();
-    if (asked.length < MIN_SEARCH || searching) return;
+    // The pupil of a report on its way is not changed under it.
+    if (asked.length < MIN_SEARCH || searching || saving) return;
     setSearching(true);
     try {
-      const view = await api.post<SearchView>("/api/v1/search", { text: asked });
+      const view = await api.post<SearchView>("/api/v1/search", { text: asked, only: "PUPILS" });
       const pupils = view.people.filter((person) => person.role === "STUDENT" && person.isActive);
       if (pupils.length === 1 && !view.more) choose(pupils[0]!);
       else {
         setHits(pupils);
+        setMore(view.more);
         setChosen(null);
       }
     } catch (error) {
@@ -148,23 +181,39 @@ export function ReportDeskDialog({
 
   const save = async () => {
     if (!chosen) return;
+    const mine = opening.current;
+    const closed = () => !isOpen.current || opening.current !== mine;
     setAsking(false);
     setSaving(true);
     try {
       const written = await write(reportBody(chosen.id, draft));
       if (!written) return;
-      const lines = [t("saved", { name: chosen.name })];
+      const lines = [t("saved", { name: chosen.protectedIdentity ? t("protectedName", { name: chosen.name }) : chosen.name })];
       if (written.dates) lines.push(tGuardian("reportedDays", { count: written.dates.length }));
       if (written.alreadyReported?.length) lines.push(tGuardian("alreadyReported", { count: written.alreadyReported.length }));
       if (written.registeredAbsent) lines.push(t("registeredAbsent", { count: written.registeredAbsent }));
       if (changing) {
+        let remains = false;
         try {
           await api.delete(`/api/v1/absence-reports/${changing.id}`);
-        } catch {
-          lines.push(t("oldRemains"));
+        } catch (error) {
+          // Gone already is gone: somebody else was first, and may have written one of their own.
+          if (error instanceof ApiError && error.code === GONE) lines.push(t("oldGone"));
+          else {
+            remains = true;
+            lines.push(t("oldRemains"));
+          }
         }
+        if (remains) toast.error(lines.join(" "));
+        else {
+          toast.success(lines.join(" "));
+          onReplaced?.();
+        }
+        if (!closed()) onOpenChange(false);
+        return;
+      }
+      if (closed()) {
         toast.success(lines.join(" "));
-        onOpenChange(false);
         return;
       }
       setSaid(lines);
@@ -179,20 +228,40 @@ export function ReportDeskDialog({
     }
   };
 
-  // Asked before it is sent: a day that has passed cannot be taken back, and a guardian is not told that theirs is changed.
+  // Asked before it is sent: a day that has passed cannot be taken back, and nobody else is told that theirs is changed.
   const warnings = [
     draft.date < today ? t("pastDay") : null,
     changing?.reporter?.kind === "GUARDIAN" ? t("guardianNotTold") : null,
+    changing?.reporter?.kind === "PUPIL" ? t("pupilNotTold") : null,
   ].filter((line): line is string => line !== null);
 
-  const blocked = !chosen || saving || !timesHold(draft);
+  const wrongTimes = timesProblem(draft);
+  const blocked = !chosen || saving || searching || wrongTimes !== null;
   const set = (next: Partial<Draft>) => setDraft((current) => ({ ...current, ...next }));
   const several = draft.until > draft.date;
+
+  const last = several ? draft.until : draft.date;
+  const already = (reported.data ?? [])
+    .filter((report) => report.id !== changing?.id && report.date.slice(0, 10) >= draft.date && report.date.slice(0, 10) <= last)
+    .sort((a, b) => a.date.localeCompare(b.date) || (a.startTime ?? "").localeCompare(b.startTime ?? ""));
+  const dayText = (date: string) =>
+    new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "sv-SE", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(
+      new Date(`${date.slice(0, 10)}T12:00:00Z`),
+    );
+  const whatOf = (report: AbsenceReport) =>
+    [
+      several ? dayText(report.date) : null,
+      absenceSpan(report, { fullDay: () => t("alreadyWholeDay"), until: (time) => t("until", { time }), from: (time) => t("from", { time }) }),
+      tGuardian(`type${report.type}`).toLocaleLowerCase(locale),
+      t(`alreadyBy${report.reporter?.kind ?? "UNKNOWN"}`, { name: report.reporter?.name ?? "" }),
+    ]
+      .filter((part): part is string => part !== null)
+      .join(", ");
 
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto">
+        <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto" onCloseAutoFocus={onCloseAutoFocus}>
           <DialogHeader>
             <DialogTitle>{changing ? t("changeTitle") : t("report")}</DialogTitle>
             <DialogDescription>{changing ? t("changeBody") : t("reportBody")}</DialogDescription>
@@ -207,18 +276,21 @@ export function ReportDeskDialog({
           {changing ? null : (
             <form role="search" onSubmit={search} className="flex items-end gap-2">
               <div ref={searchRef} className="min-w-0 flex-1">
-                <SearchField id="desk-pupil" label={t("pupil")} value={text} onValueChange={setText} autoFocus maxLength={100} autoComplete="off" />
+                <SearchField id="desk-pupil" label={t("pupil")} value={text} onValueChange={setText} readOnly={saving} autoFocus maxLength={100} autoComplete="off" />
               </div>
-              <Button type="submit" variant="outline" aria-disabled={searching || text.trim().length < MIN_SEARCH || undefined} className="aria-disabled:opacity-50">
+              <Button type="submit" variant="outline" aria-disabled={searching || saving || text.trim().length < MIN_SEARCH || undefined} className="aria-disabled:opacity-50">
                 {t("find")}
               </Button>
             </form>
           )}
 
+          {/* Always there, so that what a search found is said aloud. */}
+          <p aria-live="polite" className="text-sm text-muted-foreground">
+            {hits === null ? null : more ? t("moreHits") : hits.length === 0 ? t("noPupil") : t("hitCount", { count: hits.length })}
+          </p>
+
           {hits ? (
-            hits.length === 0 ? (
-              <p className="text-sm text-muted-foreground">{t("noPupil")}</p>
-            ) : (
+            hits.length === 0 ? null : (
               <ul aria-label={t("hits")} className="divide-y rounded-md border">
                 {hits.map((person) => (
                   <li key={person.id}>
@@ -241,11 +313,17 @@ export function ReportDeskDialog({
 
           {chosen ? (
             <div className="space-y-4">
-              <p className="flex flex-wrap items-center gap-2 text-sm">
+              <p id="desk-chosen" className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="font-medium">{chosen.name}</span>
                 <Badge variant="secondary">{chosen.className ?? t("noClass")}</Badge>
                 {chosen.protectedIdentity ? <Badge variant="warning">{t("protected")}</Badge> : null}
               </p>
+              <div aria-live="polite" className="space-y-1 text-sm">
+                {already.slice(0, ALREADY_NAMED).map((report) => (
+                  <p key={report.id}>{t("already", { what: whatOf(report) })}</p>
+                ))}
+                {already.length > ALREADY_NAMED ? <p>{t("alreadyMore", { count: already.length - ALREADY_NAMED })}</p> : null}
+              </div>
               <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
                 <FormField id="desk-date" label={tGuardian("date")}>
                   <DateField
@@ -271,7 +349,13 @@ export function ReportDeskDialog({
                 </FormField>
                 {several ? null : (
                   <FormField id="desk-part" label={t("part")}>
-                    <NativeSelect value={draft.part} onChange={(e) => set({ part: e.target.value as Part })}>
+                    <NativeSelect
+                      value={draft.part}
+                      onChange={(e) => {
+                        const part = e.target.value as Part;
+                        set({ part, ...timesFor(part, nowClock()) });
+                      }}
+                    >
                       {PARTS.map((value) => (
                         <option key={value} value={value}>
                           {t(`part${value}`)}
@@ -291,8 +375,13 @@ export function ReportDeskDialog({
                   </FormField>
                 ) : null}
               </div>
+              {wrongTimes ? (
+                <p id="desk-times" className="text-sm text-destructive">
+                  {t(wrongTimes)}
+                </p>
+              ) : null}
               {several ? <p className="text-sm text-muted-foreground">{tGuardian("severalDays")}</p> : null}
-              <FormField id="desk-note" label={tGuardian("note")} optional>
+              <FormField id="desk-note" label={tGuardian("note")} optional hint={t("noteSeen")}>
                 <Textarea rows={2} maxLength={500} value={draft.note} onChange={(e) => set({ note: e.target.value })} />
               </FormField>
             </div>
@@ -306,6 +395,7 @@ export function ReportDeskDialog({
             <Button
               ref={saveRef}
               aria-disabled={blocked || undefined}
+              aria-describedby={chosen ? (wrongTimes ? "desk-chosen desk-times" : "desk-chosen") : undefined}
               className="aria-disabled:opacity-50"
               onClick={() => {
                 if (blocked) return;

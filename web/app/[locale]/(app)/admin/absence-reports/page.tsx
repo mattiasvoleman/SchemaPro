@@ -1,6 +1,7 @@
 "use client";
 
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Pencil, Plus, Trash2 } from "lucide-react";
@@ -18,8 +19,11 @@ import { SearchField } from "@/components/ui/search-field";
 import { SectionCard } from "@/components/ui/section-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { byClass, DAY_LIMIT, isCapped, pupilCount } from "@/lib/absence-desk";
+import { absenceSpan } from "@/lib/absence-span";
 import { profileWrites } from "@/lib/admin-areas";
+import { ApiError } from "@/lib/api";
 import { apiErrorText } from "@/lib/api-error-text";
+import { GUARDIAN_KEYS } from "@/lib/guardian-keys";
 import { useAbsenceReportActions, useAbsenceReports } from "@/lib/guardian-queries";
 import { schoolToday } from "@/lib/scope-assessment-form";
 import type { AbsenceReport } from "@/lib/types";
@@ -45,6 +49,16 @@ export default function AbsenceReportsPage() {
   const [removing, setRemoving] = useState<AbsenceReport | null>(null);
   const reports = useAbsenceReports({ date: day });
   const { remove } = useAbsenceReportActions();
+  const queryClient = useQueryClient();
+  // The row whose button opened a dialog goes with the report: focus then goes to the button above the list.
+  const reportButton = useRef<HTMLButtonElement>(null);
+  const rowGone = useRef(false);
+  const backFromDialog = (event: Event) => {
+    if (!rowGone.current) return;
+    rowGone.current = false;
+    event.preventDefault();
+    reportButton.current?.focus();
+  };
 
   const rows = reports.data ?? [];
   const groups = byClass(rows, filter);
@@ -54,14 +68,8 @@ export default function AbsenceReportsPage() {
     new Date(`${day}T12:00:00Z`),
   );
 
-  const spanText = (report: AbsenceReport) => {
-    if (!report.startTime || !report.endTime) return tGuardian("fullDay");
-    const from = report.startTime.slice(0, 5);
-    const to = report.endTime.slice(0, 5);
-    if (from === "00:00") return t("until", { time: to });
-    if (to === "23:59") return t("from", { time: from });
-    return `${from}–${to}`;
-  };
+  const spanText = (report: AbsenceReport) =>
+    absenceSpan(report, { fullDay: () => tGuardian("fullDay"), until: (time) => t("until", { time }), from: (time) => t("from", { time }) });
 
   const byText = (report: AbsenceReport) => {
     const kind = report.reporter?.kind ?? "UNKNOWN";
@@ -75,10 +83,23 @@ export default function AbsenceReportsPage() {
     try {
       await remove.mutateAsync(removing.id);
       toast.success(tCommon("deleted"));
-      setRemoving(null);
     } catch (error) {
-      toast.error(apiErrorText(error, tCommon));
+      if (!(error instanceof ApiError) || error.code !== "ABSENCE_REPORT_NOT_FOUND") {
+        toast.error(apiErrorText(error, tCommon));
+        return;
+      }
+      // Gone already is gone: somebody else was first.
+      toast.success(t("gone"));
+      void queryClient.invalidateQueries({ queryKey: GUARDIAN_KEYS.absenceReports });
     }
+    rowGone.current = true;
+    setRemoving(null);
+  };
+
+  /** Says what the removal of the report asked about means beyond the list. */
+  const removalText = (report: AbsenceReport) => {
+    const kind = report.reporter?.kind;
+    return t(kind === "GUARDIAN" ? "guardianNotTold" : kind === "PUPIL" ? "pupilNotTold" : kind === "LEAVE" ? "removeLeaveBody" : "removeBody");
   };
 
   return (
@@ -88,7 +109,7 @@ export default function AbsenceReportsPage() {
         subtitle={t("subtitle")}
         actions={
           writes ? (
-            <Button onClick={() => openBox(null)}>
+            <Button ref={reportButton} onClick={() => openBox(null)}>
               <Plus aria-hidden="true" />
               {t("report")}
             </Button>
@@ -102,7 +123,10 @@ export default function AbsenceReportsPage() {
         <SearchField id="desk-filter" label={t("filter")} value={filter} onValueChange={setFilter} autoComplete="off" />
       </div>
       <p role="status" className="text-sm text-muted-foreground">
-        {reports.data ? `${t("count", { count: pupilCount(rows), day: dayText })}${isCapped(rows) ? ` ${t("capped", { count: DAY_LIMIT })}` : ""}` : null}
+        {/* No number where the list could not be read again: the one from before may be wrong. A list as long as it may be counts at least. */}
+        {reports.data && !reports.isError
+          ? `${t(isCapped(rows) ? "countAtLeast" : "count", { count: pupilCount(rows), day: dayText })}${isCapped(rows) ? ` ${t("capped", { count: DAY_LIMIT })}` : ""}`
+          : null}
       </p>
 
       {reports.isError ? (
@@ -129,12 +153,15 @@ export default function AbsenceReportsPage() {
                     </p>
                     {report.note ? <p className="break-words text-muted-foreground">{report.note}</p> : null}
                   </div>
-                  {writes && report.removable && report.reporter?.kind !== "LEAVE" ? (
+                  {writes && report.removable ? (
                     <div className="flex gap-1">
-                      <Button variant="ghost" size="sm" aria-label={t("changeFor", { name: nameOf(report) })} onClick={() => openBox(report)}>
-                        <Pencil aria-hidden="true" />
-                        {t("change")}
-                      </Button>
+                      {/* A day of a granted leave is not changed here: the leave is what was decided. It can be taken off the day. */}
+                      {report.reporter?.kind === "LEAVE" ? null : (
+                        <Button variant="ghost" size="sm" aria-label={t("changeFor", { name: nameOf(report) })} onClick={() => openBox(report)}>
+                          <Pencil aria-hidden="true" />
+                          {t("change")}
+                        </Button>
+                      )}
                       <Button variant="ghost" size="sm" aria-label={t("removeFor", { name: nameOf(report) })} onClick={() => setRemoving(report)}>
                         <Trash2 aria-hidden="true" />
                         {tCommon("delete")}
@@ -158,7 +185,16 @@ export default function AbsenceReportsPage() {
           }}
         >
           <Suspense fallback={null}>
-            <ReportDeskDialog open={box.open} onOpenChange={(open) => setBox((current) => ({ ...current, open }))} today={today} changing={box.changing} />
+            <ReportDeskDialog
+              open={box.open}
+              onOpenChange={(open) => setBox((current) => ({ ...current, open }))}
+              today={today}
+              changing={box.changing}
+              onReplaced={() => {
+                rowGone.current = true;
+              }}
+              onCloseAutoFocus={backFromDialog}
+            />
           </Suspense>
         </DialogLoadBoundary>
       ) : null}
@@ -168,12 +204,13 @@ export default function AbsenceReportsPage() {
         onOpenChange={(open) => {
           if (!open) setRemoving(null);
         }}
-        title={removing ? t("removeTitle", { name: nameOf(removing) }) : ""}
-        description={removing?.reporter?.kind === "GUARDIAN" ? t("guardianNotTold") : t("removeBody")}
+        title={removing ? t("removeTitle", { name: removing.pupil?.protectedIdentity ? t("protectedName", { name: nameOf(removing) }) : nameOf(removing) }) : ""}
+        description={removing ? removalText(removing) : undefined}
         confirmLabel={tCommon("delete")}
         destructive
         loading={remove.isPending}
         onConfirm={() => void doRemove()}
+        onCloseAutoFocus={backFromDialog}
       />
     </Page>
   );

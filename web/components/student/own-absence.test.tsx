@@ -130,4 +130,11 @@ describe("OwnAbsence", () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(sv.common.codes.ABSENCE_REPORT_PAST));
     expect(field("absence-date").value).toBe("2027-03-05");
   });
+
+  it("writes comes later and goes home as that, not as midnight and a minute before it", () => {
+    state.reports.data = [report({ id: "late", startTime: "00:00:00", endTime: "10:00:00" }), report({ id: "leaves", date: "2027-03-09", startTime: "13:10:00", endTime: "23:59:00" })];
+    draw();
+    const rows = screen.getAllByRole("listitem").map((row) => row.textContent);
+    expect(rows).toEqual([expect.stringContaining("· till 10:00"), expect.stringContaining("· från 13:10")]);
+  });
 });

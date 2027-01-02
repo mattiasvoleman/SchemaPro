@@ -212,6 +212,8 @@ export const en: Messages = {
     reportFailed: 'The absence could not be reported.',
     reportsTitle: 'Reported absences',
     reportedByOther: 'Reported by someone else. Contact the school if it is wrong.',
+    timeUntil: 'until {time}',
+    timeFrom: 'from {time}',
     reportsEmpty: 'No absence reports yet.',
     showAllReports: 'Show all {count} reports',
     deleteA11y: 'Delete the report for {name}, {date}',
