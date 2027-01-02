@@ -25,10 +25,11 @@ import {
   GroupAttendanceResult,
   LessonAttendanceResult,
   LessonRosterResult,
+  PupilDayResult,
   ReportedAbsencesResult,
 } from './attendance.service';
 import { ReportAttendanceDto } from './dto/report-attendance.dto';
-import { AttendanceSummaryQueryDto, GroupAttendanceQueryDto, MissingAttendanceQueryDto } from './dto/attendance-reads.dto';
+import { AttendanceSummaryQueryDto, GroupAttendanceQueryDto, MissingAttendanceQueryDto, PupilDayQueryDto } from './dto/attendance-reads.dto';
 
 /**
  * High-performance attendance ingestion endpoint.
@@ -126,6 +127,17 @@ export class AttendanceController {
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<GroupAttendanceResult> {
     return this.attendanceService.groupRecords(groupId, query.from, query.to, user);
+  }
+
+  /** `GET /api/v1/attendance/pupils/:studentId?date`: one pupil's lessons that day, with what the register holds about them. */
+  @Get('pupils/:studentId')
+  @Roles(Role.SCHOOL_ADMIN)
+  async pupilDay(
+    @Param('studentId', new ParseUUIDPipe({ version: '4' })) studentId: string,
+    @Query() query: PupilDayQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<PupilDayResult> {
+    return this.attendanceService.pupilDay(studentId, query.date, user);
   }
 
   /** `GET /api/v1/attendance/missing?date`: the ids of the date's lessons that have ended without a saved register. */
