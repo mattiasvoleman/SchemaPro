@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
@@ -60,6 +61,8 @@ export function LeaveRequestsScreen(): React.JSX.Element {
   const { t } = useI18n();
   const [children, setChildren] = useState<ChildRow[]>([]);
   const [leaves, setLeaves] = useState<LeaveRequestRow[]>([]);
+  // The last read of the requests failed: the list must not then look like an empty one.
+  const [failed, setFailed] = useState(false);
   const [policy, setPolicy] = useState<LeavePolicy>(DEFAULT_LEAVE_POLICY);
   const [selectedChild, setSelectedChild] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -80,10 +83,16 @@ export function LeaveRequestsScreen(): React.JSX.Element {
   const load = useCallback(async (): Promise<readonly LeaveRequestRow[] | undefined> => {
     if (!authState.teacherId) return undefined;
     const mine = ++newest.current;
-    const [kids, rows, read] = await Promise.all([fetchChildren(), fetchLeaveRequests(), readLeavePolicy()]);
+    // A list that fails, or runs out of time, takes neither the children nor the policy with it: the form still works.
+    const [kids, rows, read] = await Promise.all([fetchChildren(), fetchLeaveRequests().catch(() => undefined), readLeavePolicy()]).catch((error: unknown) => {
+      // No children, no read at all (a phone with no network): said too, and what already stands is kept.
+      if (alive.current && mine === newest.current) setFailed(true);
+      throw error;
+    });
     if (!alive.current || mine !== newest.current) return rows;
     setChildren(kids);
-    setLeaves(rows);
+    if (rows) setLeaves(rows);
+    setFailed(!rows);
     if (read) setPolicy(read);
     // A child of age applies for their own leave (K6b): the form never stands on one.
     setSelectedChild((current) => (kids.some((kid) => kid.id === current && !kid.ofAge) ? current : (kids.find((kid) => !kid.ofAge)?.id ?? null)));
@@ -118,6 +127,11 @@ export function LeaveRequestsScreen(): React.JSX.Element {
   const patch = useCallback((id: string, change: (row: LeaveRequestRow) => LeaveRequestRow): void => {
     setLeaves((rows) => rows.map((row) => (row.id === id ? change(row) : row)));
   }, []);
+
+  // A failure is said, not only shown. iOS has no live regions: it is told. Android reads the region the words appear in.
+  useEffect(() => {
+    if (failed && Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(t('common.loadError'));
+  }, [failed, t]);
 
   const leaveChildren = useMemo(() => children.filter((child) => !child.ofAge), [children]);
   const ofAgeNames = children.filter((child) => child.ofAge).map((child) => nameAmong(child, children));
@@ -161,7 +175,7 @@ export function LeaveRequestsScreen(): React.JSX.Element {
 
           <View style={wide ? styles.split : null}>
           <View style={wide ? styles.half : null}>
-            <LeaveRequestForm studentId={selectedChild} today={today} policy={policy} onFiled={load}>
+            <LeaveRequestForm studentId={selectedChild} me={authState.teacherId} today={today} policy={policy} reload={load}>
               {ofAgeNames.length > 0 ? (
                 <Text style={styles.headerSubtitle}>{t('leave.childrenOfAge', { names: ofAgeNames.join(', ') })}</Text>
               ) : null}
@@ -187,6 +201,10 @@ export function LeaveRequestsScreen(): React.JSX.Element {
           </View>
 
           <View style={wide ? styles.half : null}>
+            {/* In the tree before a failure is: a region that appears with its words is not read out. */}
+            <View accessibilityLiveRegion="polite" collapsable={false}>
+              {failed ? <Text style={styles.errorText}>{t('common.loadError')}</Text> : null}
+            </View>
             <LeaveRequestList leaves={leaves} me={authState.teacherId} nameOf={childName} onPatch={patch} reload={load} />
           </View>
           </View>
@@ -218,6 +236,7 @@ const useStyles = makeStyles((c) => ({
   chipText: { color: c.textMuted, fontSize: 13 },
   chipTextActive: { color: c.onPrimary, fontWeight: '600' },
   footerSpace: { height: 32 },
+  errorText: { color: c.danger, paddingHorizontal: 16, paddingBottom: 8 },
   split: { flexDirection: 'row', alignItems: 'flex-start' },
   half: { flexBasis: 0, flexGrow: 1 },
 }));

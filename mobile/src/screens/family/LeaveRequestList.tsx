@@ -6,13 +6,16 @@ import { ApiError } from '../../services/api';
 import {
   answerLeaveConsent,
   consentErrorText,
+  unansweredConsent,
   deciderOf,
+  isUnanswered,
   omitKey,
   unansweredWithdrawText,
   withConsentAnswer,
   withdrawErrorText,
   withdrawLeaveRequest,
 } from '../../services/leaveRequests';
+import { withinTime } from '../../services/answerLimit';
 import { useI18n } from '../../context/LocaleContext';
 import type { LeaveRequestRow, LeaveRequestStatus } from '../../types';
 import { LeaveNote } from './LeaveNote';
@@ -101,11 +104,19 @@ export function LeaveRequestList({
         void reload().catch(() => undefined);
       } catch (answerFailure) {
         console.warn(`[Leave] Consent failed: ${answerFailure instanceof Error ? answerFailure.name : 'unknown'}`);
-        const failure = consentErrorText(answerFailure, t);
-        if (alive.current) setAnswerNotes((current) => ({ ...current, [leave.id]: failure.text }));
-        announce(failure.text);
-        // The request has moved on without the guardian: the list says how.
-        if (failure.moved) void reload().catch(() => undefined);
+        if (isUnanswered(answerFailure)) {
+          // No answer is no refusal: the gateway may have recorded it before the answer was lost, so the list says which.
+          const rows = await withinTime(() => reload()).catch(() => undefined);
+          const said = unansweredConsent(rows?.find((row) => row.id === leave.id), consent, answerFailure, t);
+          if (alive.current && !said.recorded) setAnswerNotes((current) => ({ ...current, [leave.id]: said.text }));
+          announce(said.text);
+        } else {
+          const failure = consentErrorText(answerFailure, t);
+          if (alive.current) setAnswerNotes((current) => ({ ...current, [leave.id]: failure.text }));
+          announce(failure.text);
+          // The request has moved on without the guardian: the list says how.
+          if (failure.moved) void reload().catch(() => undefined);
+        }
       } finally {
         inFlight.current.delete(leave.id);
         if (alive.current) setAnswering((current) => omitKey(current, leave.id));
@@ -145,12 +156,13 @@ export function LeaveRequestList({
       } catch (failure) {
         console.warn(`[Leave] Withdrawal failed: ${failure instanceof Error ? failure.name : 'unknown'}`);
         serverError = failure instanceof ApiError && failure.status >= 500;
-        said = failure instanceof ApiError && !serverError ? withdrawErrorText(failure, t) : null;
+        said = isUnanswered(failure) ? null : withdrawErrorText(failure, t);
       }
       // An alert is heard on both platforms, and is still there when the row is not.
       if (said !== null) Alert.alert(t('leave.alertTitle'), said);
       // Read again whichever way it went: a refusal says the row is stale.
-      const rows = await reload().catch(() => undefined);
+      // Within a time limit: the button is not busy for ever because the list never came.
+      const rows = await withinTime(() => reload()).catch(() => undefined);
       // No answer is no refusal: the gateway may have taken it back before the answer was lost, so the list says which.
       if (said === null) {
         const status = rows?.find((row) => row.id === leave.id)?.status;

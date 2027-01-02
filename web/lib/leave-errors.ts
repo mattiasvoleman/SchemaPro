@@ -1,5 +1,7 @@
 import { ApiError } from "@/lib/api";
 import { failureText, type ProblemLookup } from "@/lib/api-error-text";
+import { NETWORK_FAILURE } from "@/lib/network-failure";
+import type { LeaveRequest } from "@/lib/types";
 
 /**
  * What an inbox says of a decision or a referral that failed. A 409
@@ -121,4 +123,46 @@ export function leaveConsentError(
     }
   }
   return failureText(error, copy.fallback);
+}
+
+/** How long the list is waited for before a lost filing is said to be unknown. */
+export const LIST_WITHIN_MS = 15_000;
+
+/**
+ * What became of a filing that got no answer of the gateway's own: nothing at all, or a 5xx, which a server on the way may have
+ * given. The request may have reached the school, so the list is read before anything is said. "arrived": the list holds a waiting
+ * request with the same pupil, days and reason, filed by `me`. "notListed": it does not. "unknown": the list could not be read
+ * either, or it does not hold the request and a server on the way gave up waiting (502, 504), where it may still be on its way in.
+ * Null: the gateway did answer, and the answer is worded as usual (leaveRequestError).
+ */
+export async function lostLeaveAnswer(
+  error: unknown,
+  sent: { studentId: string; startDate: string; endDate: string; reason: string },
+  /** The signed-in person: another guardian's request with the same words is not the one that was sent. */
+  me: string,
+  reread: () => Promise<{ data?: readonly LeaveRequest[]; isError: boolean }>,
+): Promise<"arrived" | "notListed" | "unknown" | null> {
+  // An answer of the gateway's own: a refusal, or DATABASE_BUSY, which says that nothing was done. Anything else, a body that broke off or
+  // could not be read included, may have reached the school, as in the app (isUnanswered).
+  if (error instanceof ApiError && ((error.status < 500 && error.code !== NETWORK_FAILURE) || error.code === "DATABASE_BUSY")) return null;
+  // The web's calls have no time limit of their own, and react-query holds a read while the browser is offline.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const gaveUp = new Promise<{ data?: undefined; isError: true }>((resolve) => {
+    timer = setTimeout(() => resolve({ isError: true }), LIST_WITHIN_MS);
+  });
+  const read = await Promise.race([reread(), gaveUp]);
+  clearTimeout(timer);
+  if (read.isError || !read.data) return "unknown";
+  const listed = read.data.some(
+    (leave) =>
+      leave.status === "PENDING" &&
+      (leave.requestedById === undefined || leave.requestedById === me) &&
+      leave.studentId === sent.studentId &&
+      leave.startDate.slice(0, 10) === sent.startDate &&
+      leave.endDate.slice(0, 10) === sent.endDate &&
+      leave.reason === sent.reason,
+  );
+  if (listed) return "arrived";
+  // The gateway may still be at work: a list without the request settles nothing, and nobody is asked to try again.
+  return error instanceof ApiError && (error.status === 502 || error.status === 504) ? "unknown" : "notListed";
 }
