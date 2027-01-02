@@ -434,7 +434,7 @@ describe("what the day cannot offer or no longer holds", () => {
     state.register = [{ lessons: [], classSince: "2027-01-12" }];
     state.week = weekOf([]);
     show();
-    expect(await screen.findByText("Eleven började i klassen 12 januari. Klasslektioner från tiden före visas bara om de har ett märke.")).toBeInTheDocument();
+    expect(await screen.findByText("Elevens nuvarande klass gäller från 12 januari. Den valda dagen visas klasslektioner bara om de har ett märke.")).toBeInTheDocument();
     expect(screen.queryByText("Ingen lektion den dagen.")).toBeNull();
   });
 
@@ -442,7 +442,7 @@ describe("what the day cannot offer or no longer holds", () => {
     state.register = [{ lessons: [held("l-old", "Historia", "12", { status: "PRESENT" })], classSince: "2026-12-07" }];
     state.week = weekOf([]);
     show();
-    expect(await screen.findByText("Eleven började i klassen 7 december 2026. Klasslektioner från tiden före visas bara om de har ett märke.")).toBeInTheDocument();
+    expect(await screen.findByText("Elevens nuvarande klass gäller från 7 december 2026. Den valda dagen visas klasslektioner bara om de har ett märke.")).toBeInTheDocument();
     expect(screen.getByText("Historia")).toBeInTheDocument();
   });
 
@@ -450,7 +450,7 @@ describe("what the day cannot offer or no longer holds", () => {
     state.register = [{ lessons: [MATHS, SWEDISH, ART], classSince: "2027-01-12" }];
     const view = show();
     expect(await screen.findByRole("button", { name: "Gör giltiga" })).toBeInTheDocument();
-    expect(screen.getByText(/Eleven började i klassen/)).toBeInTheDocument();
+    expect(screen.getByText(/Elevens nuvarande klass gäller från/)).toBeInTheDocument();
     expect((await rows())[0]).toHaveTextContent("Tora Lind");
     return view;
   };
@@ -464,7 +464,7 @@ describe("what the day cannot offer or no longer holds", () => {
     expect(screen.queryByText("Ogiltig frånvaro")).toBeNull();
     expect(screen.queryByText("Inte registrerad")).toBeNull();
     expect(screen.queryByRole("button", { name: "Gör giltiga" })).toBeNull();
-    expect(screen.queryByText(/Eleven började i klassen/)).toBeNull();
+    expect(screen.queryByText(/Elevens nuvarande klass gäller från/)).toBeNull();
     expect((await rows())[0]).toHaveTextContent("Tora Lind");
   });
 

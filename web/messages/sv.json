@@ -15508,7 +15508,7 @@
     "registerMissing": "Inte registrerad",
     "noMark": "Inget märke",
     "leftRoster": "Eleven står inte längre på lektionens klasslista. Frånvaron går inte att ändra.",
-    "classSince": "Eleven började i klassen {date}. Klasslektioner från tiden före visas bara om de har ett märke.",
+    "classSince": "Elevens nuvarande klass gäller från {date}. Den valda dagen visas klasslektioner bara om de har ett märke.",
     "note": "Anteckning: {note}",
     "openRegister": "Öppna registret",
     "openRegisterFor": "Öppna registret för {subject} {time}",

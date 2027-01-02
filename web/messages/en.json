@@ -15508,7 +15508,7 @@
     "registerMissing": "Not registered",
     "noMark": "No mark",
     "leftRoster": "The pupil is no longer on the lesson’s class list. The absence cannot be changed.",
-    "classSince": "The pupil joined the class on {date}. Class lessons from before that are shown only if they have a mark.",
+    "classSince": "The pupil’s present class applies from {date}. For the chosen day, class lessons are shown only if they have a mark.",
     "note": "Note: {note}",
     "openRegister": "Open the register",
     "openRegisterFor": "Open the register for {subject} {time}",
