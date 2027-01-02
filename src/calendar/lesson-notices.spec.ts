@@ -22,8 +22,8 @@ describe('lessonEmail', () => {
       body: `Matematik tis 13 okt 08:00 har en vikarie.${see}`,
     });
     expect(lessonEmail('LESSON_ROOM_CHANGED', lesson, TZ)).toEqual({
-      subject: 'Ny sal: Matematik tis 13 okt 08:00',
-      body: `Matematik tis 13 okt 08:00 har flyttat till en annan sal.${see}`,
+      subject: 'Ändrad sal: Matematik tis 13 okt 08:00',
+      body: `Salen för Matematik tis 13 okt 08:00 har ändrats.${see}`,
     });
     expect(lessonEmail('LESSON_REINSTATED', lesson, TZ)).toEqual({
       subject: 'Lektionen blir av: Matematik tis 13 okt 08:00',

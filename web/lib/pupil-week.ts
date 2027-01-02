@@ -23,8 +23,9 @@ export function pupilWeekGrid(
     substitute: string;
     meal: string;
     /**
-     * What a lesson is marked with (lessonMarks). A card's corner has room for one short word, the move's; supervised study and
-     * a switched lesson stand on the card's line, so that a card with two marks shows both and the subject keeps its room.
+     * What a lesson is marked with (lessonMarks). A card's corner has room for one short word, the move's or the new room's;
+     * supervised study, a switched lesson, and a new room beside a move stand on the card's line, so that a card with two marks
+     * shows both and the subject keeps its room.
      */
     marks?: (lesson: FamilySchedule["lessons"][number]) => LessonMark[];
   },
@@ -39,18 +40,21 @@ export function pupilWeekGrid(
     lessons: schedule.lessons.map((lesson) => {
       const marks = words.marks?.(lesson) ?? [];
       const moved = marks.find((mark) => mark.kind === "moved");
+      const room = marks.find((mark) => mark.kind === "room");
+      const corner = moved ?? room;
       const study = marks.find((mark) => mark.kind === "study")?.text;
       const switched = marks.find((mark) => mark.kind === "otherGroup")?.text;
       // Who holds it, as the school names them to the family; a substituted lesson is marked and names nobody, and
       // supervised study is said in the teachers' place.
       const who = study ?? (lesson.substitute ? words.substitute : lesson.teachers.join(", "));
-      const onLine = [study, switched].filter((text): text is string => Boolean(text));
+      const beside = moved ? room?.text : undefined;
+      const onLine = [study, switched, beside].filter((text): text is string => Boolean(text));
       return {
         ...at(lesson),
-        ...(moved ? { mark: moved.word, markLabel: moved.text } : {}),
+        ...(corner ? { mark: corner.word, markLabel: corner.text } : {}),
         ...(onLine.length > 0 ? { lineMarks: onLine } : {}),
         title: lesson.subject,
-        subtitle: [switched, who].filter(Boolean).join(" · ") || undefined,
+        subtitle: [switched, beside, who].filter(Boolean).join(" · ") || undefined,
         room: lesson.room ?? undefined,
         color: subjectColor(lesson.subjectId, lesson.subjectColor),
         cancelled: lesson.status === "CANCELLED",

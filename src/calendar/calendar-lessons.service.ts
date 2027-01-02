@@ -45,6 +45,7 @@ import { substituteNotedLessons } from '../lesson-log/substitute-noted';
 import type { AssignStore } from './assign-store';
 import { scopeOf } from './lesson-roster';
 import { movedFromAfter, type StandingLesson } from './moved-from';
+import { roomChangedAfter } from './room-change';
 import { sharedRoomTakes } from './shared-room-day';
 import { lessonEmail, substituteWeeks, type LessonNoticeType } from './lesson-notices';
 import { followReleasedPasses, rememberLessonTeachers } from '../publication/held-passes';
@@ -137,6 +138,8 @@ export interface LessonForAction {
   startsAt: Date;
   endsAt: Date;
   roomId: string | null;
+  /** The room it stood in before somebody changed it for the day (room-change.ts). */
+  roomChangedFromId: string | null;
   subjectId: string;
   studentGroupId: string;
   subject: { name: string };
@@ -159,6 +162,7 @@ export const LESSON_FOR_ACTION_SELECT = {
   startsAt: true,
   endsAt: true,
   roomId: true,
+  roomChangedFromId: true,
   subjectId: true,
   studentGroupId: true,
   subject: { select: { name: true } },
@@ -951,17 +955,21 @@ export class CalendarLessonsService {
       where: { id },
       data: {
         roomId: dto.roomId,
+        roomChangedFromId: roomChangedAfter(lesson, dto.roomId),
         ...(dto.note !== undefined ? { note: dto.note } : {}),
       },
       select: { id: true, status: true, note: true },
     });
 
     if (options.broadcastLesson !== false) await this.realtime.notifyLessonChanged(tx, id);
-    await this.notifyLessonAudience(tx, lesson, {
-      type: 'LESSON_ROOM_CHANGED',
-      teacherIds: lesson.teachers.map((t) => t.teacherId),
-      actorId: options.actorId,
-    });
+    // A note written on a lesson that stays where it is says nothing about the room.
+    if (lesson.roomId !== dto.roomId) {
+      await this.notifyLessonAudience(tx, lesson, {
+        type: 'LESSON_ROOM_CHANGED',
+        teacherIds: lesson.teachers.map((t) => t.teacherId),
+        actorId: options.actorId,
+      });
+    }
     this.logger.log(`Lesson room changed [lesson=${id}]`);
     const board = boardOf(lesson);
     return { updated, announce: () => this.boardChanged(board) };
@@ -973,7 +981,7 @@ export class CalendarLessonsService {
    */
   async moveIn(
     tx: PrismaClient,
-    lesson: StandingLesson & { id: string; note: string | null },
+    lesson: StandingLesson & { id: string; note: string | null; roomChangedFromId: string | null },
     to: { date: string; startsAt: Date; endsAt: Date; roomId: string | null; note?: string | null },
   ): Promise<void> {
     await tx.calendarLesson.update({
@@ -983,6 +991,7 @@ export class CalendarLessonsService {
         startsAt: to.startsAt,
         endsAt: to.endsAt,
         roomId: to.roomId,
+        roomChangedFromId: roomChangedAfter(lesson, to.roomId),
         ...(to.note ? { note: lesson.note ? `${lesson.note} · ${to.note}` : to.note } : {}),
         ...movedFromAfter(lesson, to),
       },

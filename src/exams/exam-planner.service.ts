@@ -694,7 +694,7 @@ async function freeTheRooms(tx: PrismaClient, examId: string): Promise<void> {
   if (links.length === 0) return;
   await tx.calendarLesson.updateMany({
     where: { id: { in: links.map((link) => link.calendarLessonId) }, roomId: { not: null }, startsAt: { gt: new Date() }, attendanceRecords: { none: {} } },
-    data: { roomId: null },
+    data: { roomId: null, roomChangedFromId: null },
   });
 }
 

@@ -1510,6 +1510,17 @@ describe('CalendarLessonsService', () => {
       expect(realtime.notifyLessonChanged).toHaveBeenCalledWith(tx, LESSON_ID);
     });
 
+    // A move for the day with another room is a change of room too (A4b), and a move back to the room it had empties the column.
+    it.each([
+      ['another room remembers the one it stood in', null, NEW_ROOM_ID, ROOM_ID],
+      ['the room it was changed from is no change any more', NEW_ROOM_ID, ROOM_ID, null],
+    ])('moveIn: %s', async (_what, from, to, remembered) => {
+      const at = new Date('2026-08-10T08:00:00.000Z');
+      const lesson = { id: LESSON_ID, note: null, date: at, startsAt: at, endsAt: at, roomId: from === null ? ROOM_ID : from, roomChangedFromId: from === null ? null : ROOM_ID, movedFromDate: null, movedFromStartsAt: null, movedFromEndsAt: null, movedFromRoomId: null };
+      await service.moveIn(tx as never, lesson, { date: '2026-08-10', startsAt: at, endsAt: at, roomId: to });
+      expect(tx.calendarLesson.update).toHaveBeenLastCalledWith({ where: { id: LESSON_ID }, data: expect.objectContaining({ roomId: to, roomChangedFromId: remembered }) });
+    });
+
     it('moves the lesson to a free room and notifies the audience', async () => {
       arrangeMove();
       const user = testUser();
@@ -1522,7 +1533,8 @@ describe('CalendarLessonsService', () => {
       expect(tx.calendarLesson.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: LESSON_ID },
-          data: { roomId: NEW_ROOM_ID },
+          // Where it stood is kept: the week says "Ny sal".
+          data: { roomId: NEW_ROOM_ID, roomChangedFromId: ROOM_ID },
         }),
       );
       expect(realtime.notifyLessonChanged).toHaveBeenCalledWith(tx, LESSON_ID);
@@ -1534,8 +1546,8 @@ describe('CalendarLessonsService', () => {
         type: 'LESSON_ROOM_CHANGED',
         meta: { subjectName: 'Mathematics', startsAt: '2026-08-10T08:00:00.000Z' },
         email: {
-          subject: 'Ny sal: Mathematics mån 10 aug 10:00',
-          body: 'Mathematics mån 10 aug 10:00 har flyttat till en annan sal.\n\nSe schemat i Rastra Schema.',
+          subject: 'Ändrad sal: Mathematics mån 10 aug 10:00',
+          body: 'Salen för Mathematics mån 10 aug 10:00 har ändrats.\n\nSe schemat i Rastra Schema.',
         },
       });
     });
@@ -1594,9 +1606,12 @@ describe('CalendarLessonsService', () => {
 
       expect(tx.calendarLesson.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: { roomId: ROOM_ID, note: 'Projector broken' },
+          data: { roomId: ROOM_ID, roomChangedFromId: null, note: 'Projector broken' },
         }),
       );
+      // The row changed, so the screens are told; no room changed, so nobody is sent a notice of one.
+      expect(realtime.notifyLessonChanged).toHaveBeenCalledWith(tx, LESSON_ID);
+      expect(notifications.notifyUsers).not.toHaveBeenCalled();
     });
 
     it('clears the room without running any availability checks', async () => {
@@ -1605,7 +1620,8 @@ describe('CalendarLessonsService', () => {
       await service.changeRoom(LESSON_ID, { roomId: null }, testUser());
 
       expect(tx.calendarLesson.update).toHaveBeenCalledWith(
-        expect.objectContaining({ data: { roomId: null } }),
+        // Nothing is drawn without a room; where it stood is still kept.
+        expect.objectContaining({ data: { roomId: null, roomChangedFromId: ROOM_ID } }),
       );
       expect(tx.room.findUnique).not.toHaveBeenCalled();
       expect(tx.calendarLesson.findFirst).not.toHaveBeenCalled();

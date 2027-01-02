@@ -27,6 +27,9 @@ import {
   type TemplateBefore,
 } from '../../src/calendar/propagate-template';
 
+/** The mark of a new room (A4b) once a row stands in `room`: off in the lesson's room and back in the one it was changed from, else kept. */
+const markAfter = (room: string | null, lesson: string | null, from: string | null): string | null => (room === lesson || room === from ? null : from);
+
 const toHHMM = (time: Date): string => `${time.getUTCHours().toString().padStart(2, '0')}:${time.getUTCMinutes().toString().padStart(2, '0')}`;
 
 export async function propagateTemplateChangeLegacy(
@@ -60,6 +63,7 @@ export async function propagateTemplateChangeLegacy(
           movedFromEndsAt: true,
           movedFromRoomId: true,
           roomId: true,
+          roomChangedFromId: true,
           note: true,
           teachers: { select: { teacherId: true, role: true } },
           _count: { select: { lessonLogs: true } },
@@ -71,6 +75,7 @@ export async function propagateTemplateChangeLegacy(
           id: true,
           date: true,
           roomId: true,
+          roomChangedFromId: true,
           movedFromDate: true,
           movedFromStartsAt: true,
           movedFromEndsAt: true,
@@ -256,13 +261,15 @@ export async function propagateTemplateChangeLegacy(
     }
     if (verdict?.kind === 'STAYS') {
       const roomChanges = verdict.roomId !== (marked.roomId ?? null) || verdict.movedFromRoomId !== (marked.movedFromRoomId ?? null);
-      const room = { roomId: verdict.roomId, movedFromRoomId: verdict.movedFromRoomId };
+      const room = { roomId: verdict.roomId, movedFromRoomId: verdict.movedFromRoomId, roomChangedFromId: markAfter(verdict.roomId, after.roomId, (marked as { roomChangedFromId?: string | null }).roomChangedFromId ?? null) };
       if (!publishing) {
         if (roomChanges || after.teacherId !== before.teacherId) {
           await tx.calendarLesson.update({ where: { id: calendarLesson.id }, data: room });
           moved++;
           written.add(calendarLesson.id);
           if (after.teacherId !== before.teacherId || coChanged) await teach(calendarLesson.id);
+        } else if (verdict.roomId === after.roomId && after.roomId !== before.roomId) {
+          await tx.calendarLesson.updateMany({ where: { id: calendarLesson.id, roomChangedFromId: { not: null } }, data: { roomChangedFromId: null } });
         }
         continue;
       }
@@ -281,6 +288,8 @@ export async function propagateTemplateChangeLegacy(
         moved++;
         movedIds.push(row.id);
         if (closure !== null) cancelled++;
+      } else if (verdict.roomId === after.roomId && after.roomId !== before.roomId) {
+        await tx.calendarLesson.updateMany({ where: { id: row.id, roomChangedFromId: { not: null } }, data: { roomChangedFromId: null } });
       }
       continue;
     }
@@ -340,7 +349,7 @@ export async function propagateTemplateChangeLegacy(
           startsAt,
           endsAt,
           ...NOT_MOVED,
-          ...(options.onlyDrift ? {} : { roomId: after.roomId }),
+          ...(options.onlyDrift ? {} : { roomId: after.roomId, roomChangedFromId: null }),
         },
       });
       moved++;
@@ -374,6 +383,7 @@ export async function propagateTemplateChangeLegacy(
         endsAt,
         ...NOT_MOVED,
         ...(followsRoom ? { roomId: after.roomId } : verdict ? { roomId: room } : {}),
+        roomChangedFromId: markAfter(followsRoom ? after.roomId : verdict ? room : row.roomId, after.roomId, (calendarLesson as { roomChangedFromId?: string | null }).roomChangedFromId ?? null),
         ...closed(closure),
       },
     });

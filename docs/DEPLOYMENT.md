@@ -10628,3 +10628,28 @@ Apply the migration before merging: the API of the merge reads the table. The ru
 ### 88.4 Tests
 
 `src/school-menu/school-menu.spec.ts`, `test/school-menu.e2e-spec.ts`, `web/lib/school-menu-paste.test.ts`, `web/lib/school-menu.contract.test.ts`, the card's test beside it (`menu-card.test.tsx`), `web/components/guardian/child-schedule.test.tsx` and, in the app, `mobile/src/services/schoolMenu.test.ts` and the menu's tests in `FamilyWeek.test.tsx` and `ScheduleScreen.test.tsx`. On a real database: section 780 of `scripts/test/rls-owner-checks.sql` (who reads and who writes, the stamp, the rule for a text, PostgREST's roles), with the profile matrix in section 116 of `rls-policies.sql`.
+
+## 90. A week says when a lesson has a new room
+
+Migration `20270512090000_en_lektion_minns_sin_sal_fore_ett_byte_for_dagen`.
+
+### 90.1 The rule
+
+A lesson whose room somebody changed for its day says *Ny sal* in the week of the pupil, the guardian and the teacher, on the web, in the app and on the printed week. A room changed in the grundschema is the lesson's new ordinary room and is not marked. A cancelled lesson, and one without a room, is not marked.
+
+- **Where it is kept.** `CalendarLessons.roomChangedFromId`: the room the lesson stood in before the first change. A change back to that room empties it. Nothing is filled in for changes made before the migration.
+- **Who writes it.** A change of room (*Byt sal*, also the klasslärare's) and a move for the day set it. A write from the grundschema empties it on a lesson it puts in the lesson's ordinary room, and on a lesson it finds there as the ordinary room changes: a Direkt edit, a publication (also of a lesson removed and made again) and a restored version, and a cancelled lesson taken to the grundschema's new place. The exam planner's clearing of rooms empties it too. `src/calendar/room-writers.inventory.spec.ts` names every writer of the table and what it does to the column; a new one fails the spec until it is named there.
+- **What it is compared with.** A change for the day is compared with the room before the first change, not with the grundschema's. A lesson taken from a room of its own into the ordinary room with *Byt sal* or a move still says *Ny sal*, and so does a reinstated lesson whose room the grundschema took while it was cancelled. A lesson without a room in the grundschema counts the first room given for a day as the one before.
+- **What the family is told.** The week's answer has `newRoom`, and no room id. A change of room for the day sends a notice; its mail says *Ändrad sal*, also when the lesson goes back to its room. A note written on a lesson whose room stays sends none.
+
+### 90.2 Order
+
+Apply the migration before merging. It takes `CalendarLessons` and `Rooms` together or not at all, gives up after 30 s with nothing changed (then run `prisma migrate resolve --rolled-back` with the migration's name, and `migrate deploy` again), and adds one column, one key and one index. The API of the release before does not see the column.
+
+### 90.3 Rollback
+
+The migration stays. Revert the code of the merge; the column is then neither written nor read.
+
+### 90.4 Tests
+
+`src/calendar/room-writers.inventory.spec.ts` and the marks' specs in web and app. On a real database: section 800 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-ny-sal.ts`.

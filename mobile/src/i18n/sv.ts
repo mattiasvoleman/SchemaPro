@@ -435,6 +435,7 @@ export const sv = {
     movedFrom: 'Flyttad från {when}',
     study: 'Självstudier',
     otherGroup: 'Bytt lektion',
+    newRoom: 'Ny sal',
   },
   // The web's words (web/messages/sv.json, schoolMenu).
   schoolMenu: {
