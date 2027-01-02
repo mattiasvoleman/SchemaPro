@@ -8,6 +8,8 @@
  *
  * Skolan: 20 klasser med tre elever och en vårdnadshavare för var och en, fem lektioner i varje klass en dag (100 lektioner), en lärare för varje lektion, alla frånvarande den dagen.
  *
+ * Sedan G5c skrivs beskeden i beslutets transaktion också för en stor `bulk`; (vb-b), (vb-e) och (vb-i) gäller reserven efter commit och säger därför att beslutet redan har förbrukat sin tid.
+ *
  *   (vb-a) 100 lektioner ställs in i en `bulk` med 17 ms till databasen: alla 100 är inställda, och varje elev, vårdnadshavare och lärare har sitt besked för varje lektion (700), ingen
  *          dubbelt, och svaret säger ingenting om uteblivna besked. Före rättelsen gick besked-transaktionen (15 s, en för alla) ut: lektionerna var inställda, ingen fick något och
  *          svaret var 200;
@@ -16,7 +18,9 @@
  *   (vb-c) en bit som aldrig går att skriva ger svaret `unnotified` med just de lektionerna, och de andra bitarnas besked är skrivna;
  *   (vb-e) ett databasfel som ett steg i en bit sväljer (sändningen till lärarnas appar sväljer sina egna) lämnar bitens transaktion avbruten och dess COMMIT blir en tyst ROLLBACK: biten tas inte för skriven, den försöks igen och alla besked finns;
  *   (vb-d) en liten `bulk` (10 lektioner) skriver beskeden i beslutets egen transaktion: kommer beslutet, kommer beskeden, och en `bulk` som nekas skriver inga.
- *   (vb-f) beskeden är verkligen i beslutets transaktion: när varje bit efter commit nekas har en liten `bulk` ändå alla sina besked och säger inget som förlorat.
+ *   (vb-f) beskeden är verkligen i beslutets transaktion: när varje bit efter commit nekas har en `bulk` på 100 lektioner ändå alla sina besked och säger inget som förlorat.
+ *   (vb-k) håller någon annan en mottagares personrad väntar beskeden i beslutets transaktion högst NOTICE_LOCK_WAIT på den: beslutet är sparat medan raden ännu hålls, och alla besked skrivs efteråt;
+ *   (vb-j) fem lektioner i ett tryck kommer i elevens lista (nyast först, på `createdAt`) i den ordning de skrevs, som när varje besked skrevs för sig;
  *   (vb-h) lärarnas appar får sändningen för varje lektion i en `bulk` exakt en gång, också för lektionerna i en bit vars besked inte gick att skriva (appen hör om en lektion bara genom sändningen); den riktiga
  *          RealtimeService läser lektionerna som API-rollen med beslutsfattarens claims och en inspelande gateway tar emot det den skickar: bara lektionens egen lärare, lektionens nya status;
  *   (vb-i) tiden för beskeden är slut efter den första biten: lektionerna i bitarna som inte prövades sänds en gång vardera, och den första bitens sänds inte en gång till;
@@ -32,7 +36,7 @@ import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-
 import { CalendarLessonsService } from '../../src/calendar/calendar-lessons.service';
 import { createPgAdapter } from '../../src/database/pool-config';
 import { PrismaService } from '../../src/database/prisma.service';
-import { CoverService, NOTICE_PIECE_LESSONS, NOTICES_BUDGET_MS } from '../../src/cover/cover.service';
+import { CoverService, NOTICE_PIECE_LESSONS, NOTICES_BUDGET_MS, NOTICES_IN_THE_DECISION_BEFORE_MS } from '../../src/cover/cover.service';
 import { NotificationsService } from '../../src/notifications/notifications.service';
 import { RealtimeService } from '../../src/realtime/realtime.service';
 
@@ -140,6 +144,17 @@ async function main(): Promise<void> {
   const cancelled = async (school: School) => Number((await owner.$queryRawUnsafe<Array<{ n: bigint }>>(`SELECT count(*) AS n FROM "CalendarLessons" WHERE "schoolId"='${school.schoolId}' AND status='CANCELLED'`))[0]!.n);
   /** What every notice of the school should be: one for each person of each lesson (the lessons start at different hours, so `startsAt` tells them apart). */
   const expectedNotices = (school: School) => school.lessons.reduce((sum, lesson) => sum + lesson.recipients.length, 0);
+  /** What `body` does when the decision has used more of its transaction than the notices may: they are left to the pieces after the commit. */
+  const inPieces = async <T>(body: () => Promise<T>): Promise<T> => {
+    const timed = cover as unknown as { spentMs: (tx: unknown) => Promise<number> };
+    const real = timed.spentMs;
+    timed.spentMs = async () => NOTICES_IN_THE_DECISION_BEFORE_MS + 1;
+    try {
+      return await body();
+    } finally {
+      timed.spentMs = real;
+    }
+  };
 
   try {
     await check('(vb-a) 100 lessons cancelled in one bulk at 17 ms to the database: every lesson is cancelled, every pupil, guardian and teacher has the notice of every lesson of theirs, none twice, and the answer says nothing of notices that did not come', async () => {
@@ -164,7 +179,7 @@ async function main(): Promise<void> {
         return result;
       };
       try {
-        const answer = await cover.bulk({ action: 'CANCELLED', items: items(school) } as never, school.admin);
+        const answer = await inPieces(() => cover.bulk({ action: 'CANCELLED', items: items(school) } as never, school.admin));
         assert.equal(answer.done, 60);
         assert.equal((answer as { unnotified?: string[] }).unnotified, undefined, 'the try that followed was written (it found its rows there and wrote none again)');
       } finally {
@@ -177,16 +192,17 @@ async function main(): Promise<void> {
 
     await check('(vb-c) a piece that cannot be written in three tries is said in the answer, with its lessons, and the pieces before and after it are written', async () => {
       const school = await plant(owner, 'c', 75);
-      const real = notifications.notifyUsers.bind(notifications);
+      const real = notifications.notifyMany.bind(notifications);
       const poisoned = new Set(school.lessons.slice(NOTICE_PIECE_LESSONS, 2 * NOTICE_PIECE_LESSONS).map((lesson) => lesson.lessonId));
       let refusedCalls = 0;
-      (notifications as unknown as { notifyUsers: unknown }).notifyUsers = async (tx: never, options: { meta: { startsAt?: string }; idempotencyKey?: string }) => {
-        // The key of a class notice is <call>:<piece>:<lesson>:<type>: a lesson of the second piece is the piece that cannot be written.
-        if (options.idempotencyKey !== undefined && options.idempotencyKey.split(':').some((part) => poisoned.has(part))) {
+      (notifications as unknown as { notifyMany: unknown }).notifyMany = async (tx: never, notices: ReadonlyArray<{ idempotencyKey?: string }>) => {
+        // The key of a class notice is <call>:<piece>:<lesson>:<type>: a lesson of the second piece is the piece that cannot be written. (With the decision, all of them are written together, and refused
+        // with it: the notices then go to the pieces.)
+        if (notices.some((notice) => notice.idempotencyKey?.split(':').some((part) => poisoned.has(part)))) {
           refusedCalls += 1;
           throw new Error('this piece cannot be written');
         }
-        return (real as (...args: unknown[]) => Promise<number>)(tx, options);
+        return (real as (...args: unknown[]) => Promise<number>)(tx, notices);
       };
       try {
         const answer = await cover.bulk({ action: 'CANCELLED', items: items(school) } as never, school.admin);
@@ -195,7 +211,7 @@ async function main(): Promise<void> {
         assert.deepEqual([...unnotified].sort(), [...poisoned].sort(), 'the answer says which lessons');
         assert.ok(refusedCalls >= 3, `three tries: ${refusedCalls}`);
       } finally {
-        (notifications as unknown as { notifyUsers: unknown }).notifyUsers = real;
+        (notifications as unknown as { notifyMany: unknown }).notifyMany = real;
       }
       assert.equal(await cancelled(school), 75);
       // Every lesson but the poisoned piece's is told, to each person of it, and the piece itself is told to nobody: the pieces before and after it are written whole (g579 L-8; it was
@@ -220,7 +236,7 @@ async function main(): Promise<void> {
       };
       (cover as unknown as { realtime: unknown }).realtime = poisoned;
       try {
-        const answer = await cover.bulk({ action: 'CANCELLED', items: items(school) } as never, school.admin);
+        const answer = await inPieces(() => cover.bulk({ action: 'CANCELLED', items: items(school) } as never, school.admin));
         assert.equal(answer.done, 60);
         assert.equal((answer as { unnotified?: string[] }).unnotified, undefined, 'the piece was written by its second try');
       } finally {
@@ -244,8 +260,8 @@ async function main(): Promise<void> {
       assert.equal((await noticesOf(school)).length, expectedNotices(school));
     });
 
-    await check('(vb-f) the notices of a small bulk are IN the decision\'s own transaction: with every piece after the commit refused, a bulk of 10 lessons still has every notice and says nothing as lost (a bulk that wrote them after the commit would have none)', async () => {
-      const school = await plant(owner, 'f', 10);
+    await check('(vb-f) the notices of a bulk are IN the decision\'s own transaction: with every piece after the commit refused, a bulk of 100 lessons still has every notice and says nothing as lost (a bulk that wrote them after the commit would have none)', async () => {
+      const school = await plant(owner, 'f', 100);
       const real = api.withRls.bind(api);
       (api as unknown as { withRls: unknown }).withRls = async (user: AuthenticatedUser, body: (tx: never) => Promise<unknown>, options?: unknown) => {
         if (String(body).includes('tellIn')) throw new Error('the pieces after the commit are refused');
@@ -253,13 +269,70 @@ async function main(): Promise<void> {
       };
       try {
         const answer = await cover.bulk({ action: 'CANCELLED', items: items(school) } as never, school.admin);
-        assert.equal(answer.done, 10);
+        assert.equal(answer.done, 100);
         assert.equal((answer as { unnotified?: string[] }).unnotified, undefined, 'nothing is said as lost: nothing was left for the pieces');
       } finally {
         (api as unknown as { withRls: unknown }).withRls = real;
       }
-      assert.equal(await cancelled(school), 10);
+      assert.equal(await cancelled(school), 100);
       assert.equal((await noticesOf(school)).length, expectedNotices(school), 'every notice is written, with the decision');
+    });
+
+    await check('(vb-k) a recipient whose row another transaction holds does not keep the decision: it is saved while the row is still held, and every notice is written after it', async () => {
+      const school = await plant(owner, 'k', 40);
+      const [guardian] = await owner.$queryRawUnsafe<Array<{ id: string }>>(
+        `SELECT "id"::text AS id FROM "Users" WHERE "schoolId"='${school.schoolId}' AND "role"='GUARDIAN' AND "id" = ANY(ARRAY[${school.lessons[0]!.recipients.map((id) => `'${id}'`).join(',')}]::uuid[]) ORDER BY "email" LIMIT 1`,
+      );
+      assert.ok(guardian, 'the first lesson has a guardian');
+      let release!: () => void;
+      let taken!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const locked = new Promise<void>((resolve) => (taken = resolve));
+      // An account being removed, or an import that has written this address and not committed: FOR UPDATE on the person's row.
+      const holding = owner.$transaction(
+        async (tx) => {
+          await tx.$queryRawUnsafe(`SELECT "id" FROM "Users" WHERE "id"='${guardian.id}' FOR UPDATE`);
+          taken();
+          await held;
+        },
+        { timeout: 60_000 },
+      );
+      await locked;
+      const running = cover.bulk({ action: 'CANCELLED', items: items(school) } as never, school.admin);
+      let savedWhileHeld = false;
+      try {
+        for (const until = Date.now() + 20_000; Date.now() < until && !savedWhileHeld; ) {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          savedWhileHeld = (await cancelled(school)) === 40;
+        }
+      } finally {
+        release();
+        await holding;
+      }
+      const answer = await running;
+      assert.ok(savedWhileHeld, 'the decision waited for the held row instead of leaving its notices for later');
+      assert.equal(answer.done, 40);
+      assert.equal((answer as { unnotified?: string[] }).unnotified, undefined, 'nothing is said as lost');
+      const notices = await noticesOf(school);
+      assert.equal(notices.length, expectedNotices(school), `the notices written: ${notices.length} of ${expectedNotices(school)}`);
+    });
+
+    await check('(vb-j) five lessons of one class in one bulk are listed to each pupil, newest first as the bell and the app read them, in the reverse of the order they were told, as when each notice was written on its own', async () => {
+      const school = await plant(owner, 'j', 5);
+      await cover.bulk({ action: 'CANCELLED', items: items(school) } as never, school.admin);
+      const startOf = await owner.$queryRawUnsafe<Array<{ id: string; startsAt: string }>>(
+        `SELECT id::text AS id, to_char("startsAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "startsAt" FROM "CalendarLessons" WHERE "schoolId"='${school.schoolId}'`,
+      );
+      const told = school.lessons.map((lesson) => startOf.find((row) => row.id === lesson.lessonId)!.startsAt);
+      const pupils = await owner.$queryRawUnsafe<Array<{ id: string }>>(`SELECT id::text AS id FROM "Users" WHERE "schoolId"='${school.schoolId}' AND "role"='STUDENT'`);
+      assert.equal(pupils.length, 3);
+      for (const pupil of pupils) {
+        const listed = await owner.$queryRawUnsafe<Array<{ startsAt: string; createdAt: string }>>(
+          `SELECT meta->>'startsAt' AS "startsAt", "createdAt"::text AS "createdAt" FROM "Notifications" WHERE "userId"='${pupil.id}' ORDER BY "createdAt" DESC`,
+        );
+        assert.deepEqual(listed.map((row) => row.startsAt), [...told].reverse());
+        assert.equal(new Set(listed.map((row) => row.createdAt)).size, listed.length, 'no two at the same time');
+      }
     });
 
     /** The real RealtimeService (its reads run as the API role under the decision's claims) with a gateway that records what it is told to emit, one entry for each lesson and each time. */
@@ -288,13 +361,13 @@ async function main(): Promise<void> {
 
     await check('(vb-h) the teacher apps hear of every lesson of a bulk exactly once, also the lessons of a piece whose notices could not be written (the apps write the broadcast into their offline cache, and hear of a lesson from nothing else)', async () => {
       const school = await plant(owner, 'h', 75);
-      const real = notifications.notifyUsers.bind(notifications);
+      const real = notifications.notifyMany.bind(notifications);
       const poisoned = new Set(school.lessons.slice(NOTICE_PIECE_LESSONS, 2 * NOTICE_PIECE_LESSONS).map((lesson) => lesson.lessonId));
       const { emitted, service } = recordingRealtime();
       (cover as unknown as { realtime: unknown }).realtime = service;
-      (notifications as unknown as { notifyUsers: unknown }).notifyUsers = async (tx: never, options: { meta: { startsAt?: string }; idempotencyKey?: string }) => {
-        if (options.idempotencyKey !== undefined && options.idempotencyKey.split(':').some((part) => poisoned.has(part))) throw new Error('this piece cannot be written');
-        return (real as (...args: unknown[]) => Promise<number>)(tx, options);
+      (notifications as unknown as { notifyMany: unknown }).notifyMany = async (tx: never, notices: ReadonlyArray<{ idempotencyKey?: string }>) => {
+        if (notices.some((notice) => notice.idempotencyKey?.split(':').some((part) => poisoned.has(part)))) throw new Error('this piece cannot be written');
+        return (real as (...args: unknown[]) => Promise<number>)(tx, notices);
       };
       try {
         const answer = await cover.bulk({ action: 'CANCELLED', items: items(school) } as never, school.admin);
@@ -302,7 +375,7 @@ async function main(): Promise<void> {
         assert.deepEqual([...((answer as { unnotified?: string[] }).unnotified ?? [])].sort(), [...poisoned].sort(), 'the answer still says which lessons have no notice');
       } finally {
         (cover as unknown as { realtime: unknown }).realtime = realtime;
-        (notifications as unknown as { notifyUsers: unknown }).notifyUsers = real;
+        (notifications as unknown as { notifyMany: unknown }).notifyMany = real;
       }
       assert.equal(sentOnce(school, emitted), undefined);
     });
@@ -324,7 +397,7 @@ async function main(): Promise<void> {
         return written;
       };
       try {
-        const answer = await cover.bulk({ action: 'CANCELLED', items: items(school) } as never, school.admin);
+        const answer = await inPieces(() => cover.bulk({ action: 'CANCELLED', items: items(school) } as never, school.admin));
         assert.equal(answer.done, 75);
         assert.equal(pieces, 1, 'the pieces after the budget were not tried');
         assert.deepEqual([...((answer as { unnotified?: string[] }).unnotified ?? [])].sort(), school.lessons.slice(NOTICE_PIECE_LESSONS).map((lesson) => lesson.lessonId).sort(), 'the answer says the lessons that were not tried');

@@ -1,11 +1,12 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { createPrismaMock, createTxMock, testUser, type PrismaMock, type TxMock } from '../../test/utils/prisma-mock';
+import { withManyNotices } from '../../test/utils/notice-mocks';
 import { recordedReads } from '../../test/utils/recorded-reads';
 import type { PrismaService } from '../database/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { RealtimeService } from '../realtime/realtime.service';
 import { CalendarLessonsService } from '../calendar/calendar-lessons.service';
-import { CoverService, emptyEffects, lessonsOf, merge, NOTICES_BUDGET_MS, NOTICES_IN_THE_DECISION_MAX, piecesOf, type CoverEffects } from './cover.service';
+import { CoverService, emptyEffects, lessonsOf, merge, NOTICE_PIECE_LESSONS, NOTICES_BUDGET_MS, NOTICES_IN_THE_DECISION_MAX, piecesOf, type CoverEffects } from './cover.service';
 import { SUPERVISED_STUDY_NOTE } from './cover-decisions';
 
 /** A call of app.substitute_noted_lessons (src/lesson-log/substitute-noted.ts). */
@@ -43,7 +44,7 @@ describe('CoverService', () => {
       notifyLessonsChanged: jest.fn().mockResolvedValue(undefined),
       notifyCoverBoardChanged: jest.fn(),
     };
-    notifications = { notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue([]), outboxMark: jest.fn().mockReturnValue(0), outboxTruncate: jest.fn(), childrenToName: jest.fn().mockResolvedValue(new Map()) };
+    notifications = withManyNotices({ notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue([]), outboxMark: jest.fn().mockReturnValue(0), outboxTruncate: jest.fn(), childrenToName: jest.fn().mockResolvedValue(new Map()) });
     calendar = new CalendarLessonsService(
       prisma as unknown as PrismaService,
       realtime as unknown as RealtimeService,
@@ -106,8 +107,10 @@ describe('CoverService', () => {
     tx.user.findUnique.mockResolvedValue({ id: S, role: 'TEACHER', isActive: true });
     tx.calendarLesson.findFirst.mockResolvedValue(null);
     tx.calendarLesson.update.mockResolvedValue({ id: LESSON, status: 'SCHEDULED', note: null });
-    // What the notices after the commit read of the lesson.
-    tx.calendarLesson.findMany.mockResolvedValue([{ id: LESSON, startsAt: START, studentGroupId: 'grp', roomId: null, subjectId: 'subj' }]);
+    // What the notices read of the lessons.
+    tx.calendarLesson.findMany.mockImplementation(({ where }: { where?: { id?: { in?: string[] } } }) =>
+      Promise.resolve((where?.id?.in ?? [LESSON]).map((id) => lessonRow({ ...lesson, id }))),
+    );
   };
 
   const codeOf = async (promise: Promise<unknown>) => {
@@ -117,14 +120,16 @@ describe('CoverService', () => {
 
   describe('the notices of a decision', () => {
     it('tells somebody who comes onto a released pass that it goes ahead, but not when they are the one deciding', async () => {
-      const arrive = jest.spyOn(calendar, 'notifyLessonTeacher').mockResolvedValue(undefined as never);
       tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
+      tx.calendarLesson.findMany.mockResolvedValue([lessonRow()]);
       const admin = testUser({ schoolId: SCHOOL, userId: A });
       const effects = { lessonIds: [], dates: [], notices: [{ kind: 'ARRIVING', userId: A, lessonId: LESSON }, { kind: 'ARRIVING', userId: S, lessonId: LESSON }], classNotices: [] };
 
       await (cover as unknown as { tellIn: (...args: unknown[]) => Promise<void> }).tellIn(tx, admin, effects, 'key', false);
 
-      expect(arrive.mock.calls.map((call) => call[2])).toEqual([S]);
+      expect(notifications.notifyUsers.mock.calls.map(([, notice]) => [notice.type, notice.userIds, notice.idempotencyKey])).toEqual([
+        ['LESSON_REINSTATED', [S], `key:${LESSON}:${S}:ARRIVING`],
+      ]);
     });
   });
 
@@ -1305,7 +1310,7 @@ describe('CoverService', () => {
       expect(piecesOf(emptyEffects())).toEqual([]);
     });
 
-    it('writes the notices of 30 lessons in the decision\'s own transaction and of 31 after the commit, in pieces of their own with the answer\'s report', async () => {
+    it('writes the notices of as many lessons as one write decides in its own transaction, and of one more after the commit, in pieces of their own with the answer\'s report', async () => {
       world();
       const many = (count: number) => ({ ...effectsOf(count), notices: [], closedRequests: [] });
       const within = many(NOTICES_IN_THE_DECISION_MAX);
@@ -1319,8 +1324,8 @@ describe('CoverService', () => {
       expect(notifications.notifyUsers).not.toHaveBeenCalled();
       prisma.withRls.mockClear();
       await expect(cover.afterCommit(testUser(), beyond)).resolves.toEqual({ unnotified: [] });
-      // 31 lessons: a piece of 25 and a piece of 6, each in a transaction of its own.
-      expect(prisma.withRls).toHaveBeenCalledTimes(2);
+      // One more than the most: pieces of NOTICE_PIECE_LESSONS, each in a transaction of its own.
+      expect(prisma.withRls).toHaveBeenCalledTimes(Math.ceil((NOTICES_IN_THE_DECISION_MAX + 1) / NOTICE_PIECE_LESSONS));
     });
   });
 

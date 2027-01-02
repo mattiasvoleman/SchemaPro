@@ -615,21 +615,26 @@ async function main(): Promise<void> {
     }) as typeof on.cover.tellWithin;
     let sent = 0;
     let inDecision: number | null = null;
+    // Of the decision's statements, those that write its notices: from their savepoint to its release (cover.service.ts tellWithin).
+    let from: number | null = null;
+    let notices = 0;
     const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
     const query = prototype.query;
     prototype.query = function (this: Client, ...args: unknown[]) {
       const text = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string }).text;
       sent += 1;
+      if (inDecision === null && /^SAVEPOINT cover_notices/.test(String(text))) from = sent;
+      if (inDecision === null && from !== null && /^RELEASE SAVEPOINT cover_notices/.test(String(text))) notices = sent - from + 1;
       if (inDecision === null && /^COMMIT/i.test(String(text))) inDecision = sent;
       return query.apply(this, args);
     };
     try {
       const answer = await on.suggestions.apply(DAY, { basis, items } as never, user);
-      return { outcome: { answer }, effects, sent, inDecision };
+      return { outcome: { answer }, effects, sent, inDecision, notices };
     } catch (error) {
       const refusal = error as { getStatus?: () => number; getResponse?: () => unknown; message: string };
       if (!refusal.getStatus) throw error;
-      return { outcome: { status: refusal.getStatus(), body: refusal.getResponse!() }, effects: null, sent, inDecision };
+      return { outcome: { status: refusal.getStatus(), body: refusal.getResponse!() }, effects: null, sent, inDecision, notices };
     } finally {
       prototype.query = query;
       on.cover.tellWithin = tell as typeof on.cover.tellWithin;
@@ -1562,7 +1567,7 @@ async function main(): Promise<void> {
     });
 
     await check('(fd-i) Vikarie till markerade vid taket: transaktionens satser växer inte med raderna', async () => {
-      // Both over thirty lessons, where the notices are written after the commit, so that what is counted is the decision's transaction.
+      // The notices are written in the decision's transaction (NOTICES_IN_THE_DECISION_MAX) and are counted with it, one insert for every 500 rows. What is counted is the decision's transaction.
       const counts: number[] = [];
       for (const perDay of [7, 12]) {
         await clone('probe_fd_w', TEMPLATE);
@@ -1650,7 +1655,7 @@ async function main(): Promise<void> {
         assert.equal(proposal.rows, WEEK_PROPOSAL_CAP);
         assert.equal(proposal.items.length, WEEK_PROPOSAL_CAP, `${proposal.unassigned.length} rows without anybody`);
         const items = proposal.items.map(({ lessonId, absenceId, userId }) => ({ lessonId, absenceId, userId }));
-        // The transaction that decides, and the whole call: over thirty lessons the notices are written after its commit.
+        // The transaction that decides, and the whole call: the notices are written in the transaction when it has used no more than NOTICES_IN_THE_DECISION_BEFORE_MS, else after its commit.
         let committed = 0;
         let whole = 0;
         const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
@@ -1681,7 +1686,7 @@ async function main(): Promise<void> {
     });
 
     await check('(fd-c) beslutets transaktion växer inte med lektionerna', async () => {
-      const counts: Array<{ items: number; sent: number }> = [];
+      const counts: Array<{ items: number; sent: number; notices: number }> = [];
       for (const classCount of [8, 24]) {
         await clone('probe_fd_w', TEMPLATE);
         const r = rng(7000 + SEED);
@@ -1701,11 +1706,15 @@ async function main(): Promise<void> {
         assert.ok(items.length > 30, `${items.length} proposals`);
         const done = await applied(branch, w.admin, items, proposal.basis);
         assert.deepEqual((done.outcome as { answer: { applied: number } }).answer.applied, items.length);
-        counts.push({ items: items.length, sent: done.inDecision! });
+        counts.push({ items: items.length, sent: done.inDecision! - done.notices, notices: done.notices });
         await branch.close();
       }
-      console.log(`     ${counts.map((c) => `${c.items} förslag: ${c.sent} satser`).join(', ')}`);
+      console.log(`     ${counts.map((c) => `${c.items} förslag: ${c.sent} satser och ${c.notices} för beskeden`).join(', ')}`);
       assert.ok(counts.every((c) => c.sent <= 90), 'the decision grew');
+      // The notices of up to NOTICES_IN_THE_DECISION_MAX lessons are written with the decision, together (NotificationsService.notifyMany): each kind of read and one insert per
+      // chunk of rows, so a larger world adds a few chunks and no statement per lesson. Written one lesson at a time they would be more statements than lessons.
+      assert.ok(counts.every((c) => c.notices > 0), 'the notices were not written with the decision');
+      assert.ok(counts.every((c) => c.notices <= 45 && c.notices < c.items + 10), 'the notices grew with the lessons');
       assert.ok(counts[1]!.items > counts[0]!.items * 2, 'the second world is larger');
     });
 

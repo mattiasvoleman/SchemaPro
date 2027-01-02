@@ -12,7 +12,7 @@ import { recordRead } from '../access-log/access-log';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { requireSchoolId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
-import { NotificationsService } from '../notifications/notifications.service';
+import { gatheredInto, NotificationsService, type NoticeInput } from '../notifications/notifications.service';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { RealtimeService } from '../realtime/realtime.service';
 import {
@@ -143,26 +143,33 @@ export interface CoverEffects {
 }
 
 /**
- * WHAT A DECISION'S NOTICES ARE (g1 of the review of the time limits: "Beskeden vid vikariat får aldrig försvinna tyst"). A lesson's notice (the class, its pupils and their guardians, the
- * teachers) costs 11 statements, and a decision 11 more (66 for a lesson of Fördela dagen). They were written after the commit in one transaction of 15 s, which ran out at about 75 lessons at
- * 17 ms to the database: every notice of the batch was lost, the lessons stayed decided, the answer was 200 and the log said "failed" with nothing to tell which. Now:
- *  - up to NOTICES_IN_THE_DECISION_MAX lessons the notices are written IN the decision's own transaction (`tellWithin`): they come with the decision or not at all;
- *  - more are written after the commit in pieces of NOTICE_PIECE_LESSONS lessons, each a transaction of its own that is tried NOTICE_TRIES times, with ids of the notice, the person and the piece
+ * WHAT A DECISION'S NOTICES ARE (g1 of the review of the time limits: "Beskeden vid vikariat får aldrig försvinna tyst"). They were written one lesson at a time after the commit, in one
+ * transaction of 15 s, which ran out at about 75 lessons at 17 ms to the database: every notice of the batch was lost, the lessons stayed decided, the answer was 200 and the log said "failed"
+ * with nothing to tell which. Since G5c they are gathered and written together (NotificationsService.notifyMany): the lessons, their rosters, guardians and families are read once, the rows go
+ * in one statement for every 500 and the addresses in one read for every 500 people, so the statements no longer grow with the lessons. Now:
+ *  - up to NOTICES_IN_THE_DECISION_MAX lessons the notices are written IN the decision's own transaction (`tellWithin`), and come with it. A write there that fails, or waits longer than
+ *    NOTICE_LOCK_WAIT for a person's row, is taken back and made after the commit instead;
+ *  - more (a long absence taken back, ended or changed can decide more than a bulk's 200), a decision that has used most of its transaction, and what was taken back are written after the
+ *    commit in pieces of NOTICE_PIECE_LESSONS lessons, each a transaction of its own that is tried NOTICE_TRIES times, with ids of the notice, the person and the piece
  *    (NotificationsService `idempotencyKey`), so that a piece tried again, also one whose answer was lost, tells nobody twice;
  *  - a piece that is not written in the end is said in the answer (`unnotified`, the lessons) and not only in the log, and the log says how many and never which.
  *  - the teacher apps hear of a lesson from the broadcast, which a piece makes in its own transaction: the lessons of a piece that was not written (or not tried, the time being out) are broadcast after the
  *    pieces, in a transaction of their own, so that a lesson whose notices were lost is not also lost to the apps.
- * The pieces are 25 lessons: 275 statements are 5.5 s at 20 ms of the 15 s a transaction has. The decision's own transaction (60 s) holds 30 lessons of Fördela dagen (66 statements each,
- * 40 s at 20 ms) with room to spare.
+ * The pieces are 25 lessons. The decision's own transaction (60 s) takes the notices when the decision itself has used no more than NOTICES_IN_THE_DECISION_BEFORE_MS of it.
  */
-export const NOTICES_IN_THE_DECISION_MAX = 30;
+export const NOTICES_IN_THE_DECISION_MAX = 200;
 export const NOTICE_PIECE_LESSONS = 25;
 export const NOTICE_TRIES = 3;
 /**
  * g579. A decision's notices join its transaction only while the transaction has been open for less than this (of the 60 s it has): a slow database that has spent most of them on the decision
  * leaves its notices to the pieces after the commit, as a decision of more than NOTICES_IN_THE_DECISION_MAX lessons does, and the decision does not time out for them.
  */
-export const NOTICES_IN_THE_DECISION_BEFORE_MS = 20_000;
+export const NOTICES_IN_THE_DECISION_BEFORE_MS = 18_000;
+/**
+ * A notice's row asks for a key-share lock on its person (the foreign key). Behind another transaction's FOR UPDATE it would wait for as long as that one holds it, and take the decision with
+ * it when the decision's time runs out: inside the decision it waits this long and no longer.
+ */
+export const NOTICE_LOCK_WAIT = '5s';
 /**
  * g579. `afterCommit` starts no try after this long: what is not written by then is said as not written. A bulk of 200 lessons is 8 pieces of up to 3 tries of 15 s (and 10 s to get a
  * connection), and the answer waits for all of them: a slow database would hold the person for minutes (measured: 144 s for 60 lessons at 60 ms more to every statement), and the road closes a
@@ -1080,7 +1087,7 @@ export class CoverService {
   }
 
   /**
-   * The notices of a decision, in the transaction of the decision itself when they fit (g1: NOTICES_IN_THE_DECISION_MAX lessons), so that they come with it or not at all. Called inside the write,
+   * The notices of a decision, in the transaction of the decision itself when they fit (g1: NOTICES_IN_THE_DECISION_MAX lessons), so that they come with it. Called inside the write,
    * after the decisions; what it writes is marked on the effects (`told`), and `afterCommit` leaves it be.
    */
   async tellWithin(tx: PrismaClient, user: AuthenticatedUser, effects: CoverEffects): Promise<void> {
@@ -1092,7 +1099,11 @@ export class CoverService {
     const mark = this.notifications.outboxMark(tx);
     await tx.$executeRawUnsafe(`SAVEPOINT ${savepoint}`);
     try {
+      // How long a row is waited for is the transaction's own again afterwards: rolled back with the savepoint, or put back here.
+      const [setting] = (await tx.$queryRaw<Array<{ previous: string }>>`SELECT current_setting('lock_timeout') AS "previous"`) ?? [];
+      await tx.$executeRaw`SELECT set_config('lock_timeout', ${NOTICE_LOCK_WAIT}, true)`;
       await this.tellIn(tx, user, effects, randomUUID(), false);
+      await tx.$executeRaw`SELECT set_config('lock_timeout', ${setting?.previous ?? '0'}, true)`;
       await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${savepoint}`);
       effects.told = true;
     } catch (error) {
@@ -1122,17 +1133,22 @@ export class CoverService {
     const passNotices = settlePassNotices(effects.passNotices ?? []);
     if (notices.length > 0 || classNotices.length > 0 || closedRequests.length > 0 || passNotices.length > 0) {
       const timezone = await schoolTimezone(tx, schoolId);
-      await sendNotices(this.notifications, tx, schoolId, timezone, notices.filter((notice): notice is PendingNotice => notice.kind !== 'ARRIVING'), key);
-      for (const notice of notices) {
-        if (notice.kind === 'ARRIVING' && notice.userId !== user.userId) await this.calendarLessons.notifyLessonTeacher(tx, notice.lessonId, notice.userId, timezone, key);
-      }
-      await sendPassNotices(this.notifications, tx, schoolId, timezone, passNotices, key);
-      for (const notice of classNotices) {
-        await this.calendarLessons.notifyLessonClass(tx, notice.lessonId, notice.type, notice.teacherIds, timezone, key, user.userId);
-      }
+      // Gathered in the order they are told and written together (notifyMany), so that the statements do not grow with the lessons. The order is the one the push reads: a person with
+      // several of one kind has one push, made of the first of them.
+      const gathered: NoticeInput[] = [];
+      const sink = gatheredInto(gathered);
+      const arriving = notices.filter((notice): notice is ArrivalNotice => notice.kind === 'ARRIVING');
+      const lessonNotices =
+        arriving.length > 0 || classNotices.length > 0
+          ? await this.calendarLessons.boardNotices(tx, { arriving, classes: classNotices, timezone, idempotencyKey: key, actorId: user.userId })
+          : { arriving: [], classes: [] };
+      await sendNotices(sink, tx, schoolId, timezone, notices.filter((notice): notice is PendingNotice => notice.kind !== 'ARRIVING'), key);
+      gathered.push(...lessonNotices.arriving);
+      await sendPassNotices(sink, tx, schoolId, timezone, passNotices, key);
+      gathered.push(...lessonNotices.classes);
       // The colleagues asked who did not get it: it is taken (Vikariefrågan).
       for (const closed of closedRequests) {
-        await sendClosed(this.notifications, tx, {
+        await sendClosed(sink, tx, {
           schoolId,
           timezone,
           context: { requestId: closed.requestId, lessonIds: closed.lessonIds },
@@ -1141,6 +1157,7 @@ export class CoverService {
           idempotencyKey: key,
         });
       }
+      await this.notifications.notifyMany(tx, gathered);
     }
     if (broadcast && effects.lessonIds.length > 0) await this.realtime.notifyLessonsChanged(tx, [...new Set(effects.lessonIds)]);
     // A database error that something in this transaction swallowed (the broadcast swallows its own) leaves it aborted, and the COMMIT of an aborted transaction is a ROLLBACK that nobody is told
