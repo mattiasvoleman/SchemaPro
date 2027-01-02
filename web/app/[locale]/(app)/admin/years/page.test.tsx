@@ -28,6 +28,14 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 const post = api.post as unknown as Mock;
 const del = api.delete as unknown as Mock;
+const get = api.get as unknown as Mock;
+
+/** The step after an activation asks who is signed in (Roller i skolan): ending a pupil is Personal's. */
+const signedIn = vi.hoisted(() => ({ adminProfile: "FULL" }));
+vi.mock("@/components/profile-context", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/profile-context")>()),
+  useProfile: () => ({ profile: signedIn, school: null }),
+}));
 
 const state = vi.hoisted(() => ({ years: [] as AcademicYear[] }));
 const y25: AcademicYear = { id: "y25", name: "2025/26", startDate: "2025-08-18", endDate: "2026-06-12", isActive: false, predecessorId: null, graduatingGradeLevel: null };
@@ -41,10 +49,10 @@ vi.mock("@/lib/queries", () => ({
   }),
   usePeople: () => ({
     data: [
-      { id: "p-1", firstName: "Ada", lastName: "Berg" },
-      { id: "p-2", firstName: "Bea", lastName: "Ek" },
-      { id: "p-3", firstName: "Cid", lastName: "Falk" },
-      { id: "p-4", firstName: "Dan", lastName: "Gran" },
+      { id: "p-1", firstName: "Ada", lastName: "Berg", isActive: true },
+      { id: "p-2", firstName: "Bea", lastName: "Ek", isActive: true },
+      { id: "p-3", firstName: "Cid", lastName: "Falk", isActive: true },
+      { id: "p-4", firstName: "Dan", lastName: "Gran", isActive: true },
     ],
   }),
 }));
@@ -215,6 +223,108 @@ describe("YearsPage", () => {
       expect(post).toHaveBeenCalledWith("/api/v1/academic-years/y27/activation", { planHash: HASH }),
     );
     expect(toast.success).toHaveBeenCalledWith("2027/28 är aktivt. 2 elever flyttade, 1 gick ut och 1 saknar klass.");
+  });
+
+  const graduatedResult = { year: { id: "y27", name: "2027/28", isActive: true }, moved: 2, graduated: 1, unplaced: 1 };
+  const activate = async (user: ReturnType<typeof userEvent.setup>) => {
+    renderPage();
+    await user.click(within(rowOf("2027/28")).getByRole("button", { name: "Aktivera" }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText("2 elever");
+    await user.click(within(dialog).getByRole("button", { name: "Aktivera 2027/28" }));
+    return screen.findByRole("dialog", { name: "Avsluta de som gick ut" });
+  };
+
+  it("stays open after the activation and ends the graduates with their last school day (D5)", async () => {
+    signedIn.adminProfile = "FULL";
+    post.mockImplementation(async (path: string, body?: { dryRun?: boolean; ids?: string[] }) => {
+      if (path.endsWith("/preview")) return plan();
+      if (path === "/api/v1/users/students/bulk-update") return { applied: !body!.dryRun, dryRun: body!.dryRun, done: body!.ids, refused: [] };
+      return graduatedResult;
+    });
+    const user = userEvent.setup();
+    const step = await activate(user);
+
+    // The graduates of this activation alone, by the activation's own ids: p-4 was left unplaced.
+    expect(await within(step).findByRole("checkbox", { name: "Cid Falk" })).toBeChecked();
+    expect(within(step).queryByRole("checkbox", { name: "Dan Gran" })).toBeNull();
+    // The step reads no list of its own, so it adds nothing to the läslogg.
+    expect(get).not.toHaveBeenCalled();
+    // The läsår the activated one was rolled from: its last day is filled in.
+    expect(within(step).getByRole("textbox", { name: "Sista skoldag" })).toHaveValue("2027-06-11");
+    await user.click(await within(step).findByRole("button", { name: "Avsluta 1 elev" }));
+
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith("/api/v1/users/students/bulk-update", {
+        ids: ["p-3"],
+        changes: { isActive: false, leftOn: "2027-06-11" },
+        onlyStillLeft: true,
+        dryRun: false,
+      }),
+    );
+    expect(toast.success).toHaveBeenCalledWith("1 elev är avslutad.");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("ends them with the last day of the läsår that was active, where the one after it was skipped (D5)", async () => {
+    signedIn.adminProfile = "FULL";
+    const skipped = plan({
+      chain: [
+        { id: "y-skipped", name: "2026/27 B", endDate: "2027-08-01" },
+        { id: "y26", name: "2026/27", endDate: "2027-06-11" },
+      ],
+    });
+    post.mockImplementation(async (path: string, body?: { dryRun?: boolean; ids?: string[] }) => {
+      if (path.endsWith("/preview")) return skipped;
+      if (path === "/api/v1/users/students/bulk-update") return { applied: !body!.dryRun, dryRun: body!.dryRun, done: body!.ids, refused: [] };
+      return graduatedResult;
+    });
+    const step = await activate(userEvent.setup());
+    expect(await within(step).findByText(/Förifylld med sista dagen i läsåret 2026\/27\./)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith("/api/v1/users/students/bulk-update", expect.objectContaining({ changes: { isActive: false, leftOn: "2027-06-11" } })),
+    );
+  });
+
+  it("closes after an activation that graduated nobody, with no step (D5)", async () => {
+    signedIn.adminProfile = "FULL";
+    post.mockImplementation(async (path: string) => (path.endsWith("/preview") ? plan() : { ...graduatedResult, graduated: 0 }));
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(within(rowOf("2027/28")).getByRole("button", { name: "Aktivera" }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText("2 elever");
+    await user.click(within(dialog).getByRole("button", { name: "Aktivera 2027/28" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("cannot be closed while the graduates are being ended (D5)", async () => {
+    signedIn.adminProfile = "FULL";
+    post.mockImplementation((path: string, body?: { dryRun?: boolean; ids?: string[] }) => {
+      if (path.endsWith("/preview")) return Promise.resolve(plan());
+      if (path !== "/api/v1/users/students/bulk-update") return Promise.resolve(graduatedResult);
+      if (body!.dryRun) return Promise.resolve({ applied: false, dryRun: true, done: body!.ids, refused: [] });
+      return new Promise(() => undefined);
+    });
+    const user = userEvent.setup();
+    const step = await activate(user);
+    await user.click(await within(step).findByRole("button", { name: "Avsluta 1 elev" }));
+    await waitFor(() => expect(within(step).getByRole("button", { name: "Inte nu" })).toBeDisabled());
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { name: "Avsluta de som gick ut" })).toBeInTheDocument();
+  });
+
+  it("only says how many graduated to somebody who may not end them (D5)", async () => {
+    signedIn.adminProfile = "SCHEMALAGGARE";
+    post.mockImplementation(async (path: string) => (path.endsWith("/preview") ? plan() : graduatedResult));
+    const user = userEvent.setup();
+    const step = await activate(user);
+
+    expect(await within(step).findByText("1 elev gick ut. Den som sköter Personer avslutar eleven.")).toBeInTheDocument();
+    expect(get).not.toHaveBeenCalled();
+    expect(within(step).queryByRole("checkbox")).toBeNull();
+    await user.click(within(step).getByRole("button", { name: "Inte nu" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("names an active year's stragglers and offers to move them, instead of a dead end", async () => {

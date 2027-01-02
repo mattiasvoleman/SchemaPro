@@ -2886,6 +2886,72 @@ describe('UsersService', () => {
         expect(tx.pupilChange!.findMany).toHaveBeenCalledTimes(1);
       });
 
+      describe('onlyStillLeft, ending those who left', () => {
+        const end = (ids: string[], dryRun: boolean) =>
+          service.bulkUpdateStudents({ ids, changes: { isActive: false }, onlyStillLeft: true, dryRun }, user);
+        const changed = (id: string) => ({
+          id,
+          code: 'USER_NO_LONGER_LEFT',
+          message: 'Är redan avslutad, har fått en klass eller har en planerad start.',
+        });
+
+        beforeEach(() => {
+          // 13:00 UTC is the next day at the school.
+          jest.useFakeTimers({ now: new Date('2027-08-20T13:00:00.000Z') });
+          tx.school.findUnique.mockResolvedValue({ timezone: 'Pacific/Kiritimati' });
+        });
+        afterEach(() => jest.useRealTimers());
+
+        it('refuses, pupil by pupil and in a dry run too, one already ended, one in a class and one with a start still to come on the school\'s day', async () => {
+          table = [pupil(P1, { isActive: false }), pupil(P2, { studentGroupId: CLASS_A }), pupil(P3)];
+          tx.pupilChange!.findMany!.mockResolvedValueOnce([{ studentId: P3 }]);
+
+          const result = await end([P1, P2, P3], true);
+
+          expect(result).toEqual({ applied: false, dryRun: true, done: [], refused: [P1, P2, P3].map(changed) });
+          expect(tx.pupilChange!.findMany).toHaveBeenCalledWith({
+            where: {
+              studentId: { in: [P1, P2, P3] },
+              kind: 'START',
+              doneAt: null,
+              refusedAt: null,
+              studentGroupId: { not: null },
+              date: { gte: new Date('2027-08-21T00:00:00.000Z') },
+            },
+            select: { studentId: true },
+          });
+          expect(tx.user.updateMany).not.toHaveBeenCalled();
+        });
+
+        it('ends nobody when one of them has changed: all or nothing', async () => {
+          table = [pupil(P1), pupil(P2, { studentGroupId: CLASS_A })];
+
+          const result = await end([P1, P2], false);
+
+          expect(result).toMatchObject({ applied: false, refused: [changed(P2)] });
+          await expectRolledBack();
+        });
+
+        it('ends those who are as they were listed, and says in the dry run how many the elevregister knows', async () => {
+          table = [pupil(P1, { ss12000Id: 'ext-1' }), pupil(P2), pupil(P3, { ss12000Id: 'ext-3', studentGroupId: CLASS_A })];
+
+          const dry = await end([P1, P2, P3], true);
+          expect(dry.consequences).toEqual({ plannedChanges: 0, fromRegister: 1 });
+
+          const result = await end([P1, P2], false);
+          expect(result).toEqual({ applied: true, dryRun: false, done: [P1, P2], refused: [] });
+        });
+
+        it('is not asked of a call that does not name it', async () => {
+          table = [pupil(P1, { studentGroupId: CLASS_A })];
+
+          const result = await service.bulkUpdateStudents({ ids: [P1], changes: { isActive: false }, dryRun: false }, user);
+
+          expect(result).toMatchObject({ applied: true, done: [P1] });
+          expect(tx.pupilChange!.findMany).not.toHaveBeenCalled();
+        });
+      });
+
       it('refuses a member of staff, a administrator and a guardian as no pupil, and writes nothing', async () => {
         table = [pupil(P1), staff(TEACHER, 'TEACHER'), staff(P2, 'SCHOOL_ADMIN'), staff(P3, 'GUARDIAN')];
 
@@ -3050,6 +3116,107 @@ describe('UsersService', () => {
 
           expect(told()).toEqual([]);
           expect(deliver).not.toHaveBeenCalled();
+        });
+      });
+
+      describe('leftOn, the last day at school', () => {
+        const NOW = new Date('2027-06-20T09:00:00.000Z');
+        /** The day after the last school day, 00:00 in Stockholm (UTC+2). */
+        const STOPS = new Date('2027-06-11T22:00:00.000Z');
+        const periods = () => tx.$executeRaw.mock.calls.filter((call) => rawSql(call).includes('"UserDeactivations"'));
+        let added: { id: string; createdAt: Date }[];
+        let returns: { userId: string; endsAt: Date }[];
+        const end = (ids: string[], leftOn: string | null = '2027-06-11', dryRun = false) =>
+          service.bulkUpdateStudents({ ids, changes: { isActive: false, leftOn }, dryRun }, user);
+
+        beforeEach(() => {
+          jest.useFakeTimers({ now: NOW });
+          added = [];
+          returns = [];
+          tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
+          tx.user.findMany.mockImplementation(({ where }: { where: { id: { in: string[] } } }) =>
+            Promise.resolve(added.filter((row) => where.id.in.includes(row.id))),
+          );
+          tx.userDeactivation.findMany.mockImplementation(({ where }: { where: { userId: { in: string[] } } }) =>
+            Promise.resolve(returns.filter((row) => where.userId.in.includes(row.userId))),
+          );
+        });
+        afterEach(() => jest.useRealTimers());
+
+        it('is taken with isActive false alone, and refused before a transaction otherwise', async () => {
+          for (const changes of [{ leftOn: '2027-06-11' }, { isActive: true, leftOn: '2027-06-11' }, { studentGroupId: CLASS_A, leftOn: '2027-06-11' }]) {
+            await expect(service.bulkUpdateStudents({ ids: [P1], changes, dryRun: false }, user)).rejects.toMatchObject({
+              status: 400,
+              response: { code: 'USER_LEFT_ON_NEEDS_INACTIVE' },
+            });
+          }
+          expect(prisma.withRls).not.toHaveBeenCalled();
+        });
+
+        it('starts every pupil\'s period at the midnight after the day, in one statement after the pupils are written', async () => {
+          const result = await end([P2, P1]);
+
+          expect(result).toMatchObject({ applied: true, done: [P1, P2] });
+          expect(periods()).toHaveLength(1);
+          expect(periods()[0]!.slice(1)).toEqual([STOPS, [P1, P2]]);
+          expect(rawSql(periods()[0]!).replace(/\s+/g, ' ')).toContain('SET "startsAt" = LEAST(?::timestamptz, "recordedAt")');
+          // The open period alone: one the pupil came back from keeps its days.
+          expect(rawSql(periods()[0]!).replace(/\s+/g, ' ')).toContain('AND "endsAt" IS NULL');
+          const wrote = tx.user.updateMany.mock.invocationCallOrder[0]!;
+          expect(tx.$executeRaw.mock.invocationCallOrder[tx.$executeRaw.mock.calls.indexOf(periods()[0]!)]!).toBeGreaterThan(wrote);
+          await expectCommitted();
+        });
+
+        it('sets the day on a pupil who is inactive already, as the single route does', async () => {
+          table = [pupil(P1, { isActive: false })];
+
+          const result = await end([P1]);
+
+          expect(result).toMatchObject({ applied: true, done: [P1] });
+          expect(tx.user.updateMany).not.toHaveBeenCalled();
+          expect(periods()[0]!.slice(1)).toEqual([STOPS, [P1]]);
+        });
+
+        it('refuses pupil by pupil what the single route refuses, a dry run too, and writes no period', async () => {
+          // P1 was added after the day; P2 was made active again after it (an earlier return counts for nothing).
+          added = [{ id: P1, createdAt: new Date('2027-06-13T08:00:00.000Z') }];
+          returns = [
+            { userId: P2, endsAt: new Date('2027-06-14T08:00:00.000Z') },
+            { userId: P2, endsAt: new Date('2027-01-10T08:00:00.000Z') },
+          ];
+
+          for (const dryRun of [true, false]) {
+            const result = await end([P1, P2, P3], '2027-06-11', dryRun);
+            expect(result).toMatchObject({
+              applied: false,
+              done: [P3],
+              refused: [
+                { id: P1, code: 'USER_LEFT_ON_BEFORE_START', params: { added: '2027-06-13' } },
+                { id: P2, code: 'USER_LEFT_ON_BEFORE_RETURN', params: { returned: '2027-06-14' } },
+              ],
+            });
+            await expectRolledBack();
+          }
+          expect(periods()).toEqual([]);
+        });
+
+        it('takes a pupil added or back on the day itself', async () => {
+          added = [{ id: P1, createdAt: new Date('2027-06-11T21:00:00.000Z') }];
+          returns = [{ userId: P1, endsAt: new Date('2027-06-11T21:00:00.000Z') }];
+
+          await expect(end([P1])).resolves.toMatchObject({ applied: true });
+        });
+
+        it('refuses the whole call for a day that has not passed', async () => {
+          await expect(end([P1], '2027-06-21')).rejects.toMatchObject({ status: 400, response: { code: 'USER_LEFT_ON_IN_THE_FUTURE' } });
+          await expect(end([P1], '2027-06-20')).resolves.toMatchObject({ applied: true });
+        });
+
+        it('is no day when it is null', async () => {
+          await end([P1], null);
+
+          expect(periods()).toEqual([]);
+          expect(tx.school.findUnique).not.toHaveBeenCalled();
         });
       });
     });
@@ -4029,6 +4196,99 @@ describe('UsersService', () => {
         where: { OR: [{ studentGroupId: null }, { studentGroup: { academicYear: { OR: [{ isActive: true }, { startDate: { lte: expect.any(Date) } }] } } }], NOT: { pupilChanges: { some: { kind: 'START', doneAt: null, date: { gt: expect.any(Date) } } } } },
         _count: { _all: true },
       });
+    });
+  });
+
+  describe('leftSchool, the pupils who left and are still active', () => {
+    const PUPIL = 'aaaaaaaa-0000-4000-8000-00000000000a';
+    const OTHER = 'bbbbbbbb-0000-4000-8000-00000000000b';
+    const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
+    const segment = (gradeLevel: number) => ({ academicYearId: 'y1', studentGroupId: 'g9', gradeLevel, validTo: day('2027-06-12') });
+
+    beforeEach(() => {
+      jest.useFakeTimers({ now: new Date('2027-08-20T09:00:00.000Z') });
+      tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
+      tx.academicYear.findMany.mockResolvedValue([
+        { id: 'y1', name: '2026/27', startDate: day('2026-08-17'), endDate: day('2027-06-11'), isActive: false, predecessorId: null, graduatingGradeLevel: null },
+        { id: 'y2', name: '2027/28', startDate: day('2027-08-16'), endDate: day('2028-06-09'), isActive: true, predecessorId: 'y1', graduatingGradeLevel: 9 },
+      ]);
+      tx.studentGroup.findMany.mockResolvedValue([{ id: 'g9', academicYearId: 'y1', gradeLevel: 9, predecessorId: null }]);
+      tx.user.findMany.mockResolvedValue([
+        { id: OTHER, ss12000Id: 'ext-1', enrollments: [segment(9)] },
+        { id: PUPIL, ss12000Id: null, enrollments: [segment(9)] },
+      ]);
+    });
+    afterEach(() => jest.useRealTimers());
+
+    it('answers ids by läsår, marks the register\'s, and records the pupils as read', async () => {
+      const answer = await service.leftSchool(testUser());
+
+      expect(answer).toEqual({
+        years: [{ academicYearId: 'y1', name: '2026/27', endDate: '2027-06-11', studentIds: [PUPIL, OTHER], registerIds: [OTHER] }],
+      });
+      expect(recordedReads(tx)).toEqual([{ kind: 'ROSTER', channel: null, ids: [PUPIL, OTHER] }]);
+    });
+
+    it('asks for active pupils in no class with no start still to come, and their latest segment', async () => {
+      await service.leftSchool(testUser());
+
+      expect(tx.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            role: 'STUDENT',
+            isActive: true,
+            studentGroupId: null,
+            pseudonymisedAt: null,
+            enrollments: { some: { academicYearId: { in: ['y1'] } } },
+            NOT: { pupilChanges: { some: { kind: 'START', doneAt: null, refusedAt: null, studentGroupId: { not: null }, date: { gte: day('2027-08-20') } } } },
+          }),
+          select: expect.objectContaining({
+            enrollments: expect.objectContaining({ orderBy: [{ validFrom: 'desc' }], take: 1 }),
+          }),
+        }),
+      );
+    });
+
+    it('answers the läsår asked for alone, and records only its pupils as read', async () => {
+      await expect(service.leftSchool(testUser(), 'y1')).resolves.toMatchObject({ years: [{ academicYearId: 'y1' }] });
+      expect(recordedReads(tx)).toEqual([{ kind: 'ROSTER', channel: null, ids: [PUPIL, OTHER] }]);
+      tx.$queryRaw.mockClear();
+      tx.$executeRaw.mockClear();
+
+      await expect(service.leftSchool(testUser(), 'another')).resolves.toEqual({ years: [] });
+      expect(recordedReads(tx)).toEqual([]);
+    });
+
+    it('takes today from the school\'s time zone', async () => {
+      jest.setSystemTime(new Date('2027-08-20T13:00:00.000Z'));
+      tx.school.findUnique.mockResolvedValue({ timezone: 'Pacific/Kiritimati' });
+
+      await service.leftSchool(testUser());
+
+      expect(tx.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            NOT: { pupilChanges: { some: expect.objectContaining({ date: { gte: day('2027-08-21') } }) } },
+          }),
+        }),
+      );
+    });
+
+    it('counts without naming anybody, and records no read', async () => {
+      await expect(service.leftSchoolCounts(testUser())).resolves.toEqual({
+        years: [{ academicYearId: 'y1', name: '2026/27', endDate: '2027-06-11', count: 2 }],
+      });
+      expect(recordedReads(tx)).toEqual([]);
+    });
+
+    it('is the PERSONAL area\'s: refused before a transaction to those who may not end a pupil, and open to the expedition', async () => {
+      for (const adminProfile of ['SCHEMALAGGARE', 'LASARE'] as const) {
+        for (const read of [() => service.leftSchool(testUser({ adminProfile })), () => service.leftSchoolCounts(testUser({ adminProfile }))]) {
+          await expect(read()).rejects.toMatchObject({ status: 403, response: { code: 'AREA_NOT_YOURS', area: 'PERSONAL' } });
+        }
+      }
+      expect(prisma.withRls).not.toHaveBeenCalled();
+      await expect(service.leftSchool(testUser({ adminProfile: 'EXPEDITION' }))).resolves.toBeDefined();
     });
   });
 });

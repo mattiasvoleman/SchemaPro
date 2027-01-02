@@ -10537,7 +10537,7 @@ Section 740 of `scripts/test/rls-policies.sql`, `src/family/leave.service.spec.t
 
 No migration. An *Ångra* (one lesson, several at once, or an absence withdrawn or shortened with its decisions undone) that takes away two or more of one person's vikariepass in one week writes that person one notice and one e-mail for them: `LESSON_COVER_WITHDRAWN` as before, its four fields those of the first pass, with `meta.lessonCount`, `week` and `lessons`. Passes the same *Ångra* gives back to somebody are gathered the same way, as a booking by week is (`LESSON_SUBSTITUTE` with `cover: true`). One pass in a week is told as before, and the class, its guardians and the lesson's teachers get the same rows as before, one for each lesson. The push already says a number; it counts the lessons.
 
-Notices written after the commit (more than 200 lessons, or a decision that ran long) are cut between people's weeks, never inside one, so a piece holds more than 25 lessons when one person's week does.
+Notices written after the commit (more than 200 lessons, or a decision that ran long) are cut between people's weeks, never inside one. A piece therefore holds more than 25 lessons when one person's week does, and also when lessons that several people are told of chain their weeks together.
 
 A web page or app from before the release shows a week's row as its first pass and does not say how many there are.
 
@@ -10720,6 +10720,31 @@ Apply the migration before merging: the API of the merge calls the function. The
 ### 91.4 Tests
 
 `src/call-home/call-home.service.spec.ts`, `test/call-home.e2e-spec.ts`, `web/components/call-home/call-home-dialog.test.tsx`, `web/lib/call-home.test.ts`, the register's and *Min mentorsklass*'s page tests, and in the app `mobile/src/services/callHome.test.ts`, `CallHomeSheet.test.tsx` and the register's tests. On a real database: section 810 of `scripts/test/rls-policies.sql` and checks rh1–rh7 of `scripts/test/probe-ringa-hem.ts`.
+
+## 93. The pupils who left are ended with their last school day
+
+No migration. The activation is unchanged: its graduates stay active, in no class.
+
+### 93.1 The rule
+
+- **Who is listed.** Nothing records that a pupil graduated, so it is read off the class history (`src/users/left-school.ts`): an active pupil in no class, with no start planned, whose latest segment is in a läsår the active one was rolled from and held to that läsår's last day, in a class from which the successor links do not reach the active läsår and whose grade is at or above the next year's graduating grade. That is the label the activation gives, asked again afterwards. A pupil who goes a year again has a class; one taken out of a class during the year is not listed.
+- **Who may read it.** `GET /api/v1/users/students/left-school` answers ids by läsår (and which of them the elevregister knows), or those of one läsår with `?academicYearId=`, which the web asks for; `…/counts` the numbers alone. Both are the Personal area's, refused in the service: a GET asks no area in the guard. The first records the pupils it answers with as read (ROSTER).
+- **Right after an activation** the web lists the activation's own graduates who are still active, not the history's: a pupil put in a class after the läsår's last day has no day of that class in the history, and the activation removes the segment.
+- **What the history cannot say.** Personer lists from the history alone, so such a pupil is not on its list and is ended like anybody else. A last day changed after the activation no longer matches the segments, and that läsår's pupils leave the list. The other way about: a pupil of a graduating class who was moved after the last day to a class that was not rolled, to go the year again, is on the list, since the history ends in the graduating class. Whoever ends them unticks that pupil.
+- **Ending them.** `POST /api/v1/users/students/bulk-update` takes `leftOn` with `isActive: false`, refused pupil by pupil where `PATCH /users/:id` refuses it (a dry run too), and written for the whole set in one statement. With `onlyStillLeft: true`, which the web sends, anybody who is no longer active, in no class and without a planned start is refused under the row lock (`USER_NO_LONGER_LEFT`), so a list that is minutes old ends nobody who has since been given a class, and two people ending it with a day each write one of them. Nothing is sent to the guardians, whose accounts are not touched.
+- **The elevregister.** The sync makes a pupil active again only where it ended the pupil itself. One ended here is a conflict row (*avslutad i Rastra*) in the sync's list while the register keeps them, which is not a change and does not hold the automatic apply.
+
+### 93.2 Order
+
+The API first, then the web and nothing else: the web of the release before does not send `leftOn` or `onlyStillLeft` and does not read the lists.
+
+### 93.3 Rollback
+
+Revert the code of the merge. A `leftOn` already written stays on the person's deactivation period.
+
+### 93.4 Tests
+
+`src/users/left-school.spec.ts`, the `bulkUpdateStudents` and `leftSchool` groups of `users.service.spec.ts`, `web/components/people/left-school.test.tsx` and the activation steps in `admin/years/page.test.tsx`. On a real database, both run by the adapter probe: `scripts/test/probe-de-som-gar-ut.ts` (gu1–gu3, a real activation) and the sync's night after more pupils are ended than its brake (`ss-o` in `scripts/test/probe-ss12000-sync.ts`).
 
 ## 94. A lov takes what lay on the days it newly closes
 
