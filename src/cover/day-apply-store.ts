@@ -1,13 +1,13 @@
-import { randomUUID } from 'node:crypto';
 import { NotFoundException } from '@nestjs/common';
-import { Prisma, type PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '@prisma/client';
 import { recordRead } from '../access-log/access-log';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { LESSON_FOR_ACTION_SELECT, type LessonForAction } from '../calendar/calendar-lessons.service';
 import { readSiteMap, type SiteMap } from '../common/site-travel';
 import { batchedQualificationSource } from '../staffing/staffing-enforcement';
 import { asDay, isoWeekOf, readPersonDays, type DayRead } from './cover-context';
-import { decisionsOn, mergeRemoved, type DecisionRow, type writeDecision } from './cover-decisions';
+import { decisionsOn, type writeDecision } from './cover-decisions';
+import { decisionBook } from './decision-book';
 import { holdsTime, type PersonDay, type PersonLesson } from './cover-rules';
 import type { CoverStore, OpenQuestion, PairAbsence } from './cover-store';
 import { rememberLessonTeachers } from '../publication/held-passes';
@@ -50,13 +50,6 @@ export interface DayStoreInput {
 type AbsenceRow = { id: string; userId: string; startsAt: Date; endsAt: Date };
 type LessonState = LessonForAction;
 
-interface DecisionState extends DecisionRow {
-  decidedByUserId?: string | null;
-  schoolId: string;
-  /** 'NEW': inserted by the flush; 'WRITTEN': every column set again; 'RETARGETED': the vikarie alone. */
-  write?: 'NEW' | 'WRITTEN' | 'RETARGETED';
-}
-
 const HOLDING = ['SCHEDULED', 'COMPLETED'] as const;
 
 export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Promise<DayStore> {
@@ -83,8 +76,9 @@ export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Prom
       (row) => [row.id, row],
     ),
   );
-  const decisions: DecisionState[] = (await decisionsOn(tx, lessonIds)).map((row) => ({ ...row, schoolId }));
-  const decidedBefore = new Set(decisions.map((row) => `${row.absenceId}:${row.calendarLessonId}`));
+  const decided = await decisionsOn(tx, lessonIds);
+  const book = decisionBook(schoolId, decided);
+  const decidedBefore = new Set(decided.map((row) => `${row.absenceId}:${row.calendarLessonId}`));
 
   const spans = [...lessons.values()];
   const from = new Date(Math.min(...spans.map((lesson) => lesson.startsAt.getTime())));
@@ -92,7 +86,7 @@ export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Prom
   const everyone = new Set<string>([
     ...substituteIds,
     ...spans.flatMap((lesson) => lesson.teachers.map((t) => t.teacherId)),
-    ...decisions.flatMap((row) => (row.substituteId ? [row.substituteId] : [])),
+    ...decided.flatMap((row) => (row.substituteId ? [row.substituteId] : [])),
     ...[...absencesById.values()].map((absence) => absence.userId),
   ]);
   const active: AbsenceRow[] =
@@ -174,15 +168,6 @@ export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Prom
   const otherDays = new Map<string, Promise<DayRead>>();
   let sites: Promise<SiteMap> | undefined;
   const read: string[] = [];
-  // Each decision's time later than the one before it ON THE SAME LESSON, as one write after another gave them: Ångra takes a lesson's newest first, and only a lesson's own
-  // decisions are compared. One counter for the whole day put the 200th decision of an apply 199 ms ahead of the clock; one per lesson keeps it a millisecond or two (g614 L-5).
-  const lastOn = new Map<string, number>();
-  const stamp = (lessonId: string): Date => {
-    const at = Math.max(Date.now(), (lastOn.get(lessonId) ?? 0) + 1);
-    lastOn.set(lessonId, at);
-    return new Date(at);
-  };
-
   const lessonOf = (id: string): LessonState => {
     const lesson = lessons.get(id);
     if (!lesson) throw new NotFoundException({ message: 'Lesson not found.', code: LESSON_NOT_FOUND });
@@ -240,21 +225,13 @@ export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Prom
     return { ...day, lessons: lessonsNow, absences: [], weekTeachingDates: weekDates };
   };
 
-  const copy = (row: DecisionState): DecisionRow => ({ ...row, removedTeachers: [...row.removedTeachers] });
-
   const store: CoverStore = {
     absence: async (absenceId) => absencesById.get(absenceId) ?? null,
     lesson: async (id) => {
       const lesson = lessonOf(id);
       return { ...lesson, teachers: lesson.teachers.map((t) => ({ ...t })) };
     },
-    decisionsOn: async (ids) => {
-      const wanted = new Set(ids);
-      return decisions
-        .filter((row) => wanted.has(row.calendarLessonId))
-        .sort((a, b) => a.decidedAt.getTime() - b.decidedAt.getTime() || (a.id < b.id ? -1 : 1))
-        .map(copy);
-    },
+    decisionsOn: async (ids) => book.on(ids),
     absentAmong: async (userIds, span) => new Set(userIds.length === 0 ? [] : overlapping(userIds, span).map((row) => row.userId)),
     openQuestions: async (absenceId, lessonId, substituteId) =>
       lines
@@ -327,38 +304,12 @@ export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Prom
       return { id: lesson.id, status: lesson.status, note: lesson.note };
     },
     writeDecision: async (args: Parameters<typeof writeDecision>[1]) => {
-      const removedTeachers = mergeRemoved(args.existing?.removedTeachers ?? [], args.removed);
-      const previousNote = args.decision === 'SUPERVISED_STUDY' ? (args.previousNote ?? null) : null;
-      let row = args.existing ? decisions.find((candidate) => candidate.id === args.existing!.id) : undefined;
-      if (args.existing) {
-        if (!row) throw new Error('A day apply writes the decisions it has read.');
-        Object.assign(row, { decision: args.decision, removedTeachers, substituteId: args.substituteId, previousNote, decidedByUserId: args.decidedByUserId, decidedAt: stamp(args.lessonId) });
-        if (row.write !== 'NEW') row.write = 'WRITTEN';
-      } else {
-        row = {
-          id: randomUUID(),
-          schoolId: args.schoolId,
-          absenceId: args.absenceId,
-          calendarLessonId: args.lessonId,
-          absentTeacherId: args.absentTeacherId,
-          removedTeachers,
-          decision: args.decision,
-          substituteId: args.substituteId,
-          previousNote,
-          decidedByUserId: args.decidedByUserId,
-          decidedAt: stamp(args.lessonId),
-          write: 'NEW',
-        };
-        decisions.push(row);
-      }
-      closeOn(row.absenceId, row.calendarLessonId);
+      const pair = book.write(args);
+      closeOn(pair.absenceId, pair.calendarLessonId);
     },
     retargetDecision: async (decisionId, substituteId) => {
-      const row = decisions.find((candidate) => candidate.id === decisionId);
-      if (!row) throw new Error('A day apply writes the decisions it has read.');
-      row.substituteId = substituteId;
-      row.write ??= 'RETARGETED';
-      closeOn(row.absenceId, row.calendarLessonId);
+      const pair = book.retarget(decisionId, substituteId);
+      closeOn(pair.absenceId, pair.calendarLessonId);
     },
   };
 
@@ -392,56 +343,8 @@ export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Prom
           data: on.map((row) => ({ schoolId: row.schoolId, calendarLessonId: row.lessonId, teacherId: row.teacherId, role: row.role })),
         });
       }
-      const ordered = [...decisions].sort((a, b) => (a.calendarLessonId + a.absenceId < b.calendarLessonId + b.absenceId ? -1 : 1));
-      const made = ordered.filter((row) => row.write === 'NEW');
-      if (made.length > 0) {
-        await tx.teacherAbsenceCover.createMany({
-          data: made.map((row) => ({
-            id: row.id,
-            schoolId: row.schoolId,
-            absenceId: row.absenceId,
-            calendarLessonId: row.calendarLessonId,
-            absentTeacherId: row.absentTeacherId,
-            decision: row.decision,
-            removedTeachers: row.removedTeachers as unknown as Prisma.InputJsonValue,
-            substituteId: row.substituteId,
-            previousNote: row.previousNote,
-            decidedByUserId: row.decidedByUserId ?? null,
-            decidedAt: row.decidedAt,
-          })),
-        });
-      }
-      const written = ordered.filter((row) => row.write === 'WRITTEN');
-      if (written.length > 0) {
-        const count = await tx.$executeRaw`
-          UPDATE "TeacherAbsenceCovers" AS c
-             SET "decision" = v."decision"::"CoverDecisionKind", "removedTeachers" = v."removed"::jsonb, "substituteId" = v."substituteId",
-                 "previousNote" = v."previousNote", "decidedByUserId" = v."decidedByUserId", "decidedAt" = v."decidedAt"
-            FROM unnest(
-                   ${written.map((row) => row.id)}::uuid[], ${written.map((row) => row.decision)}::text[],
-                   ${written.map((row) => JSON.stringify(row.removedTeachers))}::text[], ${written.map((row) => row.substituteId)}::uuid[],
-                   ${written.map((row) => row.previousNote)}::text[], ${written.map((row) => row.decidedByUserId ?? null)}::uuid[],
-                   ${written.map((row) => row.decidedAt.toISOString())}::timestamptz[]
-                 ) AS v("id", "decision", "removed", "substituteId", "previousNote", "decidedByUserId", "decidedAt")
-           WHERE c."id" = v."id"`;
-        if (count !== written.length) throw gone();
-      }
-      const retargeted = ordered.filter((row) => row.write === 'RETARGETED');
-      if (retargeted.length > 0) {
-        const count = await tx.$executeRaw`
-          UPDATE "TeacherAbsenceCovers" AS c SET "substituteId" = v."substituteId"
-            FROM unnest(${retargeted.map((row) => row.id)}::uuid[], ${retargeted.map((row) => row.substituteId)}::uuid[]) AS v("id", "substituteId")
-           WHERE c."id" = v."id"`;
-        if (count !== retargeted.length) throw gone();
-      }
+      await book.flush(tx);
       if (read.length > 0) await recordRead(tx, 'EMPLOYMENT', read, user.channel);
     },
   };
 }
-
-/** What Prisma's `update` says of a row that is not there any more (a decision removed under this apply, by its absence). */
-const gone = () =>
-  new Prisma.PrismaClientKnownRequestError('An operation failed because it depends on one or more records that were required but not found.', {
-    code: 'P2025',
-    clientVersion: Prisma.prismaVersion.client,
-  });

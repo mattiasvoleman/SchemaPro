@@ -168,6 +168,13 @@ export const LESSON_FOR_ACTION_SELECT = {
   movesFrom: { select: { studentId: true } },
 } as const;
 
+/** What a cancellation changes of a lesson. */
+export interface LessonCancellation {
+  status: 'CANCELLED';
+  note: string | null;
+  cancelCause: NonNullable<CancelLessonDto['cause']> | 'MANUAL';
+}
+
 /** What the notice to a lesson's class, its guardians and its teachers says of the lesson. */
 type NoticedLesson = Pick<LessonForAction, 'schoolId' | 'startsAt' | 'subject'>;
 
@@ -364,27 +371,21 @@ export class CalendarLessonsService {
     tx: PrismaClient,
     lesson: LessonForAction,
     dto: CancelLessonDto,
-    /** `remembered`: the caller has kept the lessons' teachers for all of its passes at once (the board's bulk). */
-    options: { remembered?: boolean } = {},
+    /** `remembered`: the caller has kept the lessons' teachers for all of its passes at once (the board's bulk). `write`: the lesson's change is kept and written by the caller. */
+    options: { remembered?: boolean; write?: (id: string, data: LessonCancellation) => Promise<LessonActionResult> } = {},
   ): Promise<LessonActionResult> {
     if (lesson.status !== 'SCHEDULED') {
       throw new BadRequestException({ message: 'Only scheduled lessons can be cancelled.', code: CALENDAR_LESSON_NOT_SCHEDULED });
     }
     // It stops following its lesson: what the lesson's teachers are now is kept, and released it follows from there (held-passes.ts).
     if (!options.remembered) await rememberLessonTeachers(tx, [lesson.id]);
-    return tx.calendarLesson.update({
-      where: { id: lesson.id },
-      // The cause is the category the timplan counts lost minutes by; the
-      // reason stays free text in the note, which pupils read. No cause
-      // sent is the school's own decision (MANUAL), as every cancel was
-      // before the absence page started saying TEACHER_UNAVAILABLE.
-      data: {
-        status: 'CANCELLED',
-        note: dto.reason ?? lesson.note,
-        cancelCause: dto.cause ?? 'MANUAL',
-      },
-      select: { id: true, status: true, note: true },
-    });
+    // The cause is the category the timplan counts lost minutes by; the
+    // reason stays free text in the note, which pupils read. No cause
+    // sent is the school's own decision (MANUAL), as every cancel was
+    // before the absence page started saying TEACHER_UNAVAILABLE.
+    const data: LessonCancellation = { status: 'CANCELLED', note: dto.reason ?? lesson.note, cancelCause: dto.cause ?? 'MANUAL' };
+    if (options.write) return options.write(lesson.id, data);
+    return tx.calendarLesson.update({ where: { id: lesson.id }, data, select: { id: true, status: true, note: true } });
   }
 
   async reinstate(id: string, user: AuthenticatedUser): Promise<LessonActionResult> {
