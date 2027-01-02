@@ -25,6 +25,9 @@
         - link "Närvaro":
           - /url: /sv/teacher/attendance
       - listitem:
+        - link "Min mentorsklass":
+          - /url: /sv/teacher/mentorsklass
+      - listitem:
         - link "Min tjänst":
           - /url: /sv/teacher/tjanst
       - listitem:
