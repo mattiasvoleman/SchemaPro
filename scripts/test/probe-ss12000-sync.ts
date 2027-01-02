@@ -23,8 +23,11 @@
  * planner's and never the register's, the next night holds them for changed
  * and ended by hand, and the history carries the planned day (ss-l and ss-m,
  * 20270508090000). A massflytt from a day is planned for all or for none,
- * counts those in the class already, and is made by the job (ss-n). In a
- * school of its own (slug <marker>-ss12000), swept whole before and after.
+ * counts those in the class already, and is made by the job (ss-n). Pupils
+ * ended with their last day at school (D5), more of them than the night's
+ * brake, stay ended through the next night, which still applies the rest
+ * (ss-o). In a school of its own (slug <marker>-ss12000), swept whole before
+ * and after.
  *
  * Imported by prisma-adapter-probe.ts, which hands in its `check`.
  */
@@ -39,7 +42,7 @@ import type { PrismaService } from '../../src/database/prisma.service';
 import { clearTokenCache, type ClientOptions } from '../../src/integration/ss12000-sync/client';
 import { Ss12000SourceService } from '../../src/integration/ss12000-sync/ss12000-source.service';
 import { Ss12000Outbound, Ss12000Secrets } from '../../src/integration/ss12000-sync/ss12000-sync.providers';
-import { Ss12000SyncService } from '../../src/integration/ss12000-sync/ss12000-sync.service';
+import { AUTO_BRAKE, Ss12000SyncService } from '../../src/integration/ss12000-sync/ss12000-sync.service';
 import { LeaveService } from '../../src/family/leave.service';
 import { PupilChangesJob } from '../../src/pupil-changes/pupil-changes.job';
 import { PupilChangesService } from '../../src/pupil-changes/pupil-changes.service';
@@ -850,6 +853,48 @@ export async function ss12000SyncChecks(owner: Client, api: PrismaService, marke
       const homes = await all<{ id: string; c: string | null }>(`SELECT id, "studentGroupId" AS c FROM "Users" WHERE id = ANY($1::uuid[])`, [[plain, replacing, there]]);
       assert.deepEqual(new Map(homes.map((row) => [row.id, row.c])), new Map([[plain, b], [replacing, b], [there, b]]));
       assert.deepEqual(await waitingNow(), [`${there} 7C 9`], 'the move of the pupil who was there already did not stay');
+    });
+
+    await check('(ss-o) pupils ended with their last day at school stay ended through the next night, and more of them than its brake hold nothing back', async () => {
+      const users = new UsersService(api, {} as SupabaseAdminService, notifications);
+      const source = await one<{ id: string }>(`SELECT id FROM "Ss12000Sources" WHERE "schoolId" = $1`, [school.id]);
+      const leavers = Array.from({ length: AUTO_BRAKE.floor + 7 }, (_, i) => `bbbbbbbb-5500-4000-8000-0000000001${String(i).padStart(2, '0')}`);
+      const staying = 'bbbbbbbb-5500-4000-8000-000000000199';
+      const listed = (id: string, first: string) =>
+        s1Pupil(id, first, 'Provelev', `${id.slice(-3)}.d5@ekskolan.example`, ORG, { modified: new Date().toISOString() });
+      provider.world.persons.push(...leavers.map((id, i) => listed(id, `Slutar${i}`)), listed(staying, 'Stannar'));
+      let run = await manualRun('FULL');
+      await sync.apply(admin, run.id, { basisHash: run.basisHash });
+      const ids: string[] = [];
+      for (const id of leavers) ids.push((await userByExt(id)).id);
+
+      // Added to Rastra a while ago, and ended with a last day since then, as the step after an activation does it.
+      await owner.query(`UPDATE "Users" SET "createdAt" = now() - interval '60 days' WHERE id = ANY($1::uuid[])`, [ids]);
+      const leftOn = (await one<{ d: string }>(`SELECT ((now() AT TIME ZONE 'Europe/Stockholm')::date - 14)::text AS d`)).d;
+      const ended = await users.bulkUpdateStudents({ ids, changes: { isActive: false, leftOn }, dryRun: false }, admin);
+      assert.deepEqual([ended.applied, ended.done.length, ended.refused], [true, ids.length, []]);
+      const periods = await all<{ d: string }>(
+        `SELECT DISTINCT (("startsAt" AT TIME ZONE 'Europe/Stockholm')::date - 1)::text AS d FROM "UserDeactivations" WHERE "userId" = ANY($1::uuid[]) AND "endsAt" IS NULL`,
+        [ids],
+      );
+      assert.deepEqual(periods, [{ d: leftOn }], 'the periods do not end the last day at school');
+
+      // The register keeps listing them, and renames a pupil who stays.
+      provider.world.persons[provider.world.persons.length - 1] = listed(staying, 'Kvar');
+      await sources.patchSchedule(admin, { scheduleEnabled: true, scheduleAutoApply: true });
+      assert.ok(await sync.startScheduledRun(source.id, school.id, true), 'the scheduled run did not start');
+      run = await latestRun();
+      assert.equal(run.autoApplied, true, `the night applied nothing (${run.status} ${run.statusCode ?? ''})`);
+      assert.equal((await userByExt(staying)).firstName, 'Kvar', 'the rename beside the ended pupils was not applied');
+
+      const rows = await all<{ k: string; id: string }>(
+        `SELECT entity::text || ':' || op::text || ':' || coalesce("conflictCode", '') AS k, "localId" AS id FROM "Ss12000SyncChanges" WHERE "runId" = $1 AND "localId" = ANY($2::uuid[])`,
+        [run.id, ids],
+      );
+      assert.deepEqual([...new Set(rows.map((row) => row.k))], ['PERSON:CONFLICT:PERSON_DEACTIVATED_LOCALLY'], 'the night proposed something else for an ended pupil');
+      assert.equal(rows.length, ids.length);
+      const active = await one<{ n: number }>(`SELECT count(*)::int AS n FROM "Users" WHERE id = ANY($1::uuid[]) AND "isActive"`, [ids]);
+      assert.equal(active.n, 0, 'the night made an ended pupil active again');
     });
 
     await check('(ss-h) no credential in any row but the sealed one, and none in a log line', async () => {

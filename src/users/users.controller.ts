@@ -9,6 +9,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
@@ -88,6 +89,21 @@ export class UsersController {
   @Get('invitation-channel')
   invitationChannel(): InvitationChannelView {
     return this.channel.read();
+  }
+
+  /** The pupils who left school and are still active, by läsår (ids), or of one läsår; recorded in the läslogg. */
+  @Get('students/left-school')
+  leftSchool(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('academicYearId', new ParseUUIDPipe({ optional: true })) academicYearId?: string,
+  ) {
+    return this.users.leftSchool(user, academicYearId);
+  }
+
+  /** The same as counts, which name nobody. */
+  @Get('students/left-school/counts')
+  leftSchoolCounts(@CurrentUser() user: AuthenticatedUser) {
+    return this.users.leftSchoolCounts(user);
   }
 
   /**
