@@ -2,7 +2,7 @@ import { createPrismaMock, createTxMock, testUser, type PrismaMock, type TxMock 
 import { recordedReads } from '../../test/utils/recorded-reads';
 import { Role } from '../auth/enums/role.enum';
 import type { PrismaService } from '../database/prisma.service';
-import { FAMILY_READ_LIMIT, FamilyReadsService } from './family-reads.service';
+import { ABSENCE_REPORTS_DAY_LIMIT, FAMILY_READ_LIMIT, FamilyReadsService } from './family-reads.service';
 
 const GUARDIAN_ID = '44444444-4444-4444-8444-444444444444';
 const CHILD_A = '55555555-5555-4555-8555-555555555555';
@@ -129,7 +129,7 @@ describe('FamilyReadsService', () => {
         },
         {
           id: 'r2', studentId: CHILD_B, reportedById: OTHER_GUARDIAN, date: '2026-10-13', startTime: null, endTime: null,
-          type: 'SICK', note: null, createdAt: '2026-10-13T05:00:00.000Z', removable: false,
+          type: 'SICK', note: null, createdAt: '2026-10-13T05:00:00.000Z', removable: false, byOther: true,
         },
       ]);
       const [query] = tx.absenceReport.findMany.mock.calls[0] as [{ where: unknown; take: number; orderBy: unknown }];
@@ -144,6 +144,92 @@ describe('FamilyReadsService', () => {
       const [query] = tx.absenceReport.findMany.mock.calls[0] as [{ where: unknown }];
       expect(query.where).toEqual({ date: new Date('2026-10-14T00:00:00.000Z'), studentId: CHILD_A });
       expect(recordedReads(tx)).toEqual([]);
+    });
+  });
+
+  describe('absenceReports, the school’s list of a day', () => {
+    const MENTOR = '58585858-5858-4585-8585-585858585858';
+    const admin = () => testUser({ schoolId: SCHOOL_ID, channel: 'WEB' });
+    const report = (id: string, studentId: string, reportedById: string | null, grantedLeave = false) => ({
+      id, schoolId: SCHOOL_ID, studentId, reportedById, date: new Date('2026-10-14T00:00:00.000Z'),
+      startTime: null, endTime: null, type: 'SICK', note: null, createdAt: new Date('2026-10-14T05:00:00.000Z'), grantedLeave,
+    });
+    const person = (id: string, role: string, firstName: string, studentGroup: object | null = null) => ({ id, role, firstName, lastName: 'Ek', studentGroup });
+
+    beforeEach(() => {
+      tx.user.findMany.mockResolvedValue([
+        person(CHILD_A, 'STUDENT', 'Alva', { name: '7B', academicYear: null }),
+        person(CHILD_B, 'STUDENT', 'Bo'),
+        person(GUARDIAN_ID, 'GUARDIAN', 'Gun'),
+        person(ADMIN_ID, 'SCHOOL_ADMIN', 'Eva'),
+        person(MENTOR, 'TEACHER', 'Mo'),
+      ]);
+      tx.personProtection.findMany.mockResolvedValue([{ userId: CHILD_B }]);
+    });
+
+    it('takes a day’s list whole, and any other read as before', async () => {
+      await service.absenceReports({ date: '2026-10-14' }, admin());
+      await service.absenceReports({}, admin());
+      await service.absenceReports({ date: '2026-10-14' }, guardian());
+      expect(tx.absenceReport.findMany.mock.calls.map(([query]) => (query as { take: number }).take)).toEqual([ABSENCE_REPORTS_DAY_LIMIT, FAMILY_READ_LIMIT, FAMILY_READ_LIMIT]);
+    });
+
+    it('says whom each report is about and who made it, a name of the school’s own staff alone', async () => {
+      tx.absenceReport.findMany.mockResolvedValue([
+        report('guardian', CHILD_A, GUARDIAN_ID),
+        report('office', CHILD_B, ADMIN_ID),
+        report('mentor', CHILD_A, MENTOR),
+        report('own', CHILD_A, CHILD_A),
+        report('leave', CHILD_A, ADMIN_ID, true),
+        report('nobody', CHILD_A, null),
+      ]);
+      const rows = await service.absenceReports({ date: '2026-10-14' }, admin());
+      expect(rows.map((row) => [row.id, row.reporter])).toEqual([
+        ['guardian', { kind: 'GUARDIAN', name: null }],
+        ['office', { kind: 'SCHOOL', name: 'Eva Ek' }],
+        ['mentor', { kind: 'SCHOOL', name: 'Mo Ek' }],
+        ['own', { kind: 'PUPIL', name: null }],
+        ['leave', { kind: 'LEAVE', name: null }],
+        ['nobody', { kind: 'UNKNOWN', name: null }],
+      ]);
+      expect(rows[0]!.pupil).toEqual({ firstName: 'Alva', lastName: 'Ek', className: '7B', protectedIdentity: false });
+      expect(rows[1]!.pupil).toEqual({ firstName: 'Bo', lastName: 'Ek', className: null, protectedIdentity: true });
+      expect(rows.some((row) => 'byOther' in row)).toBe(false);
+    });
+
+    it('reads the people once and logs the list in one statement, however long it is', async () => {
+      tx.absenceReport.findMany.mockResolvedValue(Array.from({ length: 300 }, (_, index) => report(`r${index}`, index % 2 === 0 ? CHILD_A : CHILD_B, GUARDIAN_ID)));
+      await service.absenceReports({ date: '2026-10-14' }, admin());
+      expect(tx.user.findMany).toHaveBeenCalledTimes(1);
+      expect((tx.user.findMany.mock.calls[0]![0] as { where: unknown }).where).toEqual({ id: { in: [CHILD_A, GUARDIAN_ID, CHILD_B] } });
+      expect(tx.personProtection.findMany).toHaveBeenCalledTimes(1);
+      expect(recordedReads(tx).map((read) => read.kind)).toEqual(['ABSENCE_REPORTS']);
+    });
+
+    it('says nothing of pupils or reporters to a family', async () => {
+      tx.absenceReport.findMany.mockResolvedValue([report('guardian', CHILD_A, GUARDIAN_ID), report('leave', CHILD_A, ADMIN_ID, true), report('office', CHILD_A, ADMIN_ID)]);
+      const rows = await service.absenceReports({}, guardian());
+      expect(rows.map((row) => [row.id, row.byOther, row.pupil, row.reporter])).toEqual([
+        ['guardian', undefined, undefined, undefined],
+        // A granted leave says so by itself.
+        ['leave', undefined, undefined, undefined],
+        ['office', true, undefined, undefined],
+      ]);
+      expect(tx.user.findMany).not.toHaveBeenCalled();
+      expect(tx.personProtection.findMany).not.toHaveBeenCalled();
+    });
+
+    it('says nothing of pupils or reporters to a pupil, takes their day as before, and says of a report with no reporter that it is not their own', async () => {
+      tx.$queryRaw.mockResolvedValue([{ ofAge: false }]);
+      tx.absenceReport.findMany.mockResolvedValue([report('office', CHILD_A, ADMIN_ID), report('nobody', CHILD_A, null), report('own', CHILD_A, CHILD_A)]);
+      const rows = await service.absenceReports({ date: '2026-10-14' }, testUser({ schoolId: SCHOOL_ID, role: Role.STUDENT, userId: CHILD_A }));
+      expect(rows.map((row) => [row.id, row.byOther, row.pupil, row.reporter])).toEqual([
+        ['office', true, undefined, undefined],
+        ['nobody', true, undefined, undefined],
+        ['own', undefined, undefined, undefined],
+      ]);
+      expect((tx.absenceReport.findMany.mock.calls[0]![0] as { take: number }).take).toBe(FAMILY_READ_LIMIT);
+      expect(tx.user.findMany).not.toHaveBeenCalled();
     });
   });
 

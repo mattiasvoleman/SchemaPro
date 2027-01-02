@@ -163,6 +163,8 @@ export const ADMIN_NAV: NavGroup[] = [
       // overview first, the single lesson after. The timetable's icon.
       { labelKey: "schoolDay", href: "/admin/school-day", icon: CalendarDays },
       { labelKey: "dayPlanner", href: "/admin/lessons", icon: CalendarClock },
+      // The pupils the school knows are away today, and the box a call is written in: asked beside the day it is about.
+      { labelKey: "absenceReports", href: "/admin/absence-reports", icon: ClipboardCheck },
       { labelKey: "teacherAbsence", href: "/admin/teacher-absence", icon: UserX },
       // Beside the absence register whose lessons it covers. The day
       // planner's clock icon: a page about the same dated lessons.

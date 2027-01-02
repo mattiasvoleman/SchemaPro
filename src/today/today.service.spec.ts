@@ -34,6 +34,7 @@ beforeEach(() => {
 
   tx.$queryRaw.mockImplementation(answerRaw);
   tx.leaveRequest.findMany.mockResolvedValue([{ id: 'l1' }, { id: 'l2' }, { id: 'l3' }]);
+  tx.absenceReport.groupBy = jest.fn().mockResolvedValue([{ studentId: 'p1' }, { studentId: 'p2' }]);
   tx.roomBooking.count = jest.fn().mockResolvedValue(4);
   tx.resourceBooking.count = jest.fn().mockResolvedValue(1);
   tx.user.groupBy = jest.fn().mockResolvedValue([
@@ -49,6 +50,7 @@ describe('GET /api/v1/today', () => {
       date: '2026-10-16',
       cover: COVER,
       attendance: 2,
+      absences: 2,
       leave: { admin: 2, mentor: 1, consent: 0 },
       bookings: { rooms: 4, resources: 1 },
       invitations: { staff: 6, guardians: 230, students: 0 },
@@ -59,6 +61,8 @@ describe('GET /api/v1/today', () => {
     expect(asked.map((statement) => statement.values)).toEqual([['2026-10-16']]);
     expect(tx.leaveRequest.findMany).toHaveBeenCalledWith({ where: { schoolId: SCHOOL, status: 'PENDING' }, select: { id: true } });
     expect(tx.roomBooking.count).toHaveBeenCalledWith({ where: { schoolId: SCHOOL, status: 'PENDING' } });
+    // Pupils with a report for the school's date, each once however many reports name them.
+    expect(tx.absenceReport.groupBy).toHaveBeenCalledWith({ by: ['studentId'], where: { schoolId: SCHOOL, date: new Date('2026-10-16T00:00:00.000Z') } });
     // A day of an external series is not decided on the bookings page.
     expect(tx.resourceBooking.count).toHaveBeenCalledWith({ where: { schoolId: SCHOOL, status: 'PENDING', externalBookingId: null } });
     // The people the people page offers to invite.
@@ -103,6 +107,7 @@ describe('GET /api/v1/today', () => {
 
   it.each([
     ['cover', () => cover.openCounts.mockRejectedValue(Object.assign(new Error('a value from the statement'), { code: 'P2010' }))],
+    ['absences', () => tx.absenceReport.groupBy!.mockRejectedValue(Object.assign(new Error('a value from the statement'), { code: 'P2010' }))],
     ['leave', () => tx.leaveRequest.findMany.mockRejectedValue(Object.assign(new Error('a value from the statement'), { code: 'P2010' }))],
     ['bookings', () => tx.roomBooking.count!.mockRejectedValue(Object.assign(new Error('a value from the statement'), { code: 'P2010' }))],
     ['invitations', () => tx.user.groupBy!.mockRejectedValue(Object.assign(new Error('a value from the statement'), { code: 'P2010' }))],
@@ -121,7 +126,7 @@ describe('GET /api/v1/today', () => {
     const view = await service.overview(testUser());
 
     expect(view[part]).toBeNull();
-    for (const other of (['cover', 'attendance', 'leave', 'bookings', 'invitations'] as const).filter((name) => name !== part)) expect(view[other]).not.toBeNull();
+    for (const other of (['cover', 'attendance', 'absences', 'leave', 'bookings', 'invitations'] as const).filter((name) => name !== part)) expect(view[other]).not.toBeNull();
     expect(warn.mock.calls).toEqual([[`A part of today could not be read [part=${part}, error=P2010]`]]);
     warn.mockRestore();
   });

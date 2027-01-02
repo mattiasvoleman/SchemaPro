@@ -192,6 +192,8 @@ export interface AbsenceReportRow {
    * older than the field (mayWithdraw).
    */
   readonly removable?: boolean;
+  /** The report is not in the reader's own name and is no granted leave. Never who made it. */
+  readonly byOther?: boolean;
 }
 
 /** GUARDIAN_DECLINED (Ledighetspolicy): a guardian did not consent, and the request ended there. WITHDRAWN (K6): the person who filed it took it back. */

@@ -160,6 +160,7 @@ export const PAGE_GATES: Readonly<Record<string, PageGate>> = {
   // the exams and the planner are one page; the planner is off until the school turns it on.
   "/admin/activities/exams": "DRIFT",
   "/admin/leave": "DRIFT",
+  "/admin/absence-reports": "DRIFT",
   "/admin/room-bookings": "DRIFT",
   // Externa bokningar: registering and cancelling a series are Drift's, as the lokalbokningar its days stand among; the läsare reads.
   "/admin/external-bookings": "DRIFT",

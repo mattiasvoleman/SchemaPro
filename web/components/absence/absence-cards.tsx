@@ -18,6 +18,7 @@ import { SectionCard } from "@/components/ui/section-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { absenceSpan } from "@/lib/absence-span";
 import { ApiError } from "@/lib/api";
 import { apiErrorText } from "@/lib/api-error-text";
 import { useAbsenceReportActions, useAbsenceReports } from "@/lib/guardian-queries";
@@ -321,13 +322,12 @@ export function AbsenceCards({
                     {name !== null ? <p className="font-medium">{name}</p> : null}
                     <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
                       <span className="tabular-nums">
-                        {day}
-                        {report.startTime
-                          ? ` · ${report.startTime.slice(0, 5)}–${report.endTime?.slice(0, 5) ?? ""}`
-                          : ` · ${t("fullDay")}`}
+                        {day} · {absenceSpan(report, { fullDay: () => t("fullDay"), until: (time) => t("timeUntil", { time }), onwards: (time) => t("timeFrom", { time }) })}
                       </span>
                       <Badge variant="secondary">{t(`type${report.type}`)}</Badge>
                     </div>
+                    {/* Why there is no button to take it back; who made it is not said. */}
+                    {report.byOther && !report.removable ? <p className="text-muted-foreground">{t("reportedByOther")}</p> : null}
                   </div>
                   {/* The gateway says (removable): its reporter, from the
                       school's today on, wherever the browser is. */}

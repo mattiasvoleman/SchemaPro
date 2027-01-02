@@ -104,6 +104,10 @@ const CLASSIFIED: Record<string, { basis: Basis; why: string }> = {
     basis: 'CURRENT',
     why: 'Kvittens: the pupils a request can be about, every active pupil of the school or a mentor’s mentees today, with their home class as it is; no lesson’s roster',
   },
+  'src/family/family-reads.service.ts': {
+    basis: 'CURRENT',
+    why: 'the school’s list of a day’s absence reports: the home class shown beside each pupil it is about, as the pupil is placed now; nobody is left out or counted by it',
+  },
   'src/family/leave.service.ts': {
     basis: 'CURRENT',
     why: 'the class name shown beside a pupil in the leave inboxes, as the pupil is placed now; who decides is the class history’s (app.leave_mentors), not this',

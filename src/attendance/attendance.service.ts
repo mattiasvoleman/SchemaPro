@@ -779,7 +779,7 @@ function toDateString(date: Date): string {
 }
 
 /** The pupils whose report covers the lesson; a report without both times is the whole day. */
-function coveredBy(
+export function coveredBy(
   reports: readonly ReportedAbsence[],
   lesson: LessonClock,
 ): Set<string> {

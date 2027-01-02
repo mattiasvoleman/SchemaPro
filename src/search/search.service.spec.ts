@@ -16,11 +16,56 @@ function setup(found: { groups?: unknown[]; rooms?: unknown[]; people?: unknown[
   tx['room']!['findMany']!.mockResolvedValue(found.rooms ?? []);
   // The names' query first, then the addresses': the second finds nobody more unless a test says so.
   tx['user']!['findMany']!.mockResolvedValue([]).mockResolvedValueOnce(found.people ?? []);
+  tx['personProtection']!['findMany']!.mockResolvedValue([]);
   const service = new SearchService(createPrismaMock(tx) as unknown as PrismaService);
   return { tx, service };
 }
 
 describe('Sök', () => {
+  it('says of each hit with a protected identity that it has one, asked of the hits alone', async () => {
+    const { tx, service } = setup({ people: [person('p-1'), person('p-2')] });
+    tx['personProtection']!['findMany']!.mockResolvedValue([{ userId: 'p-2' }]);
+
+    const view = await service.search('alma', testUser());
+
+    expect(view.people.map((hit) => [hit.id, hit.protectedIdentity])).toEqual([['p-1', undefined], ['p-2', true]]);
+    expect(tx['personProtection']!['findMany']).toHaveBeenCalledWith({ where: { schoolId: testUser().schoolId, userId: { in: ['p-1', 'p-2'] } }, select: { userId: true } });
+  });
+
+  it('with only PUPILS answers twenty active pupils and asks for no class or room, whoever else has the name', async () => {
+    // Twenty-five adults of one surname sorted before the pupil of it: the database answers by what is asked for, so the mock does too.
+    const register = [
+      ...Array.from({ length: 25 }, (_, n) => person(`g-${String(n).padStart(2, '0')}`, { role: 'GUARDIAN', firstName: 'Anna', lastName: 'Testsson', studentGroupId: null, studentGroup: null })),
+      person('left', { lastName: 'Testsson', isActive: false }),
+      person('zelda', { firstName: 'Zelda', lastName: 'Testsson' }),
+    ];
+    const answering = () => {
+      const { tx, service } = setup({ groups: [place(1)], rooms: [place(2)] });
+      tx['user']!['findMany']!.mockReset().mockImplementation(async ({ where, take }: { where: { role?: string; isActive?: boolean; id: { notIn: string[] } }; take: number }) =>
+        register
+          .filter((row) => (where.role === undefined || row.role === where.role) && (where.isActive === undefined || row.isActive === where.isActive) && !where.id.notIn.includes(row.id))
+          .slice(0, take),
+      );
+      return { tx, service };
+    };
+
+    const all = answering();
+    const everything = await all.service.search('testsson', testUser());
+    expect(everything.people.map((hit) => hit.id)).not.toContain('zelda');
+    expect(everything.more).toBe(true);
+
+    const { tx, service } = answering();
+    const view = await service.search('testsson', testUser(), 'PUPILS');
+
+    expect(view).toEqual({ groups: [], rooms: [], people: [expect.objectContaining({ id: 'zelda', role: 'STUDENT', className: '7A' })], more: false });
+    expect(tx['studentGroup']!['findMany']).not.toHaveBeenCalled();
+    expect(tx['room']!['findMany']).not.toHaveBeenCalled();
+    expect(tx['user']!['findMany']!.mock.calls[0]![0].take).toBe(SEARCH_LIMIT + 1);
+    // The three rounds, each for active pupils alone, and the läslogg names them alone.
+    expect(tx['user']!['findMany']!.mock.calls.map((call) => [call[0].where.role, call[0].where.isActive])).toEqual(Array(3).fill(['STUDENT', true]));
+    expect(recordedReads(tx)).toEqual([{ kind: 'PEOPLE', channel: null, ids: ['zelda'] }]);
+  });
+
   it('matches every word somewhere: a person by name, address or class, a class and a room by name, in the school and the active year', async () => {
     const { tx, service } = setup({ people: [person('p-1')] });
 
