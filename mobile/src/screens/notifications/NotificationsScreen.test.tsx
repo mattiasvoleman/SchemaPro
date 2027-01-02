@@ -297,4 +297,34 @@ describe('NotificationsScreen', () => {
     tree = await render();
     expect(tree.root.findAll((n) => n.props.accessibilityHint === t('schedule.openHint'))).toHaveLength(0);
   });
+
+  it.each([
+    ['the substitute’s own week', { cover: true, groupName: '7A', roomName: 'B204' }, 'Du har 5 nya vikariepass vecka 42, det första tis 13 okt 08:00.'],
+    ['a week’s lessons with a substitute', {}, '5 lektioner har vikarie vecka 42, den första tis 13 okt 08:00.'],
+  ])('tells %s as one row that opens that week for a teacher, and is plain text for a guardian', async (_what, extra, words) => {
+    const gathered = row('n-week', 'LESSON_SUBSTITUTE', { subjectName: 'Matematik', startsAt: '2026-10-13T08:00:00.000Z', lessonCount: 5, week: 42, lessons: [{}, {}], ...extra });
+    mockRole = 'TEACHER';
+    read([gathered]);
+    const teacher = await render();
+    const button = pressableAt(teacher, words)!;
+    expect(button).not.toBeNull();
+    expect(button.props.accessibilityRole).toBe('button');
+    expect(button.props.accessibilityHint).toBe(t('schedule.openHint'));
+    await act(async () => {
+      button.props.onPress();
+    });
+    expect(mockPush).toHaveBeenLastCalledWith('/(app)/schedule?notice=n-week');
+    await act(async () => teacher.unmount());
+
+    mockRole = 'GUARDIAN';
+    tree = await render();
+    expect(pressableAt(tree, words)).toBeNull();
+  });
+
+  it('leaves the row of one lesson with a substitute plain text for a teacher', async () => {
+    mockRole = 'TEACHER';
+    read([row('n-one', 'LESSON_SUBSTITUTE', { subjectName: 'Matematik', startsAt: '2026-10-13T08:00:00.000Z' })]);
+    tree = await render();
+    expect(pressableAt(tree, 'Matematik (tis 13 okt 08:00) har en vikarie.')).toBeNull();
+  });
 });

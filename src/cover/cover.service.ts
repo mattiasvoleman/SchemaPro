@@ -140,6 +140,11 @@ export interface CoverEffects {
   takenOff: string[];
   /** The notices above were written in the transaction of the decision (`tellWithin`): nothing is left for `afterCommit` but the pass notices and the boards. */
   told?: boolean;
+  /**
+   * A press that puts a vikarie on many lessons (Fördela dagen, Fördela veckan, Vikarie till markerade): each person is told once for a week's lessons, not once for each
+   * (G5c, common/notice-weeks.ts). Withdrawals, cancellations and the rest stay one for each lesson.
+   */
+  byWeek?: boolean;
 }
 
 /**
@@ -151,7 +156,7 @@ export interface CoverEffects {
  *    NOTICE_LOCK_WAIT for a person's row, is taken back and made after the commit instead;
  *  - more (a long absence taken back, ended or changed can decide more than a bulk's 200), a decision that has used most of its transaction, and what was taken back are written after the
  *    commit in pieces of NOTICE_PIECE_LESSONS lessons, each a transaction of its own that is tried NOTICE_TRIES times, with ids of the notice, the person and the piece
- *    (NotificationsService `idempotencyKey`), so that a piece tried again, also one whose answer was lost, tells nobody twice;
+ *    (NotificationsService `idempotencyKey`), so that a piece tried again, also one whose answer was lost, tells nobody twice. A press told by week (`byWeek`, G5c) is one piece whatever its size;
  *  - a piece that is not written in the end is said in the answer (`unnotified`, the lessons) and not only in the log, and the log says how many and never which.
  *  - the teacher apps hear of a lesson from the broadcast, which a piece makes in its own transaction: the lessons of a piece that was not written (or not tried, the time being out) are broadcast after the
  *    pieces, in a transaction of their own, so that a lesson whose notices were lost is not also lost to the apps.
@@ -290,9 +295,13 @@ export function lessonsOf(effects: CoverEffects): string[] {
   return [...new Set([...effects.lessonIds, ...effects.classNotices.map((notice) => notice.lessonId), ...effects.notices.map((notice) => notice.lessonId)])];
 }
 
-/** The effects cut in pieces of NOTICE_PIECE_LESSONS lessons: each lesson's notices go with it, and the questions that were closed go with the first piece. */
+/**
+ * The effects cut in pieces of NOTICE_PIECE_LESSONS lessons: each lesson's notices go with it, and the questions that were closed go with the first piece. A press whose notices are
+ * told by week (`byWeek`) is one piece, or a person with lessons in two pieces would be told twice.
+ */
 export function piecesOf(effects: CoverEffects): CoverEffects[] {
   const lessons = lessonsOf(effects);
+  if (effects.byWeek) return lessons.length > 0 || (effects.closedRequests?.length ?? 0) > 0 || (effects.passNotices?.length ?? 0) > 0 ? [{ ...effects, lessonIds: lessons }] : [];
   const pieces: CoverEffects[] = [];
   for (let at = 0; at === 0 || at < lessons.length; at += NOTICE_PIECE_LESSONS) {
     const mine = new Set(lessons.slice(at, at + NOTICE_PIECE_LESSONS));
@@ -1140,9 +1149,9 @@ export class CoverService {
       const arriving = notices.filter((notice): notice is ArrivalNotice => notice.kind === 'ARRIVING');
       const lessonNotices =
         arriving.length > 0 || classNotices.length > 0
-          ? await this.calendarLessons.boardNotices(tx, { arriving, classes: classNotices, timezone, idempotencyKey: key, actorId: user.userId })
+          ? await this.calendarLessons.boardNotices(tx, { arriving, classes: classNotices, timezone, idempotencyKey: key, actorId: user.userId, byWeek: effects.byWeek })
           : { arriving: [], classes: [] };
-      await sendNotices(sink, tx, schoolId, timezone, notices.filter((notice): notice is PendingNotice => notice.kind !== 'ARRIVING'), key);
+      await sendNotices(sink, tx, schoolId, timezone, notices.filter((notice): notice is PendingNotice => notice.kind !== 'ARRIVING'), key, effects.byWeek);
       gathered.push(...lessonNotices.arriving);
       await sendPassNotices(sink, tx, schoolId, timezone, passNotices, key);
       gathered.push(...lessonNotices.classes);

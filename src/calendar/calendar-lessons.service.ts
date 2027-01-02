@@ -46,7 +46,7 @@ import type { AssignStore } from './assign-store';
 import { scopeOf } from './lesson-roster';
 import { movedFromAfter, type StandingLesson } from './moved-from';
 import { sharedRoomTakes } from './shared-room-day';
-import { lessonEmail, type LessonNoticeType } from './lesson-notices';
+import { lessonEmail, substituteWeeks, type LessonNoticeType } from './lesson-notices';
 import { followReleasedPasses, rememberLessonTeachers } from '../publication/held-passes';
 import type {
   AssignSubstituteDto,
@@ -1239,6 +1239,8 @@ export class CalendarLessonsService {
       idempotencyKey: string;
       /** Users.id of whoever decided, who is not told of their own decision. */
       actorId?: string;
+      /** A press that puts a vikarie on many lessons (G5c): who would be told of two or more lessons of a week is told of them in one notice (`substituteWeeks`). */
+      byWeek?: boolean;
     },
   ): Promise<{ arriving: NoticeInput[]; classes: NoticeInput[] }> {
     const arriving = args.arriving.filter((notice) => notice.userId !== args.actorId);
@@ -1279,18 +1281,30 @@ export class CalendarLessonsService {
       return recipients.length === 0 ? [] : [{ notice, recipients }];
     });
     const named = await this.notifications.childrenToName(tx, [...new Set(told.flatMap((entry) => entry.recipients))]);
-    return {
-      arriving: ofArrivals,
-      classes: told.map(({ notice, recipients }) =>
-        audienceNotice(lessonOf(notice.lessonId), {
-          type: notice.type,
-          recipients,
-          children: childrenAmong(named, recipients),
+    const weeks = args.byWeek
+      ? substituteWeeks({
+          told: told.filter((entry) => entry.notice.type === 'LESSON_SUBSTITUTE').map((entry) => ({ lesson: lessonOf(entry.notice.lessonId), recipients: entry.recipients })),
+          named,
           timezone: args.timezone,
-          idempotencyKey: `${args.idempotencyKey}:${notice.lessonId}:${notice.type}`,
-        }),
-      ),
-    };
+          idempotencyKey: args.idempotencyKey,
+        })
+      : { notices: [], taken: new Set<string>() };
+    // Each lesson's own notice, to those who are not told of it with their week.
+    const ofLessons = told.flatMap(({ notice, recipients }) => {
+      const own = notice.type === 'LESSON_SUBSTITUTE' ? recipients.filter((id) => !weeks.taken.has(`${id}:${notice.lessonId}`)) : recipients;
+      return own.length === 0
+        ? []
+        : [
+            audienceNotice(lessonOf(notice.lessonId), {
+              type: notice.type,
+              recipients: own,
+              children: childrenAmong(named, recipients),
+              timezone: args.timezone,
+              idempotencyKey: `${args.idempotencyKey}:${notice.lessonId}:${notice.type}`,
+            }),
+          ];
+    });
+    return { arriving: ofArrivals, classes: [...ofLessons, ...weeks.notices] };
   }
 
   /**

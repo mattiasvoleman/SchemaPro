@@ -503,6 +503,8 @@ export const en: Messages = {
       lessonPupilMoved: 'A pupil changes lesson ({when}): {to} instead of {from}.',
       lessonPupilMovedUndone: 'The change of lesson ({when}) is undone: {from} stands.',
       lessonSubstitute: '{subject} ({when}) has a substitute teacher.',
+      lessonSubstituteWeek: '{count} lessons have a substitute teacher in week {week}, the first on {when}.',
+      lessonSubstituteCoverWeek: 'You have {count} new cover lessons in week {week}, the first on {when}.',
       lessonSubstituteCover: 'You are covering: {subject} ({when}), {group}, {room}.',
       lessonCoverWithdrawn: 'The cover lesson is withdrawn: {subject} ({when}), {group}, {room}. You do not need to come.',
       supervisionCover: 'You have break duty: {area} ({when}–{end}).',

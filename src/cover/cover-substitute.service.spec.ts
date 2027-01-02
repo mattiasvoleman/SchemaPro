@@ -402,6 +402,7 @@ describe('CoverSubstituteService', () => {
       const dto = await body({ [L4]: ['COVER_TEACHER_BOOKED'] });
       tx.$executeRaw.mockClear();
       expect(await service.apply(dto, testUser())).toEqual({ applied: 4 });
+      expect(cover.tellWithin).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ byWeek: true }));
       expect(written().teachers.map((row) => row.calendarLessonId).sort()).toEqual([L1, L3, L4, L5].sort());
       expect(written().teachers.every((row) => row.teacherId === S)).toBe(true);
       expect(written().decisions.map((row) => row.substituteId)).toEqual([S, S, S, S]);

@@ -1310,6 +1310,17 @@ describe('CoverService', () => {
       expect(piecesOf(emptyEffects())).toEqual([]);
     });
 
+    it('keeps a press whose notices are told by week (G5c) in one piece, whatever its size, or a person would be told of one week twice', () => {
+      const pieces = piecesOf({ ...effectsOf(60), byWeek: true });
+      expect(pieces).toHaveLength(1);
+      expect(pieces[0]!.lessonIds).toHaveLength(60);
+      expect(pieces[0]!.byWeek).toBe(true);
+      expect(piecesOf({ ...emptyEffects(), byWeek: true })).toEqual([]);
+      // A lesson two absent teachers shared is decided twice and said once: `unnotified` is counted by the web.
+      const twice = { ...effectsOf(2), byWeek: true };
+      expect(piecesOf({ ...twice, lessonIds: [...twice.lessonIds, ...twice.lessonIds] })[0]!.lessonIds).toEqual(twice.lessonIds);
+    });
+
     it('writes the notices of as many lessons as one write decides in its own transaction, and of one more after the commit, in pieces of their own with the answer\'s report', async () => {
       world();
       const many = (count: number) => ({ ...effectsOf(count), notices: [], closedRequests: [] });

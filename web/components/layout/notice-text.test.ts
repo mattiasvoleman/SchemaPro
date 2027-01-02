@@ -345,3 +345,24 @@ describe("the notice that the schedule has changed", () => {
     expect(noticeHref(weekly, role)).toBeUndefined();
   });
 });
+
+describe("the notice of a week's substitute lessons told as one (G5c)", () => {
+  const week = { subjectName: "Matematik", startsAt: "2027-01-11T07:00:00.000Z", groupName: "7A", roomName: "B204", lessonCount: 5, week: 2, lessons: [{}, {}] };
+  const when = new Date(week.startsAt).toLocaleString();
+
+  it("says how many, which week and the first, to the class and to the vikarie", () => {
+    expect(say("sv", row("LESSON_SUBSTITUTE", week))).toBe(`5 lektioner har vikarie vecka 2, den första ${when}.`);
+    expect(say("en", row("LESSON_SUBSTITUTE", week))).toBe(`5 lessons have a substitute teacher in week 2, the first on ${when}.`);
+    expect(say("sv", row("LESSON_SUBSTITUTE", { ...week, cover: true }))).toBe(`Du har 5 nya vikariepass vecka 2, det första ${when}.`);
+    expect(say("en", row("LESSON_SUBSTITUTE", { ...week, cover: true }))).toBe(`You have 5 new cover lessons in week 2, the first on ${when}.`);
+  });
+
+  it("leads one who teaches to that week, and nobody else anywhere", () => {
+    expect(noticeHref(row("LESSON_SUBSTITUTE", week), "TEACHER")).toBe("/teacher?week=2027-01-11");
+    expect(noticeHref(row("LESSON_SUBSTITUTE", { ...week, cover: true }), "SCHOOL_ADMIN", true)).toBe("/teacher?week=2027-01-11");
+    expect(noticeHref(row("LESSON_SUBSTITUTE", week), "GUARDIAN")).toBeUndefined();
+    expect(noticeHref(row("LESSON_SUBSTITUTE", week), "SCHOOL_ADMIN", false)).toBeUndefined();
+    // One lesson is said and led as before.
+    expect(noticeHref(row("LESSON_SUBSTITUTE", { subjectName: "Matematik", startsAt: week.startsAt }), "TEACHER")).toBeUndefined();
+  });
+});
