@@ -2124,8 +2124,12 @@ async function main(): Promise<void> {
 
     await check('(fd-j) Fördela veckan ger utan räkningen framåt samma rader som Fördela dagen en dag i taget, och med den går varje rad att skriva', async () => {
       const seen = { worlds: 0, rows: 0, unassigned: 0, carried: 0, away: 0, kept: 0, keptFromBefore: 0, moved: 0 };
-      for (let seed = SEED; seed < SEED + Math.max(8, Math.ceil(WORLDS / 2)); seed += 1) await sameAsByDay(seed, seen);
-      console.log(`     ${seen.worlds} veckor, ${seen.rows} rader, ${seen.unassigned} utan vikarie, ${seen.carried} rader som en tidigare dag avgjorde, ${seen.away} frånvarande som vikarie en annan dag, ${seen.kept} rader till någon med fler av gruppens lektioner, ${seen.keptFromBefore} av dem från en annan dag, ${seen.moved} rader som räkningen framåt gav någon annan`);
+      // The usual weeks, and then one more at a time until counting ahead has moved a row, fifty at the most. Most weeks move none, and which do is chance (the ids are
+      // random), so the usual weeks together move none in some runs. What else is asked is asked of the same weeks.
+      const usual = Math.max(8, Math.ceil(WORLDS / 2));
+      let weeks = 0;
+      while (weeks < usual || (seen.moved === 0 && weeks < 50)) await sameAsByDay(SEED + weeks++, seen);
+      console.log(`     ${weeks} veckor körda, ${seen.worlds} med rader, ${seen.rows} rader, ${seen.unassigned} utan vikarie, ${seen.carried} rader som en tidigare dag avgjorde, ${seen.away} frånvarande som vikarie en annan dag, ${seen.kept} rader till någon med fler av gruppens lektioner, ${seen.keptFromBefore} av dem från en annan dag, ${seen.moved} rader som räkningen framåt gav någon annan`);
       assert.ok(seen.moved > 0, 'counting ahead moved a row');
       assert.ok(seen.rows > 100, `${seen.rows} rows`);
       assert.ok(seen.carried > 0, 'no week where an earlier day decided anything: the comparison proved nothing of what is carried');
