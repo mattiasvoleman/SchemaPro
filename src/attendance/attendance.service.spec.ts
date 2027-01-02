@@ -1380,6 +1380,97 @@ describe('AttendanceService', () => {
     });
   });
 
+  describe('a pupil’s day for the school', () => {
+    const DAY = '2026-09-02';
+    const own = (id: string, from: string, to: string, over: Record<string, unknown> = {}) => ({
+      id,
+      date: new Date(`${DAY}T00:00:00.000Z`),
+      startsAt: new Date(`${DAY}T${from}:00.000Z`),
+      endsAt: new Date(`${DAY}T${to}:00.000Z`),
+      status: 'SCHEDULED',
+      subjectId: 'subject',
+      studentGroupId: PRIMARY_GROUP,
+      subject: { name: id, color: null },
+      room: null,
+      extraGroups: [],
+      participants: [],
+      ...over,
+    });
+    const day = (tx: TxMock, lessons: unknown[], marks: unknown[] = [], reports: unknown[] = [], missing: string[] = []) => {
+      tx['user']!['findFirst']!.mockResolvedValue({ id: STUDENT_A, studentGroupId: PRIMARY_GROUP });
+      tx['studentEnrollment']!['findMany']!.mockResolvedValue([{ validFrom: new Date('2026-08-01T00:00:00.000Z'), validTo: null }]);
+      tx['calendarLesson']!['findMany']!.mockReset().mockResolvedValue([]).mockResolvedValueOnce(lessons);
+      tx['attendanceRecord']!['findMany']!.mockResolvedValue(marks);
+      tx['absenceReport']!['findMany']!.mockResolvedValue(reports);
+      tx['school']!['findUnique']!.mockResolvedValue({ timezone: 'Europe/Stockholm' });
+      tx.$queryRaw.mockResolvedValue(missing.map((lesson_id) => ({ lesson_id })));
+    };
+    const admin = () => testUser({ schoolId: SCHOOL_ID, role: Role.SCHOOL_ADMIN });
+
+    it('answers each lesson with its mark, whether a report covers it and whether its register is missing', async () => {
+      // 10:00–11:00 in Stockholm on the clock of the report: 08:00–09:00 UTC, which the first lesson meets and the second does not.
+      day(
+        tx,
+        [own('early', '08:00', '08:45'), own('late', '12:00', '12:45'), own('off', '08:00', '08:45', { status: 'CANCELLED' })],
+        [{ calendarLessonId: 'early', status: 'ABSENT', note: 'kom inte' }],
+        [{ studentId: STUDENT_A, startTime: wallClock('10:00'), endTime: wallClock('11:00') }],
+        ['late'],
+      );
+
+      const answer = await service.pupilDay(STUDENT_A, DAY, admin());
+
+      expect(answer.lessons.map((l) => [l.lessonId, l.status, l.note, l.covered, l.registerMissing, l.cancelled])).toEqual([
+        ['early', 'ABSENT', 'kom inte', true, false, false],
+        ['off', null, null, false, false, true],
+        ['late', null, null, false, true, false],
+      ]);
+      expect(answer.lessons[0]).toMatchObject({ subject: 'early', startsAt: `${DAY}T08:00:00.000Z`, endsAt: `${DAY}T08:45:00.000Z` });
+      expect(recordedReads(tx).map((read) => [read.kind, read.ids])).toEqual([
+        ['ATTENDANCE', [STUDENT_A]],
+        ['ABSENCE_REPORTS', [STUDENT_A]],
+      ]);
+      expect(tx['attendanceRecord']!['findMany']!.mock.calls[0]![0].where).toEqual({
+        studentId: STUDENT_A,
+        status: { not: 'UNKNOWN' },
+        calendarLesson: { schoolId: SCHOOL_ID, date: new Date(`${DAY}T00:00:00.000Z`) },
+      });
+    });
+
+    it('answers too a lesson the pupil has a mark on though it is theirs no longer', async () => {
+      day(tx, [own('mine', '09:00', '09:45')], [{ calendarLessonId: 'left', status: 'PRESENT', note: null }]);
+      // The first answer is the pupil's own lessons, the second those asked for by id.
+      tx['calendarLesson']!['findMany']!.mockReset()
+        .mockResolvedValueOnce([own('mine', '09:00', '09:45')])
+        .mockResolvedValueOnce([{ id: 'left', startsAt: new Date(`${DAY}T07:00:00.000Z`), endsAt: new Date(`${DAY}T07:45:00.000Z`), status: 'SCHEDULED', subject: { name: 'Slöjd' } }]);
+
+      const answer = await service.pupilDay(STUDENT_A, DAY, admin());
+
+      expect(answer.lessons.map((l) => [l.lessonId, l.subject, l.status])).toEqual([
+        ['left', 'Slöjd', 'PRESENT'],
+        ['mine', 'mine', null],
+      ]);
+      expect(tx['calendarLesson']!['findMany']!.mock.calls[1]![0].where).toEqual({ schoolId: SCHOOL_ID, id: { in: ['left'] } });
+    });
+
+    it('reads no report and records nothing where the pupil has no lesson that day', async () => {
+      day(tx, []);
+
+      await expect(service.pupilDay(STUDENT_A, DAY, admin())).resolves.toEqual({ lessons: [] });
+
+      expect(tx['absenceReport']!['findMany']).not.toHaveBeenCalled();
+      expect(recordedReads(tx)).toEqual([]);
+    });
+
+    it('says no pupil where the id is none of the school’s', async () => {
+      tx['user']!['findFirst']!.mockResolvedValue(null);
+
+      await expect(service.pupilDay(STUDENT_A, DAY, admin())).rejects.toThrow(NotFoundException);
+
+      expect(tx['user']!['findFirst']!.mock.calls[0]![0].where).toEqual({ id: STUDENT_A, schoolId: SCHOOL_ID, role: Role.STUDENT });
+      expect(tx['calendarLesson']!['findMany']).not.toHaveBeenCalled();
+    });
+  });
+
   describe('the lessons without a register', () => {
     it('answers the ids the database gives for the date, and records the teachers on those lessons: the page names them', async () => {
       tx.$queryRaw.mockResolvedValue([{ lesson_id: 'lesson-1' }, { lesson_id: 'lesson-2' }]);

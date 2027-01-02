@@ -41,6 +41,10 @@ type Basis = 'PROJECTED' | 'CURRENT' | 'SOURCE';
 /** Every file of src/ that reads a roster, and why on that basis. */
 const CLASSIFIED: Record<string, { basis: Basis; why: string }> = {
   'src/year-rollover/projected-rosters.ts': { basis: 'PROJECTED', why: 'the read helpers themselves' },
+  'src/attendance/attendance.service.ts': {
+    basis: 'CURRENT',
+    why: 'Elevens dag: one pupil’s own row as it is, asked onwards through childFacts and childLessonsAmong (family-schedule.service.ts) for the lessons of one day',
+  },
   'src/optimization/room-eligibility.ts': {
     basis: 'PROJECTED',
     why: 'loadRosters: generation, room proposals, the load report and attendanceSpan; memberships are read as they are, the activation does not touch them',

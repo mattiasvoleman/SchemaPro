@@ -6,7 +6,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, type AttendanceStatus } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { Role } from '../auth/enums/role.enum';
 import { parseDateString, zonedTimeToUtc } from '../common/utils/time';
@@ -19,6 +19,8 @@ import type { ReportAttendanceDto } from './dto/report-attendance.dto';
 import { readLessonsWithoutAttendance } from './missing-attendance';
 import { ATTENDANCE_NOT_ON_ROSTER, ATTENDANCE_NOT_YOUR_LESSON, LESSON_NOT_FOUND, NO_USER_ON_ACCOUNT, RANGE_TOO_LONG, REQUEST_NOT_VALID } from '../common/problems';
 import { requireSchoolId } from '../common/utils/request-context';
+import { schoolTimezone } from '../cover/cover-context';
+import { childFacts, childLessonsAmong, studentNotFound } from '../family/family-schedule.service';
 
 /**
  * A register save that waited its 5 s for a row another transaction holds:
@@ -43,6 +45,26 @@ export interface AttendanceReportResult {
 }
 
 /** The pupils of a lesson whose absence was reported before it. */
+/** One lesson of a pupil's day as the school reads it: what the register holds about the pupil, and whether a report covers it. */
+export interface PupilDayLesson {
+  lessonId: string;
+  subject: string;
+  startsAt: string;
+  endsAt: string;
+  cancelled: boolean;
+  /** The pupil's mark; null where none is saved. */
+  status: AttendanceStatus | null;
+  note: string | null;
+  /** An absence report about the pupil covers the lesson. */
+  covered: boolean;
+  /** The lesson has ended and no register of it is saved (app.lessons_without_attendance). */
+  registerMissing: boolean;
+}
+
+export interface PupilDayResult {
+  lessons: PupilDayLesson[];
+}
+
 export interface ReportedAbsencesResult {
   studentIds: string[];
 }
@@ -575,6 +597,64 @@ export class AttendanceService {
    * (Elevens lektion för dagen), and the reports leave it out as the absence
    * watch, the minutes and SS12000 do.
    */
+  /**
+   * One pupil's lessons of a day with their marks, for the school: the lessons the family's week shows (childLessonsAmong), and
+   * those they have a mark on though the lesson is theirs no longer.
+   */
+  async pupilDay(studentId: string, day: string, user: AuthenticatedUser): Promise<PupilDayResult> {
+    const date = parseDateString(day);
+    const schoolId = requireSchoolId(user);
+    return this.prisma.withRls(user, async (tx) => {
+      const pupil = await tx.user.findFirst({ where: { id: studentId, schoolId, role: Role.STUDENT }, select: { id: true, studentGroupId: true } });
+      if (!pupil) throw studentNotFound();
+      const { rows: own } = await childLessonsAmong(tx, schoolId, pupil.id, await childFacts(tx, pupil), day, day, { date });
+      const marks = await tx.attendanceRecord.findMany({
+        where: { studentId: pupil.id, status: { not: 'UNKNOWN' }, calendarLesson: { schoolId, date } },
+        select: { calendarLessonId: true, status: true, note: true },
+      });
+      const markOf = new Map(marks.map((mark) => [mark.calendarLessonId, mark]));
+      const ownIds = new Set(own.map((lesson) => lesson.id));
+      const left = [...markOf.keys()].filter((id) => !ownIds.has(id));
+      const others =
+        left.length === 0
+          ? []
+          : await tx.calendarLesson.findMany({
+              where: { schoolId, id: { in: left } },
+              select: { id: true, startsAt: true, endsAt: true, status: true, subject: { select: { name: true } } },
+            });
+      const rows = [...own, ...others].sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime() || (a.id < b.id ? -1 : 1));
+      if (rows.length === 0) return { lessons: [] };
+
+      const timezone = await schoolTimezone(tx, schoolId);
+      const reports = await tx.absenceReport.findMany({
+        where: { schoolId, studentId: pupil.id, date },
+        select: { studentId: true, startTime: true, endTime: true },
+      });
+      const missing = new Set((await readLessonsWithoutAttendance(tx, day)).map((row) => row.lesson_id));
+      await recordRead(tx, 'ATTENDANCE', [pupil.id], user.channel);
+      // That a report covers a lesson is the report's, without its note or type.
+      if (reports.length > 0) await recordRead(tx, 'ABSENCE_REPORTS', [pupil.id], user.channel);
+
+      return {
+        lessons: rows.map((lesson) => {
+          const cancelled = lesson.status === 'CANCELLED';
+          const mark = markOf.get(lesson.id);
+          return {
+            lessonId: lesson.id,
+            subject: lesson.subject.name,
+            startsAt: lesson.startsAt.toISOString(),
+            endsAt: lesson.endsAt.toISOString(),
+            cancelled,
+            status: mark?.status ?? null,
+            note: mark?.note ?? null,
+            covered: !cancelled && coveredBy(reports, { date, startsAt: lesson.startsAt, endsAt: lesson.endsAt, school: { timezone } }).has(pupil.id),
+            registerMissing: missing.has(lesson.id),
+          };
+        }),
+      };
+    });
+  }
+
   async groupRecords(
     groupId: string,
     fromDay: string,

@@ -431,3 +431,81 @@ describe('GET /api/v1/attendance/missing (e2e)', () => {
       .expect(400);
   });
 });
+
+describe('GET /api/v1/attendance/pupils/:studentId (e2e)', () => {
+  let harness: TestHarness;
+  const path = `/api/v1/attendance/pupils/${STUDENT_A}`;
+
+  beforeAll(async () => {
+    harness = await createTestApp();
+  });
+
+  afterAll(async () => {
+    await harness.close();
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    harness.tx['user']!['findFirst']!.mockResolvedValue({ id: STUDENT_A, studentGroupId: PRIMARY_GROUP });
+    harness.tx['studentEnrollment']!['findMany']!.mockResolvedValue([{ validFrom: new Date('2026-08-01T00:00:00.000Z'), validTo: null }]);
+    harness.tx['calendarLesson']!['findMany']!.mockResolvedValue([
+      { ...LESSON, status: 'SCHEDULED', subjectId: 'subject', participants: [] },
+    ]);
+    harness.tx['attendanceRecord']!['findMany']!.mockResolvedValue([{ calendarLessonId: LESSON_ID, status: 'LATE', note: null }]);
+    harness.tx['school']!['findUnique']!.mockResolvedValue({ timezone: 'Europe/Stockholm' });
+  });
+
+  // The class of the controller lists TEACHER: only the handler's own @Roles keeps a teacher out.
+  it.each(['TEACHER', 'STUDENT', 'GUARDIAN'])('returns 403 to %s', async (role) => {
+    await request(harness.app.getHttpServer())
+      .get(`${path}?date=2026-09-02`)
+      .set('x-test-user', asUser({ role: role as never }))
+      .expect(403);
+  });
+
+  it.each(['', '?date=2026-02-30', '?date=i%20dag', '?date=2026-09-02&from=2026-09-01'])('refuses %s', async (query) => {
+    await request(harness.app.getHttpServer())
+      .get(`${path}${query}`)
+      .set('x-test-user', asUser({ role: 'SCHOOL_ADMIN' as never }))
+      .expect(400);
+  });
+
+  it('refuses an id that is none', async () => {
+    await request(harness.app.getHttpServer())
+      .get('/api/v1/attendance/pupils/someone?date=2026-09-02')
+      .set('x-test-user', asUser({ role: 'SCHOOL_ADMIN' as never }))
+      .expect(400);
+  });
+
+  it('answers an admin with the day’s lessons and what the register holds', async () => {
+    const response = await request(harness.app.getHttpServer())
+      .get(`${path}?date=2026-09-02`)
+      .set('x-test-user', asUser({ role: 'SCHOOL_ADMIN' as never }))
+      .expect(200);
+
+    expect(response.body).toEqual({
+      lessons: [
+        {
+          lessonId: LESSON_ID,
+          subject: 'Matematik',
+          startsAt: '2026-09-02T07:00:00.000Z',
+          endsAt: '2026-09-02T07:45:00.000Z',
+          cancelled: false,
+          status: 'LATE',
+          note: null,
+          covered: false,
+          registerMissing: false,
+        },
+      ],
+    });
+  });
+
+  it('returns 404 where the id is no pupil of the school', async () => {
+    harness.tx['user']!['findFirst']!.mockResolvedValue(null);
+
+    await request(harness.app.getHttpServer())
+      .get(`${path}?date=2026-09-02`)
+      .set('x-test-user', asUser({ role: 'SCHOOL_ADMIN' as never }))
+      .expect(404);
+  });
+});
