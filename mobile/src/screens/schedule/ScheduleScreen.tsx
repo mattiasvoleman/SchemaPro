@@ -114,10 +114,11 @@ async function groupNames(ids: readonly string[]): Promise<ReadonlyMap<string, s
 
 async function fetchSchedule(teacherId: string, { from, to }: { from: string; to: string }): Promise<ScheduleRow[]> {
 
+  // The room's key is named: a lesson reaches Rooms by more than one.
   const { data, error } = await getSupabase()
     .from('CalendarLessonTeachers')
     .select(
-      'role, lesson:CalendarLessons!inner(id, date, startsAt, endsAt, status, studentGroupId, movedFromDate, movedFromStartsAt, subject:Subjects(name), room:Rooms(name))',
+      'role, lesson:CalendarLessons!inner(id, date, startsAt, endsAt, status, studentGroupId, movedFromDate, movedFromStartsAt, subject:Subjects(name), room:Rooms!CalendarLessons_roomId_schoolId_fkey(name))',
     )
     .eq('teacherId', teacherId)
     .gte('lesson.date', from)
