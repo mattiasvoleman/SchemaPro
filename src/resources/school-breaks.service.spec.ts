@@ -318,7 +318,7 @@ describe('SchoolBreaksService', () => {
 
       await service.create(dto(), user);
 
-      expect(prisma.withRls).toHaveBeenCalledWith(user, expect.any(Function), { timeoutMs: 30_000 });
+      expect(prisma.withRls).toHaveBeenCalledWith(user, expect.any(Function), { timeoutMs: 60_000 });
       expect(tx.schoolBreak.create).toHaveBeenCalledWith({
         data: {
           schoolId: SCHOOL_ID,
@@ -1046,16 +1046,16 @@ describe('SchoolBreaksService', () => {
   });
 
   describe('remove', () => {
-    it('deletes by id and leaves the calendar alone', async () => {
+    it('takes the publication lock, deletes by id and takes no lesson', async () => {
       tx.schoolBreak.delete.mockResolvedValue(storedBreak());
 
-      await expect(service.remove(BREAK_ID, testUser())).resolves.toBeUndefined();
+      await expect(service.remove(BREAK_ID, testUser())).resolves.toMatchObject({ removedCalendarLessons: 0, restoredLessons: 0, notified: 0 });
 
       expect(tx.schoolBreak.delete).toHaveBeenCalledWith({
         where: { id: BREAK_ID },
       });
-      // Deleting the lov cannot bring back what it deleted, and inventing
-      // lessons to fill the gap is not this endpoint's business.
+      expect(queryRaw.mock.calls.filter((call) => LOCK.test(rawSql(call)))).toHaveLength(1);
+      // A lov removed takes nothing: what it opens is filled by school-break-opening.ts, never taken.
       expect(tx.calendarLesson.deleteMany).not.toHaveBeenCalled();
     });
 
@@ -1136,7 +1136,11 @@ describe('SchoolBreaksService', () => {
 
     beforeEach(() => {
       deliver = jest.fn();
-      service = new SchoolBreaksService(prisma as unknown as PrismaService, { deliver } as unknown as NotificationsService);
+      service = new SchoolBreaksService(prisma as unknown as PrismaService, {
+        deliver,
+        // The notice of the save (school-break-notices.ts): nobody is on these lessons' rosters.
+        recipientsPerLesson: jest.fn(async (_tx: unknown, scopes: readonly unknown[]) => scopes.map(() => [])),
+      } as unknown as NotificationsService);
       queryRaw.mockImplementation((...call: unknown[]) =>
         Promise.resolve(rawSql(call).includes(TELL) ? [] : LOCK.test(rawSql(call)) ? [{ mode: 'DIRECT' }] : lockingRead(YEARS, years, call)),
       );

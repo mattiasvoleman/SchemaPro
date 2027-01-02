@@ -113,6 +113,12 @@ export interface MaterialiseOptions {
    * lesson is written.
    */
   countOnly?: boolean;
+  /**
+   * Lay only these groups' days: their lessons, meals and rasts, and clear
+   * only their rasts. A lov taken back puts back what it closed and nothing of
+   * the classes whose days it did not open (school-break-opening.ts).
+   */
+  onlyGroups?: ReadonlySet<string>;
 }
 
 /**
@@ -249,7 +255,7 @@ export class CalendarService {
     const timezone = year.school.timezone;
     const { fromDate, toDate } = publishWindow({ startDate: year.startDate, endDate: year.endDate, timezone }, dto);
 
-    const masterLessons = options.templates ?? await tx.masterLesson.findMany({
+    const yearLessons = options.templates ?? await tx.masterLesson.findMany({
       // A parked lesson is not on the timetable, so it is not on the
       // calendar either. Its remembered slot is not a placement.
       where: { academicYearId: dto.academicYearId, isParked: false },
@@ -270,11 +276,13 @@ export class CalendarService {
         endTime: true,
       },
     });
-    if (masterLessons.length === 0) {
+    if (yearLessons.length === 0) {
       throw new BadRequestException(
         { message: 'No master timetable exists for this academic year. Generate a schedule first.', code: NO_MASTER_TIMETABLE },
       );
     }
+    const only = options.onlyGroups;
+    const masterLessons = only ? yearLessons.filter((lesson) => only.has(lesson.studentGroupId)) : yearLessons;
 
     // Group templates by ISO weekday for fast per-date lookup.
     const byWeekday = new Map<number, typeof masterLessons>();
@@ -434,7 +442,7 @@ export class CalendarService {
         // and has no year of its own, so a rast published to it would be a
         // second copy of a break its members already have through their
         // class — the same answer the meal's own persist gives.
-        if (group.kind === 'CLASS' && typeof group.gradeLevel === 'number') {
+        if (group.kind === 'CLASS' && typeof group.gradeLevel === 'number' && (!only || only.has(group.id))) {
           classIds.push(group.id);
         }
       }
@@ -485,7 +493,7 @@ export class CalendarService {
      * "Lunch". Both are read straight from the browser through PostgREST
      * with no server DTO to filter at.
      */
-    const sittings: MaterialiseSitting[] = options.countOnly ? [] : options.sittings ?? await tx.lunchSitting.findMany({
+    const yearSittings: MaterialiseSitting[] = options.countOnly ? [] : options.sittings ?? await tx.lunchSitting.findMany({
       where: { academicYearId: dto.academicYearId },
       select: {
         studentGroupId: true,
@@ -496,6 +504,7 @@ export class CalendarService {
         endDate: true,
       },
     });
+    const sittings = only ? yearSittings.filter((sitting) => only.has(sitting.studentGroupId)) : yearSittings;
     /*
      * By weekday, each with the weeks it holds read once. A class may have
      * several meals on one weekday (a different time in the autumn and in the
@@ -529,6 +538,7 @@ export class CalendarService {
         where: {
           studentGroup: { is: { academicYearId: dto.academicYearId } },
           date: { gte: parseUtcDate(fromDate), lte: parseUtcDate(toDate) },
+          ...(only ? { studentGroupId: { in: [...only] } } : {}),
         },
       });
     }

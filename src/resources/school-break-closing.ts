@@ -28,8 +28,10 @@ import { closureOf, readPassCalendar } from '../cover/supervision-cover-reads';
  *   * the classes' lunch and rast;
  *   * the rastvaktspass decided for an area that is closed by it.
  *
- * Who is told: a booked vikarie that the pass is off, a colleague whose
- * question is left with no lesson that it is not needed.
+ * Who is told here: a booked vikarie that the pass is off, a colleague whose
+ * question is left with no lesson that it is not needed. The families and the
+ * teachers of the lessons are told once for the whole save, closed and opened
+ * days together (school-break-notices.ts).
  *
  * WHAT MAKES THIS SAFE AGAINST A PUBLICATION. The writer holds the school's
  * publication lock EXCLUSIVELY from its first statement
@@ -42,14 +44,18 @@ import { closureOf, readPassCalendar } from '../cover/supervision-cover-reads';
 /** The days and årskurser a lov closes, as its row holds them. */
 export type ClosedDays = Pick<SchoolBreak, 'academicYearId' | 'startDate' | 'endDate' | 'minGradeLevel' | 'maxGradeLevel'>;
 
-/** A lesson a lov took that was not the week's own: added by hand, or moved there from another day. */
+/**
+ * A lesson a lov took that taking the lov back will not give again: added by
+ * hand or moved there from another day, or one that somebody had written in
+ * (a topic or homework in the lektionslogg).
+ */
 export interface RemovedLesson {
   /** The day and the start on the school's clock: YYYY-MM-DD and HH:MM. */
   date: string;
   startTime: string;
   subjectName: string;
   groupName: string;
-  kind: 'EXTRA' | 'MOVED';
+  kind: 'EXTRA' | 'MOVED' | 'LOG';
 }
 
 /**
@@ -70,6 +76,8 @@ export function closes(row: ClosedDays, date: Date, grade: number | null | undef
   if (row.minGradeLevel === null || row.maxGradeLevel === null) return true;
   return grade !== null && grade !== undefined && grade >= row.minGradeLevel && grade <= row.maxGradeLevel;
 }
+
+const rangesOf = (rows: readonly ClosedDays[]) => rows.map((row) => ({ date: { gte: row.startDate, lte: row.endDate } }));
 
 /** Closed by one of `rows` and by none of `before`. */
 const newly = (rows: readonly ClosedDays[], before: readonly ClosedDays[], date: Date, grade: number | null | undefined): boolean =>
@@ -123,8 +131,6 @@ function lessonsInsideAny(schoolId: string, rows: readonly ClosedDays[], now: Da
   return { schoolId, ...takeable(now), OR: [...bySpan.values()].map(({ grades, days }) => ({ ...grades, OR: days })) };
 }
 
-const rangesOf = (rows: readonly ClosedDays[]) => rows.map((row) => ({ date: { gte: row.startDate, lte: row.endDate } }));
-
 /** The lessons a write takes, or, in a dry run, would take: one reading for both. */
 export async function readTakenLessons(
   tx: PrismaClient,
@@ -143,9 +149,14 @@ export async function readTakenLessons(
         startsAt: true,
         addedAt: true,
         movedFromDate: true,
+        subjectId: true,
+        studentGroupId: true,
         subject: { select: { name: true } },
         studentGroup: { select: { name: true, gradeLevel: true } },
-        teachers: { where: { role: 'SUBSTITUTE' }, select: { teacherId: true } },
+        teachers: { select: { teacherId: true, role: true } },
+        extraGroups: { select: { studentGroupId: true } },
+        participants: { select: { studentId: true, moveId: true } },
+        lessonLogs: { select: { id: true }, take: 1 },
       },
     })) ?? [];
   // The whole filter again in memory: what another lov closed already is not this write's to take.
@@ -154,12 +165,48 @@ export async function readTakenLessons(
 
 export type TakenLesson = Awaited<ReturnType<typeof readTakenLessons>>[number];
 
-/** Of the lessons taken, those the week did not have: added by hand, or moved there from another day. On the school's clock. */
-export async function listExtraAndMoved(tx: PrismaClient, schoolId: string, lessons: readonly TakenLesson[]): Promise<RemovedLesson[]> {
-  const named = lessons.flatMap((lesson) => {
-    const moved = lesson.movedFromDate != null && lesson.movedFromDate.getTime() !== lesson.date.getTime();
-    return lesson.addedAt != null || moved ? [{ lesson, kind: lesson.addedAt != null ? ('EXTRA' as const) : ('MOVED' as const) }] : [];
-  });
+/** The lessons that stay on the days `rows` newly close, by why: begun, cancelled already, or with a register taken. Asked after the others are gone. */
+export interface KeptLessons {
+  begun: number;
+  cancelled: number;
+  registered: number;
+}
+
+export async function countKeptLessons(
+  tx: PrismaClient,
+  schoolId: string,
+  rows: readonly ClosedDays[],
+  before: readonly ClosedDays[],
+  now: Date,
+): Promise<KeptLessons> {
+  const kept: KeptLessons = { begun: 0, cancelled: 0, registered: 0 };
+  if (rows.length === 0) return kept;
+  const found =
+    (await tx.calendarLesson.findMany({
+      where: { schoolId, OR: rangesOf(rows) },
+      select: {
+        date: true,
+        startsAt: true,
+        status: true,
+        studentGroup: { select: { gradeLevel: true } },
+        attendanceRecords: { select: { id: true }, take: 1 },
+      },
+    })) ?? [];
+  for (const lesson of found) {
+    if (!newly(rows, before, lesson.date, lesson.studentGroup?.gradeLevel)) continue;
+    if (lesson.startsAt <= now) kept.begun++;
+    else if ((lesson.attendanceRecords?.length ?? 0) > 0) kept.registered++;
+    else if (lesson.status !== 'SCHEDULED') kept.cancelled++;
+  }
+  return kept;
+}
+
+/** Lessons by name on the school's clock, in the order of the calendar. */
+async function describeLessons(
+  tx: PrismaClient,
+  schoolId: string,
+  named: ReadonlyArray<{ lesson: TakenLesson; kind: RemovedLesson['kind'] }>,
+): Promise<RemovedLesson[]> {
   if (named.length === 0) return [];
   const timezone = await schoolTimezone(tx, schoolId);
   return named
@@ -171,6 +218,24 @@ export async function listExtraAndMoved(tx: PrismaClient, schoolId: string, less
       kind,
     }))
     .sort((a, b) => `${a.date} ${a.startTime}`.localeCompare(`${b.date} ${b.startTime}`) || a.groupName.localeCompare(b.groupName, 'sv'));
+}
+
+/** Of the lessons taken, those the week did not have: added by hand, or moved there from another day. */
+export async function listExtraAndMoved(tx: PrismaClient, schoolId: string, lessons: readonly TakenLesson[]): Promise<RemovedLesson[]> {
+  const named = lessons.flatMap((lesson) => {
+    const moved = lesson.movedFromDate != null && lesson.movedFromDate.getTime() !== lesson.date.getTime();
+    return lesson.addedAt != null || moved ? [{ lesson, kind: lesson.addedAt != null ? ('EXTRA' as const) : ('MOVED' as const) }] : [];
+  });
+  return describeLessons(tx, schoolId, named);
+}
+
+/** Of the lessons taken, those somebody had written in: the lektionslogg goes with the lesson (ON DELETE CASCADE). */
+export async function listLogged(tx: PrismaClient, schoolId: string, lessons: readonly TakenLesson[]): Promise<RemovedLesson[]> {
+  return describeLessons(
+    tx,
+    schoolId,
+    lessons.flatMap((lesson) => ((lesson.lessonLogs?.length ?? 0) > 0 ? [{ lesson, kind: 'LOG' as const }] : [])),
+  );
 }
 
 /** Ids by pieces: a läsår's calendar is more rows than one statement takes parameters. */
@@ -267,9 +332,17 @@ async function readTakenPasses(
  */
 export async function closeDays(
   tx: PrismaClient,
-  args: { schoolId: string; rows: readonly ClosedDays[]; before: readonly ClosedDays[]; notifications?: NoticeSink; now: Date },
+  args: {
+    schoolId: string;
+    rows: readonly ClosedDays[];
+    before: readonly ClosedDays[];
+    notifications?: NoticeSink;
+    now: Date;
+    /** Counted as the days are closed, for the answer. */
+    tally?: { questionsClosed: number };
+  },
 ): Promise<TakenLesson[]> {
-  const { schoolId, rows, before, notifications, now } = args;
+  const { schoolId, rows, before, notifications, now, tally } = args;
   if (rows.length === 0) return [];
   let zone: Promise<string> | undefined;
   const timezone = () => (zone ??= schoolTimezone(tx, schoolId));
@@ -278,10 +351,13 @@ export async function closeDays(
   const lessonIds = lessons.map((lesson) => lesson.id);
   const passes = await readTakenPasses(tx, schoolId, rows, before, timezone, now);
   const ended = await endQuestionsLeftEmpty(tx, lessonIds);
+  if (tally) tally.questionsClosed += ended.length;
 
   if (notifications) {
     const withdrawn = lessons.flatMap((lesson) =>
-      (lesson.teachers ?? []).map((teacher) => ({ kind: 'WITHDRAWN' as const, userId: teacher.teacherId, lessonId: lesson.id })),
+      (lesson.teachers ?? [])
+        .filter((teacher) => teacher.role === 'SUBSTITUTE')
+        .map((teacher) => ({ kind: 'WITHDRAWN' as const, userId: teacher.teacherId, lessonId: lesson.id })),
     );
     // A lov often takes a whole week of somebody's passes: one notice for the week, as for an Ångra.
     if (withdrawn.length > 0) await sendNotices(notifications, tx, schoolId, await timezone(), withdrawn, undefined, ['WITHDRAWN']);
