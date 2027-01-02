@@ -200,6 +200,7 @@ maybe("Huvudman: every GET a läsare reaches, as the huvudman's reader (a real d
       '/api/v1/guardian-links': `?studentId=${pupil}`,
       '/api/v1/guardian-links/siblings': `?studentId=${pupil}`,
       '/api/v1/attendance/summary': `?since=${from}`,
+      '/api/v1/attendance/pupils/:studentId': `?date=${from}`,
       '/api/v1/staffing/delivered': `?academicYearId=${year}&from=${from}&to=${to}`,
       '/api/v1/staffing/suggest-teachers': `?requirementId=${requirement}`,
       '/api/v1/timplan-stages/card': `?studentId=${pupil}`,

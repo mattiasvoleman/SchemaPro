@@ -214,7 +214,7 @@ function undoNewest(pass: Pass) {
     else if (plan.kept) pass.kept = asKept(plan.kept);
   } else {
     const staying = [...inputs.staying];
-    const plan = pass.rules === 'before' ? mainUndo(staying, decision, others, pass.lesson) : planUnkeptUndo({ ...inputs.unkept, now: pass.lesson, held: inputs.unkept.lastDecision && pass.held === true });
+    const plan = pass.rules === 'before' ? mainUndo(staying, decision, others, pass.lesson) : planUnkeptUndo({ ...inputs.unkept, gone: new Set(), now: pass.lesson, held: inputs.unkept.lastDecision && pass.held === true });
     const hadSubstitute = pass.rows.some((row) => row.role === 'SUBSTITUTE');
     if (reinstates) pass.cancelled = null;
     pass.rows = staying;

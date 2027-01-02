@@ -18,6 +18,13 @@ export class MissingAttendanceQueryDto {
   date!: string;
 }
 
+/** GET /api/v1/attendance/pupils/:studentId: the pupil's lessons of this day. */
+export class PupilDayQueryDto {
+  @Matches(DATE, { message: 'date must be YYYY-MM-DD.' })
+  @IsISO8601({ strict: true }, { message: 'date must be a date that exists.' })
+  date!: string;
+}
+
 /** GET /api/v1/attendance/summary: records made on or after this day (00:00 UTC). */
 export class AttendanceSummaryQueryDto {
   @Matches(DATE, { message: 'since must be YYYY-MM-DD.' })

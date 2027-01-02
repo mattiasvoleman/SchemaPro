@@ -41,6 +41,10 @@ type Basis = 'PROJECTED' | 'CURRENT' | 'SOURCE';
 /** Every file of src/ that reads a roster, and why on that basis. */
 const CLASSIFIED: Record<string, { basis: Basis; why: string }> = {
   'src/year-rollover/projected-rosters.ts': { basis: 'PROJECTED', why: 'the read helpers themselves' },
+  'src/attendance/attendance.service.ts': {
+    basis: 'CURRENT',
+    why: 'Elevens dag: one pupil’s own row as it is, asked onwards through childFacts and childLessonsAmong (family-schedule.service.ts) for the lessons of one day',
+  },
   'src/optimization/room-eligibility.ts': {
     basis: 'PROJECTED',
     why: 'loadRosters: generation, room proposals, the load report and attendanceSpan; memberships are read as they are, the activation does not touch them',
@@ -196,6 +200,8 @@ const ENROLLED: Record<string, string> = {
     'stage totals: the active year’s pupils (their open segments) and every year they sat in, window by window; no roster basis is asked',
   'src/family/family-schedule.service.ts':
     'one child’s segments over one week, and over the lessons behind the homework of Kommande: a lesson matched only through the home class is theirs on the days the history names that class',
+  'src/attendance/attendance.service.ts':
+    'Elevens dag: one pupil’s segments in the class they have now, to say the day that class began where the day asked about lies before it; no roster is read from them',
   'src/family/school-days.ts':
     'one pupil’s segments over one leave request: the årskurs of each day, so a lov or studiedag for that årskurs gets no absence (app.leave_school_days, its SQL twin, reads the same)',
   'src/integration/ss12000-v2/slice.ts':

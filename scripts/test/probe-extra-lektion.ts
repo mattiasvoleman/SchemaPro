@@ -18,6 +18,7 @@
 //   xl-m  den som trycker får inget besked, och apparna och vikarietavlan får veta efter tillägg och borttagning
 //   xl-n  en vårdnadshavare med två barn får veta vilket
 //   xl-o  raden på Dagsplaneringen säger också växlingstid och årskursregel om en extra lektion, som aldrig stått i det publicerade schemat
+//   xl-p  Ta bort håller också lektionen eleven kom från, i id-ordning, så att en skrivare som tar de två raderna inte ger dödläge
 //
 // Körs som de andra: DATABASE_URL (app_authenticated) och PROBE_OWNER_URL (ägaren). Skapar egna skolor (probe-extra-*) och tar bort dem.
 import { strict as assert } from 'node:assert';
@@ -458,6 +459,30 @@ async function scenarios(services: Services): Promise<void> {
     await owner.availabilityConstraint.create({ data: { schoolId: s.S, type: 'UNAVAILABLE', resourceType: 'GRADE_LEVEL', dayOfWeek: 2, startTime: clock('08:00'), endTime: clock('10:00'), minGradeLevel: 7, maxGradeLevel: 7 } });
     const said = await moves.standing(dateOf(2, 1), s.admin);
     assert.deepEqual(said.map((row) => [row.lessonId, row.stops.map((stop) => stop.kind).sort()]), [[added.id, ['CHANGEOVER', 'GRADE_RULE']]]);
+  });
+
+  await check('xl-p: Ta bort tar de två lektionerna i id-ordning, som Ångra och ett byte gör, så att de inte fastnar i varandra', async () => {
+    const s = await smallSchool(services, 'p');
+    // Fallet som skiljer är när den egna lektionen har lägre id än den extra: den egna med lägst id bland veckorna, och en extra med högre.
+    const own = await owner.calendarLesson.findFirstOrThrow({ where: { masterLessonId: s.masters[0]! }, orderBy: { id: 'asc' }, select: { id: true, date: true } });
+    const extra = () => s.add({ date: iso(own.date), startTime: '08:00', endTime: '09:00', studentGroupId: s.groups['7B']!, teacherId: s.id['C']! });
+    let added = await extra();
+    while (added.id < own.id) {
+      await extras.remove(added.id, s.admin);
+      added = await extra();
+    }
+    await services.pupilMoves.move(s.pupil.id, own.id, added.id, s.admin);
+    let removing!: Promise<string>;
+    await owner.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT 1 FROM "CalendarLessons" WHERE "id" = ${own.id}::uuid FOR NO KEY UPDATE`;
+        removing = extras.remove(added.id, s.admin).then(() => 'removed', (error: Error) => error.message);
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        await tx.$queryRaw`SELECT 1 FROM "CalendarLessons" WHERE "id" = ${added.id}::uuid FOR NO KEY UPDATE`;
+      },
+      { timeout: 20_000 },
+    );
+    assert.equal(await removing, 'removed');
   });
 }
 

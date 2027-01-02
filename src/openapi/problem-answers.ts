@@ -33,6 +33,7 @@ export const NOT_FOUND_ANSWERS: ReadonlySet<string> = new Set<string>([
   'AnalysisController_removeRate',
   'AnalysisController_updatePart',
   'AttendanceController_lessonRecords',
+  'AttendanceController_pupilDay',
   'AttendanceController_report',
   'AttendanceController_reportedAbsences',
   'AttendanceController_roster',
