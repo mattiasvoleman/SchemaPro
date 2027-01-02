@@ -137,6 +137,13 @@ export async function loadUndoStore(
       if (taught?.coTeacherId) candidates.add(taught.coTeacherId);
     }
   }
+  // Each day's own hours, from its first lesson to its last: the lessons may lie weeks apart, and what is taught between them is nobody's clash.
+  const hours = new Map<number, { from: Date; to: Date }>();
+  for (const row of rows) {
+    const day = row.date.getTime();
+    const of = hours.get(day);
+    hours.set(day, { from: of && of.from < row.startsAt ? of.from : row.startsAt, to: of && of.to > row.endsAt ? of.to : row.endsAt });
+  }
   const elsewhere =
     candidates.size === 0 || rows.length === 0
       ? []
@@ -145,8 +152,7 @@ export async function loadUndoStore(
             schoolId,
             id: { notIn: lessonIds },
             status: { in: [...HELD] },
-            startsAt: { lt: new Date(Math.max(...rows.map((row) => row.endsAt.getTime()))) },
-            endsAt: { gt: new Date(Math.min(...rows.map((row) => row.startsAt.getTime()))) },
+            OR: [...hours.values()].map(({ from, to }) => ({ startsAt: { lt: to }, endsAt: { gt: from } })),
             teachers: { some: { teacherId: { in: [...candidates] } } },
           },
           select: { id: true, startsAt: true, endsAt: true, teachers: { select: { teacherId: true } } },
@@ -174,6 +180,9 @@ export async function loadUndoStore(
   const kept: KeptChange[] = [];
   const off: Array<{ lessonId: string; teacherId: string }> = [];
   const on: Array<{ lessonId: string; teacherId: string; role: TeacherAssignmentRole }> = [];
+  /** Requests to colleagues: those read since the last vikarie was moved, and those a move has closed (the trigger on TeacherAbsenceCovers), none of it written yet. */
+  const asked = new Set<string>();
+  const closed = new Set<string>();
 
   const takeOff = (lessonId: string, teacherId: string): void => {
     const lesson = lessonOf(lessonId);
@@ -245,9 +254,16 @@ export async function loadUndoStore(
     keepTeachers: async (change) => {
       kept.push(change);
     },
-    // Read as they are: only a write on the same pair closes a question, and a pair is undone once.
-    openQuestions: service.openQuestions,
+    // Read before the writes: one that an earlier undo's move closes is not there for this one, as when each is written at once. A move closes the whole request, its
+    // other lessons too, and the undo reads every pair it is about to move before it moves any of them (closeUndo).
+    openQuestions: async (absenceId, lessonId, substituteId) => {
+      const open = (await service.openQuestions(absenceId, lessonId, substituteId)).filter((row) => !closed.has(row.request.id));
+      for (const row of open) asked.add(row.request.id);
+      return open;
+    },
     retarget: async (decisionIds, substituteId) => {
+      for (const id of asked) closed.add(id);
+      asked.clear();
       for (const id of decisionIds) book.retarget(id, substituteId);
     },
     removeDecision: async (id) => {

@@ -43,9 +43,12 @@
  *   (fd-p) Självstudier in bulk releasing passes: who comes back is not told that the cover is withdrawn, who leaves is, who is taken off is not put back; a stale press on a covered pass is refused;
  *   (fd-q) Ångra in bulk (G5e): random days decided row by row in every way, every third in Utkast, with registers, clashes and grundschema lessons that have changed since; the bulk answers,
  *          writes and tells as one Ångra at a time;
+ *   (fd-r) Ångra in bulk when rows of the press share teachers, in both orders: a lesson reinstated beside one whose teacher comes back, a vikarie taken off one and put back on another,
+ *          lessons that follow each other, a co-teacher who has become the lesson’s teacher (their row is taken off and put on again), one who has left the school since, and two
+ *          who are away, both asked by one question to colleagues about both their lessons, and rows on two days with another lesson for the teacher on the second;
  *   (fd-g) the real users.remove (its per-person lock first) and a real withdrawal against Ångra, Flera på en gång, the day's apply with a vikarie who is away part of the day, an
  *          assignment, a colleague's yes and a decision that puts in the co-teacher a withdrawal puts back, in both orders: no deadlock and no untranslated error (the reviews of #743;
- *          on #743's first head three of them were 40P01).
+ *          on #743's first head three of them were 40P01); and Ångra in bulk against a move of the lesson within its day and against a colleague's yes, in both orders.
  *
  * Its own databases (probe_fd_*), dropped after; the database given is only read from (as a template) and is left as it was.
  */
@@ -56,6 +59,8 @@ import { Client } from 'pg';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { CalendarLessonsService } from '../../src/calendar/calendar-lessons.service';
+import { DayMoveService } from '../../src/calendar/day-move.service';
+import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { createPgAdapter } from '../../src/database/pool-config';
 import { PrismaService } from '../../src/database/prisma.service';
 import { CoverService } from '../../src/cover/cover.service';
@@ -379,7 +384,7 @@ async function main(): Promise<void> {
   }
 
   /** A school with its day, its absences, stale decisions and open questions, in `database`. */
-  async function build(database: string, r: Rng, { lessonsPerClass, classCount }: { lessonsPerClass: [number, number]; classCount: number }) {
+  async function build(database: string, r: Rng, { lessonsPerClass, classCount, apart = false }: { lessonsPerClass: [number, number]; classCount: number; apart?: boolean }) {
     const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, database)) });
     try {
       const sql = (text: string) => owner.$executeRawUnsafe(text);
@@ -466,14 +471,14 @@ async function main(): Promise<void> {
         }
       }
 
-      // The day's lessons: each class a few hours; teachers mostly free then.
+      // The day's lessons: each class a few hours; teachers mostly free then (with `apart`, never in two at once).
       const busy = new Map<string, Set<number>>();
       const lessons: Array<{ id: string; teacherIds: string[]; hour: number; group: string }> = [];
       for (const group of classes) {
         for (const hour of r.some([8, 9, 10, 11, 12, 13, 14], r.int(...lessonsPerClass))) {
           const free = teachers.filter((t) => !busy.get(t)?.has(hour));
-          const lead = r.chance(0.95) && free.length > 0 ? r.pick(free) : r.pick(teachers);
-          const co = r.chance(0.18) ? r.pick(teachers.filter((t) => t !== lead)) : null;
+          const lead = (r.chance(0.95) || apart) && free.length > 0 ? r.pick(free) : r.pick(teachers);
+          const co = r.chance(0.18) ? r.pick((apart ? free : teachers).filter((t) => t !== lead)) : null;
           const extra = r.chance(0.12) ? r.pick(classes.filter((c) => c !== group)) : null;
           const lesson = await owner.calendarLesson.create({
             data: {
@@ -523,14 +528,17 @@ async function main(): Promise<void> {
         owner.calendarLesson.findMany({
           where: { schoolId: S, date: new Date(`${DAY}T00:00:00.000Z`) },
           select: { id: true, startsAt: true, endsAt: true, teachers: { select: { teacherId: true, role: true } } },
+          ...(apart ? { orderBy: [{ startsAt: 'asc' as const }, { studentGroup: { name: 'asc' as const } }] } : {}),
         });
       // Stale decisions: a vikarie put in who is then away, with their confirmation and now and then a second decision of theirs.
       // Each is dated before this run, as in production: the write stamps with the computer's clock, and Ångra is refused on a decision older than another on the lesson.
       for (const lesson of r.some((await rows()).filter((l) => l.teachers.some((t) => absences.has(t.teacherId))), r.int(0, 3))) {
         const absent = lesson.teachers.find((t) => absences.has(t.teacherId));
         if (!absent) continue;
-        const vikarie = r.pick(teachers.filter((t) => !lesson.teachers.some((x) => x.teacherId === t) && !absences.has(t)));
+        const hour = lesson.startsAt.getUTCHours() + 1;
+        const vikarie = r.pick(teachers.filter((t) => !lesson.teachers.some((x) => x.teacherId === t) && !absences.has(t) && !(apart && busy.get(t)?.has(hour))));
         if (!vikarie) continue;
+        busy.set(vikarie, (busy.get(vikarie) ?? new Set()).add(hour));
         await owner.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: lesson.id, teacherId: absent.teacherId } });
         await owner.calendarLessonTeacher.create({ data: { schoolId: S, calendarLessonId: lesson.id, teacherId: vikarie, role: 'SUBSTITUTE' } });
         await owner.teacherAbsenceCover.create({
@@ -1432,8 +1440,8 @@ async function main(): Promise<void> {
     });
   }
 
-  /** What has happened since the decisions: a register on some passes, another lesson for some who were taken off, another teacher for some grundschema lessons (in Utkast published or not). */
-  async function sinceDecided(database: string, world: World, r: Rng) {
+  /** What has happened since the decisions: a register on some passes, another lesson for some who were taken off (each with the chance `clashes`), another teacher for some grundschema lessons (in Utkast published or not). */
+  async function sinceDecided(database: string, world: World, r: Rng, clashes: number) {
     const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, database)) });
     try {
       const S = world.S;
@@ -1449,7 +1457,7 @@ async function main(): Promise<void> {
         // A pass decided before passes kept their teachers (publication/held-passes.ts): an Ångra that puts a vikarie back writes what it keeps before the teachers' rows.
         if (r.chance(0.25)) await owner.$executeRaw`UPDATE "CalendarLessons" SET "teachersWhenLeft" = NULL, "updatedAt" = now() WHERE "id" = ${lesson.id}::uuid`;
         const removed = (decision.removedTeachers as Array<{ teacherId: string }>)[0];
-        if (removed && r.chance(0.05)) {
+        if (removed && r.chance(clashes)) {
           const other = await owner.calendarLesson.create({
             data: { schoolId: S, subjectId: lesson.subjectId, studentGroupId: r.pick(groups).id, date: lesson.date, startsAt: lesson.startsAt, endsAt: lesson.endsAt, status: 'SCHEDULED' },
           });
@@ -1469,19 +1477,35 @@ async function main(): Promise<void> {
 
   const taken = { worlds: 0, utkast: 0, utkastHeld: 0, items: 0, done: 0, held: 0, both: 0, reinstated: 0, refused: new Map<string, number>(), kinds: new Map<string, number>() };
 
+  /** The board's rows in an order a seed gives again: it lists the lessons of one hour in the order of their ids, which are random. By time, class and who is away. */
+  async function placesOf(database: string, world: World) {
+    const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, database)) });
+    try {
+      const lessons = await owner.calendarLesson.findMany({ where: { schoolId: world.S }, select: { id: true, startsAt: true, studentGroup: { select: { name: true } } } });
+      const at = new Map(lessons.map((lesson) => [lesson.id, `${lesson.startsAt.toISOString()} ${lesson.studentGroup.name}`]));
+      const who = new Map([...world.absences].map(([userId, absenceId]) => [absenceId, String(world.teachers.indexOf(userId)).padStart(2, '0')]));
+      const place = (item: { lessonId: string; absenceId: string | null }) => `${at.get(item.lessonId)} ${who.get(item.absenceId ?? '')}`;
+      return (a: { lessonId: string; absenceId: string | null }, b: { lessonId: string; absenceId: string | null }) => place(a).localeCompare(place(b));
+    } finally {
+      await owner.$disconnect();
+    }
+  }
+
   /** One day decided row by row, in every way, and then taken back with one bulk of Ångra. */
   async function undoWorld(seed: number): Promise<void> {
     const r = rng(seed * 17 + 3);
     await clone('probe_fd_w', TEMPLATE);
-    const w = await build('probe_fd_w', r, { lessonsPerClass: [3, 5], classCount: r.int(4, 8) });
+    // Nobody teaches two lessons at once to begin with: an Ångra is refused where a teacher it puts back has another lesson then, and most days shall go through.
+    const w = await build('probe_fd_w', r, { lessonsPerClass: [3, 5], classCount: r.int(4, 8), apart: true });
     await forBoard('probe_fd_w', w, r);
     await withMasters('probe_fd_w', w, r);
     // Every third day is a Utkast school's.
     const utkast = seed % 3 === 0;
     if (utkast) await asUtkast('probe_fd_w', w);
+    const inOrder = await placesOf('probe_fd_w', w);
     const mine = await services('probe_fd_w', 'branch');
     try {
-      const open = (await mine.cover.board(DAY, DAY, w.admin)).items.filter((item) => item.status === 'OPEN');
+      const open = (await mine.cover.board(DAY, DAY, w.admin)).items.filter((item) => item.status === 'OPEN').sort(inOrder);
       for (const item of open) {
         if (!r.chance(0.85)) continue;
         const free = w.teachers.filter((t) => !w.absences.has(t) && !item.teachers.some((x) => x.teacherId === t));
@@ -1492,9 +1516,10 @@ async function main(): Promise<void> {
     } finally {
       await mine.close();
     }
-    await sinceDecided('probe_fd_w', w, r);
+    // Every tenth day somebody who was taken off has got another lesson since: the refusal, compared like everything else.
+    await sinceDecided('probe_fd_w', w, r, seed % 10 === 0 ? 0.2 : 0);
     const reader = await services('probe_fd_w', 'branch');
-    const decided = (await reader.cover.board(DAY, DAY, w.admin)).items.filter((item) => item.decision !== null && item.absenceId !== null);
+    const decided = (await reader.cover.board(DAY, DAY, w.admin)).items.filter((item) => item.decision !== null && item.absenceId !== null).sort(inOrder);
     await reader.close();
     if (decided.length === 0) return;
     const all = decided.map((item) => ({ lessonId: item.lessonId, absenceId: item.absenceId, expected: item.status as BoardItemRef['expected'] }));
@@ -1574,6 +1599,90 @@ async function main(): Promise<void> {
       return { admin: principal, items: lessons.map((lesson) => ({ lessonId: lesson.id, absenceId: absences.get(lesson.teacherId)!, expected: 'OPEN' as const })) };
     } finally {
       await owner.$disconnect();
+    }
+  }
+
+  /** A few lessons on DAY with teachers who are away, for the Ångra of rows that share teachers (fd-r). Left in probe_fd_w with nobody connected. */
+  async function sharedTeachers(
+    arrange: (school: {
+      owner: PrismaClient;
+      S: string;
+      lesson: (teacherIds: string[], hour: number, day?: string) => Promise<string>;
+      away: (userId: string, lastDay?: string) => Promise<string>;
+      decide: (lessonId: string, absenceId: string, kind: 'CANCELLED' | 'SUPERVISED_STUDY' | 'CO_TEACHER' | 'SUBSTITUTE', substituteId?: string) => Promise<void>;
+      teachers: string[];
+      master: (lessonId: string, teacherId: string, hour: number, coTeacherId?: string) => Promise<void>;
+      /** The old substitution, which takes every teacher off the lesson (PATCH :id/substitute). */
+      substitute: (lessonId: string, substituteId: string) => Promise<void>;
+      remove: (userId: string) => Promise<void>;
+    }) => Promise<Array<{ lessonId: string; absenceId: string }>>,
+  ) {
+    await clone('probe_fd_w', TEMPLATE);
+    const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, 'probe_fd_w')) });
+    const school = await owner.school.create({ data: { name: 'probe-fordela-dagen', slug: 'probe-fordela-dagen', timezone: TZ } });
+    const S = school.id;
+    let n = 0;
+    const person = (role: 'SCHOOL_ADMIN' | 'TEACHER') => {
+      n += 1;
+      return owner.user.create({ data: { schoolId: S, authId: randomUUID(), role, firstName: `R${n}`, lastName: 'Dag', email: `r${n}@probe.example.com`, ...(role === 'SCHOOL_ADMIN' ? { adminProfile: 'FULL' as const } : {}) } });
+    };
+    const adminRow = await person('SCHOOL_ADMIN');
+    const admin: AuthenticatedUser = { authId: adminRow.authId!, userId: adminRow.id, schoolId: S, role: Role.SCHOOL_ADMIN, adminProfile: 'FULL', hrRead: false, channel: 'OTHER' };
+    const year = await owner.academicYear.create({ data: { schoolId: S, name: 'probe-fd-r', startDate: new Date('2096-08-13'), endDate: new Date('2097-06-10'), gradeNumbering: 'NIOARIG', isActive: true } });
+    const subject = await owner.subject.create({ data: { schoolId: S, name: 'Matematik' } });
+    const group = await owner.studentGroup.create({ data: { schoolId: S, academicYearId: year.id, name: '7A', kind: 'CLASS', gradeLevel: 7 } });
+    const teachers: string[] = [];
+    for (let i = 0; i < 5; i += 1) teachers.push((await person('TEACHER')).id);
+    const withBranch = async (body: (on: Services) => Promise<unknown>) => {
+      const on = await services('probe_fd_w', 'branch');
+      try {
+        await body(on);
+      } finally {
+        await on.close();
+      }
+    };
+    const items = await arrange({
+      owner,
+      S,
+      teachers,
+      lesson: async (teacherIds, hour, day = DAY) => {
+        const row = await owner.calendarLesson.create({ data: { schoolId: S, subjectId: subject.id, studentGroupId: group.id, date: new Date(`${day}T00:00:00.000Z`), startsAt: at(hour, 0, day), endsAt: at(hour + 1, 0, day), status: 'SCHEDULED' } });
+        for (const [i, teacherId] of teacherIds.entries()) await owner.calendarLessonTeacher.create({ data: { schoolId: S, calendarLessonId: row.id, teacherId, role: i === 0 ? 'LEAD' : 'ASSISTANT' } });
+        return row.id;
+      },
+      away: async (userId, lastDay = DAY) => (await owner.teacherAbsence.create({ data: { schoolId: S, userId, startsAt: at(1), endsAt: at(23, 0, lastDay), wholeDays: false, status: 'ACTIVE' } })).id,
+      decide: (lessonId, absenceId, kind, substituteId) => withBranch((on) => on.cover.decide(lessonId, { absenceId, kind, ...(substituteId ? { substituteId } : {}), expected: 'OPEN' } as never, admin).then(() => undefined)),
+      master: async (lessonId, teacherId, hour, coTeacherId) => {
+        const row = await owner.masterLesson.create({ data: { schoolId: S, academicYearId: year.id, subjectId: subject.id, studentGroupId: group.id, teacherId, dayOfWeek: 1, startTime: clock(hh(hour)), endTime: clock(hh(hour + 1)), ...(coTeacherId ? { coTeacherId } : {}) } });
+        await owner.calendarLesson.update({ where: { id: lessonId }, data: { masterLessonId: row.id } });
+      },
+      substitute: (lessonId, substituteId) => withBranch((on) => on.lessons.assignSubstitute(lessonId, { teacherId: substituteId } as never, admin)),
+      remove: (userId) => withBranch((on) => new UsersService(on.api, { deleteUser: async () => undefined } as never, { notifyUsers: async () => 0 } as never).remove(userId, admin)),
+    });
+    await owner.$disconnect();
+    return { S, admin, items };
+  }
+
+  /** The press in the order given, in bulk against one Ångra at a time: the same answer and the same rows. */
+  async function undoneAlike(world: Awaited<ReturnType<typeof sharedTeachers>>, items: Array<{ lessonId: string; absenceId: string }>, label: string) {
+    await clone('probe_fd_a', 'probe_fd_w');
+    await clone('probe_fd_b', 'probe_fd_w');
+    const before = await snapshot('probe_fd_w', world.S);
+    const known = new Set<string>();
+    for (const rows of before.values()) strings(rows, known);
+    const facit = await services('probe_fd_a', 'facit');
+    const branch = await services('probe_fd_b', 'branch');
+    try {
+      const body = items.map((item) => ({ ...item, expected: 'HANDLED' as const }));
+      const a = await bulked(facit, world.admin, 'UNDO', body);
+      const b = await bulked(branch, world.admin, 'UNDO', body);
+      assert.deepEqual(settle(b.outcome, known), settle(a.outcome, known), `${label}: outcome`);
+      assert.deepEqual(settle(b.effects, known), settle(a.effects, known), `${label}: effects`);
+      compareTables(before, await snapshot('probe_fd_a', world.S), await snapshot('probe_fd_b', world.S));
+      return a.outcome;
+    } finally {
+      await facit.close();
+      await branch.close();
     }
   }
 
@@ -1798,9 +1907,29 @@ async function main(): Promise<void> {
 
     await check('(fd-g) den riktiga borttagningen (personlåset först) och ett återkallande mot ångra, Flera på en gång, tillämpningen, en tilldelning och ett ja: inget dödläge, inget oöversatt fel', async () => {
       type World = Awaited<ReturnType<typeof pairsWorld>>;
-      type On = Services & { users: UsersService; requests: CoverRequestsService };
+      type On = Services & { users: UsersService; requests: CoverRequestsService; moves: DayMoveService };
       const decide = (on: On, w: World) => on.cover.decide(w.l1, { absenceId: w.absX, kind: 'SUBSTITUTE', substituteId: w.s1, expected: 'OPEN' } as never, w.admin);
       const applyTwo = async (on: On, w: World, items: Item[]) => on.suggestions.apply(DAY, { basis: (await on.suggestions.proposal(DAY, [], w.admin)).basis, items } as never, w.admin);
+      const undoBulk = (on: On, w: World, lessonId: string, expected: 'COVERED' | 'HANDLED') => on.cover.bulk({ action: 'UNDO', items: [{ lessonId, absenceId: w.absX, expected }] } as never, w.admin);
+      const move = async (on: On, w: World) => {
+        const to = { date: DAY, startTime: '15:00', endTime: '16:00', roomId: null };
+        const { version } = await on.moves.preview(w.l1, to, w.admin);
+        return on.moves.move(w.l1, { ...to, version }, w.admin);
+      };
+      /** The 09 lesson decided, which ends its question, and a new question about it: what a colleague's yes meets an Ångra of the decision with. */
+      const decideAndAsk = async (on: On, w: World) => {
+        await on.cover.decide(w.l2, { absenceId: w.absX, kind: 'SUPERVISED_STUDY', expected: 'OPEN' } as never, w.admin);
+        const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, 'probe_fd_a')) });
+        try {
+          const schoolId = w.admin.schoolId!;
+          const request = await owner.coverRequest.create({ data: { schoolId, requestedByUserId: w.admin.userId!, expiresAt: new Date(Date.now() + 86_400_000) } });
+          await owner.coverRequestLesson.create({ data: { schoolId, requestId: request.id, absenceId: w.absX, calendarLessonId: w.l2 } });
+          await owner.coverRequestRecipient.create({ data: { schoolId, requestId: request.id, userId: w.s2 } });
+          w.question = request.id;
+        } finally {
+          await owner.$disconnect();
+        }
+      };
       /** The writer, the one that crosses it, and (for a real removal) whether it can also go first. */
       const pairs: Array<{ name: string; before?: (on: On, w: World) => Promise<unknown>; write: (on: On, w: World) => Promise<unknown>; other: (on: On, w: World) => Promise<unknown>; removal: boolean }> = [
         { name: 'ångra mot borttagningen av den frånvarande', before: decide, write: (on, w) => on.cover.undo(w.l1, w.absX, w.admin), other: (on, w) => on.users.remove(w.x, w.admin), removal: true },
@@ -1820,6 +1949,11 @@ async function main(): Promise<void> {
         },
         { name: 'en tilldelning mot borttagningen av vikarien', write: (on, w) => on.lessons.assignSubstitute(w.l1, { teacherId: w.s1 } as never, w.admin), other: (on, w) => on.users.remove(w.s1, w.admin), removal: true },
         { name: 'ett ja till en förfrågan mot borttagningen av den som svarar', write: (on, w) => on.requests.accept(w.question, w.colleague), other: (on, w) => on.users.remove(w.s2, w.admin), removal: true },
+        // Ångra in bulk (G5e) against a move of the lesson within its day and against a colleague's yes, both ways round.
+        { name: 'Flera på en gång (ångra) mot en flytt av lektionen för dagen', before: decide, write: (on, w) => undoBulk(on, w, w.l1, 'COVERED'), other: move, removal: false },
+        { name: 'en flytt av lektionen för dagen mot Flera på en gång (ångra)', before: decide, write: move, other: (on, w) => undoBulk(on, w, w.l1, 'COVERED'), removal: false },
+        { name: 'Flera på en gång (ångra) mot ett ja till en förfrågan', before: decideAndAsk, write: (on, w) => undoBulk(on, w, w.l2, 'HANDLED'), other: (on, w) => on.requests.accept(w.question, w.colleague), removal: false },
+        { name: 'ett ja till en förfrågan mot Flera på en gång (ångra)', before: decideAndAsk, write: (on, w) => on.requests.accept(w.question, w.colleague), other: (on, w) => undoBulk(on, w, w.l2, 'HANDLED'), removal: false },
         // The withdrawal puts Z back on the lesson the assignment took them off; a decision puts Z in as a vikarie at 13. Both ways round (g743b MEDEL 1).
         {
           name: 'återkallandet som sätter tillbaka en medlärare mot att medläraren sätts in som vikarie',
@@ -1872,7 +2006,10 @@ async function main(): Promise<void> {
             const services_ = await services('probe_fd_a', 'branch');
             const users = new UsersService(services_.api, { deleteUser: async () => undefined } as never, { notifyUsers: async () => 0 } as never);
             const requests = new CoverRequestsService(services_.api, services_.cover, { notifyUsers: async () => 0 } as never, { notifyCoverBoardChanged: () => undefined, notifyLessonsChanged: async () => undefined, notifyLessonChanged: async () => undefined } as never);
-            const on: On = { ...services_, users, requests };
+            const silent = { notifyCoverBoardChanged: () => undefined, notifyLessonsChanged: async () => undefined, notifyLessonChanged: async () => undefined, notifyMasterTimetableChanged: () => undefined } as never;
+            const notifications = new NotificationsService(services_.api, { wants: () => false, emailConfigured: () => false, enqueue: () => undefined } as never);
+            const moves = new DayMoveService(services_.api, new MasterLessonsService(services_.api, silent, notifications), services_.lessons, notifications, silent);
+            const on: On = { ...services_, users, requests, moves };
             try {
               await pair.before?.(on, w);
               const said = (promise: Promise<unknown>) =>
@@ -2140,10 +2277,112 @@ async function main(): Promise<void> {
     await check(`(fd-q) Ångra i mängd: ${WORLDS} slumpade dagar, beslutade rad för rad och sedan ångrade, mot Ångra ett i taget`, async () => {
       for (let seed = SEED; seed < SEED + WORLDS; seed += 1) await undoWorld(seed);
       console.log(
-        `     ${taken.worlds} dagar (${taken.utkast} i Utkast), ${taken.items} rader, ${taken.done} ångrade; ${taken.held} pass med behållna lärare (${taken.utkastHeld} i Utkast), ${taken.both} andra rader på en lektion, ${taken.reinstated} återinställda; beslut ${JSON.stringify(Object.fromEntries(taken.kinds))}; avslag ${JSON.stringify([...taken.refused])}`,
+        `     ${taken.worlds} dagar (${taken.utkast} i Utkast), ${taken.items} rader; ${taken.done} gick igenom och ${taken.worlds - taken.done} nekades; ${taken.held} pass med behållna lärare (${taken.utkastHeld} i Utkast), ${taken.both} andra rader på en lektion, ${taken.reinstated} återinställda; beslut ${JSON.stringify(Object.fromEntries(taken.kinds))}; avslag ${JSON.stringify([...taken.refused])}`,
       );
+      if (WORLDS >= 10) assert.ok(taken.done * 2 >= taken.worlds, `only ${taken.done} of ${taken.worlds} days went through: the comparison of rows is tried on too few`);
       assert.ok(taken.done > 0 && taken.held > 0 && taken.reinstated > 0, 'nothing that follows its lesson or was cancelled was taken back');
       assert.ok(taken.utkast > 0 && taken.utkastHeld > 0, 'nothing that follows its lesson was taken back on a Utkast day');
+    });
+
+    await check('(fd-r) Ångra i mängd när rader i trycket delar lärare, i båda ordningarna: samma svar och samma rader som ett i taget', async () => {
+      // One lesson reinstated, another given its teacher back, at the same hour.
+      let pair: string[] = [];
+      let w = await sharedTeachers(async (s) => {
+        const [t] = s.teachers as [string];
+        const absence = await s.away(t);
+        pair = [await s.lesson([t], 9), await s.lesson([t], 9)];
+        await s.decide(pair[0]!, absence, 'CANCELLED');
+        await s.decide(pair[1]!, absence, 'SUPERVISED_STUDY');
+        return pair.map((lessonId) => ({ lessonId, absenceId: absence }));
+      });
+      await undoneAlike(w, w.items, 'återinställd först');
+      await undoneAlike(w, [...w.items].reverse(), 'återsättning först');
+      // One undo takes the vikarie off a lesson, another puts them back on their own at the same hour.
+      w = await sharedTeachers(async (s) => {
+        const [t, v] = s.teachers as [string, string];
+        const [first, second] = [await s.away(t), await s.away(v)];
+        const l1 = await s.lesson([], 9);
+        const l2 = await s.lesson([], 9);
+        await s.owner.calendarLessonTeacher.create({ data: { schoolId: s.S, calendarLessonId: l1, teacherId: v, role: 'SUBSTITUTE' } });
+        await s.owner.teacherAbsenceCover.create({ data: { schoolId: s.S, absenceId: first, calendarLessonId: l1, absentTeacherId: t, decision: 'SUBSTITUTE', removedTeachers: [{ teacherId: t, role: 'LEAD' }], substituteId: v, decidedAt: new Date('2026-11-01T10:00:00Z') } });
+        await s.owner.teacherAbsenceCover.create({ data: { schoolId: s.S, absenceId: second, calendarLessonId: l2, absentTeacherId: v, decision: 'SUPERVISED_STUDY', removedTeachers: [{ teacherId: v, role: 'LEAD' }], decidedAt: new Date('2026-11-01T10:00:00Z') } });
+        return [{ lessonId: l1, absenceId: first }, { lessonId: l2, absenceId: second }];
+      });
+      await undoneAlike(w, w.items, 'tas av först');
+      await undoneAlike(w, [...w.items].reverse(), 'läggs på först');
+      // Lessons that follow each other: nobody is double booked.
+      w = await sharedTeachers(async (s) => {
+        const [t] = s.teachers as [string];
+        const absence = await s.away(t);
+        const lessons = [await s.lesson([t], 9), await s.lesson([t], 10)];
+        for (const lessonId of lessons) await s.decide(lessonId, absence, 'SUPERVISED_STUDY');
+        return lessons.map((lessonId) => ({ lessonId, absenceId: absence }));
+      });
+      await undoneAlike(w, w.items, 'intill varandra');
+      // The co-teacher has become the lesson's teacher since: the row of the lesson's own is taken off and put on again as the lead.
+      w = await sharedTeachers(async (s) => {
+        const [t, co] = s.teachers as [string, string];
+        const absence = await s.away(t);
+        const lessonId = await s.lesson([t, co], 9);
+        await s.master(lessonId, co, 9);
+        await s.decide(lessonId, absence, 'CO_TEACHER');
+        return [{ lessonId, absenceId: absence }];
+      });
+      await undoneAlike(w, w.items, 'medläraren har tagit över');
+      // A co-teacher the old substitution took off, who has left the school since, has no row to come back to.
+      w = await sharedTeachers(async (s) => {
+        const [t, co, v] = s.teachers as [string, string, string];
+        const absence = await s.away(t);
+        const lessonId = await s.lesson([t, co], 9);
+        await s.master(lessonId, t, 9, co);
+        await s.substitute(lessonId, v);
+        await s.remove(co);
+        // A register has been taken, so the undo gives back exactly whom the decision took off.
+        const { studentGroupId } = await s.owner.calendarLesson.findUniqueOrThrow({ where: { id: lessonId } });
+        const pupil = await s.owner.user.create({ data: { schoolId: s.S, authId: randomUUID(), role: 'STUDENT', firstName: 'Elev', lastName: 'Dag', email: 'elev-r@probe.example.com', studentGroupId } });
+        await s.owner.attendanceRecord.create({ data: { schoolId: s.S, calendarLessonId: lessonId, studentId: pupil.id, status: 'PRESENT' } });
+        const decision = await s.owner.teacherAbsenceCover.findFirstOrThrow({ where: { calendarLessonId: lessonId } });
+        assert.ok(JSON.stringify(decision.removedTeachers).includes(co), 'the decision does not name the co-teacher it took off');
+        return [{ lessonId, absenceId: absence }];
+      });
+      await undoneAlike(w, w.items, 'medläraren har slutat');
+      // Two lessons of one teacher, each with a vikarie who is away too and has been replaced, both in one question to colleagues, and both asked: the Ångra of the first
+      // withdraws the question, so the Ångra of the second finds none, and who got their lesson back first is not told twice.
+      w = await sharedTeachers(async (s) => {
+        const [t, x1, x2, v, colleague] = s.teachers as [string, string, string, string, string];
+        const first = await s.away(t);
+        const items: Array<{ lessonId: string; absenceId: string }> = [];
+        const lessons: string[] = [];
+        for (const [x, hour] of [[x1, 9], [x2, 11]] as const) {
+          const lessonId = await s.lesson([], hour);
+          const theirs = await s.away(x);
+          await s.owner.calendarLessonTeacher.create({ data: { schoolId: s.S, calendarLessonId: lessonId, teacherId: v, role: 'SUBSTITUTE' } });
+          const before = await s.owner.teacherAbsenceCover.create({ data: { schoolId: s.S, absenceId: first, calendarLessonId: lessonId, absentTeacherId: t, decision: 'SUBSTITUTE', removedTeachers: [{ teacherId: t, role: 'LEAD' }], substituteId: v, decidedAt: new Date('2026-11-01T09:00:00Z') } });
+          await s.owner.teacherAbsenceCover.create({ data: { schoolId: s.S, absenceId: theirs, calendarLessonId: lessonId, absentTeacherId: x, decision: 'SUBSTITUTE', removedTeachers: [{ teacherId: x, role: 'SUBSTITUTE', took: [before.id] }], substituteId: v, decidedAt: new Date('2026-11-01T10:00:00Z') } });
+          lessons.push(lessonId);
+          items.push({ lessonId, absenceId: theirs });
+        }
+        const request = await s.owner.coverRequest.create({ data: { schoolId: s.S, expiresAt: at(8) } });
+        for (const calendarLessonId of lessons) await s.owner.coverRequestLesson.create({ data: { schoolId: s.S, requestId: request.id, absenceId: first, calendarLessonId } });
+        for (const userId of [x1, x2, colleague]) await s.owner.coverRequestRecipient.create({ data: { schoolId: s.S, requestId: request.id, userId } });
+        return items;
+      });
+      await undoneAlike(w, w.items, 'samma fråga, två frånvarande');
+      await undoneAlike(w, [...w.items].reverse(), 'samma fråga, i omvänd ordning');
+      // Rows on two days, and another lesson since for the teacher on the second: what is taught elsewhere is read day by day, each day in its own rows' hours.
+      for (const [hour, refused] of [[13, true], [9, false]] as const) {
+        w = await sharedTeachers(async (s) => {
+          const [t] = s.teachers as [string];
+          const next = WEEK[1]!;
+          const absence = await s.away(t, next);
+          const lessons = [await s.lesson([t], 9), await s.lesson([t], 13, next)];
+          for (const lessonId of lessons) await s.decide(lessonId, absence, 'SUPERVISED_STUDY');
+          await s.lesson([t], hour, next);
+          return lessons.map((lessonId) => ({ lessonId, absenceId: absence }));
+        });
+        const outcome = await undoneAlike(w, w.items, `två dagar, en annan lektion klockan ${hour} den andra`);
+        assert.equal('status' in outcome, refused, `the other lesson at ${hour} on the second day`);
+      }
     });
 
     await check('(fd-n) Inställt, Självstudier och Ångra vid taket: transaktionens satser växer inte med lektionerna, utom beskedens', async () => {
