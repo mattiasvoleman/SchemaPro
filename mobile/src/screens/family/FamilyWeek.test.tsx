@@ -240,6 +240,8 @@ describe('a planned change of class', () => {
   });
 });
 
+type Held = { resolve(answer: SchoolMenuAnswer): void; reject(reason: Error): void };
+
 describe('the school’s menu beside the week', () => {
   const MONDAY = { date: '2026-10-19', text: 'Köttbullar\nPotatis' };
   const TUESDAY = { date: '2026-10-20', text: 'Fisksoppa' };
@@ -349,6 +351,46 @@ describe('the school’s menu beside the week', () => {
     await press(tree, '›');
     expect(menu).toHaveBeenLastCalledWith('2026-10-26', '2026-11-01');
     expect(spoken(tree)).toEqual([]);
+    await act(async () => tree.unmount());
+  });
+
+  it.each([
+    ['an answer', (late: Held) => late.resolve({ days: [TUESDAY] })],
+    ['a failure', (late: Held) => late.reject(new TypeError('Network request failed'))],
+  ])('keeps the dishes on screen when %s for the child left behind arrives after them', async (_case, arrive) => {
+    menu.mockResolvedValue({ days: [MONDAY] });
+    const tree = await drawn('ella');
+    const late = {} as Held;
+    menu.mockImplementationOnce(() => new Promise((resolve, reject) => Object.assign(late, { resolve, reject })));
+    await act(async () => tree.update(screen('olle')));
+    await settle();
+    await act(async () => tree.update(screen('ella')));
+    await settle();
+    expect(spoken(tree)).toEqual([SPOKEN_MONDAY]);
+    await act(async () => arrive(late));
+    expect(spoken(tree)).toEqual([SPOKEN_MONDAY]);
+    expect(texts(tree)).not.toContain(FAILED);
+    await act(async () => tree.unmount());
+  });
+
+  it('stands in the first lunch only, on a day with two', async () => {
+    read.mockImplementation(async (id) => ({
+      ...weekOf(id, 'Matematik'),
+      lunches: [
+        { id: 'l1', date: '2026-10-19', start: '11:00', end: '11:30' },
+        { id: 'l2', date: '2026-10-19', start: '12:30', end: '13:00' },
+      ],
+    }));
+    menu.mockResolvedValue({ days: [MONDAY] });
+    const tree = await drawn();
+    expect(spoken(tree)).toEqual([SPOKEN_MONDAY]);
+    await act(async () => tree.unmount());
+  });
+
+  it('says a refusal, which is not a gateway without a menu', async () => {
+    menu.mockRejectedValue(new ApiError(403, 'x'));
+    const tree = await drawn();
+    expect(texts(tree)).toContain(FAILED);
     await act(async () => tree.unmount());
   });
 

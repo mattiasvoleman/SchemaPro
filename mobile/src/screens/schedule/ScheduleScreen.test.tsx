@@ -386,6 +386,25 @@ describe('the school’s menu in the teacher’s schedule', () => {
     expect(hasText(tree, 'Köttbullar\nPotatis')).toBe(true);
   });
 
+  it('shows none of the days left behind when the menu of the week a notice opens cannot be read', async () => {
+    const day = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+    menu.mockResolvedValue({ days: [MONDAY] });
+    tree = await render();
+    expect(hasText(tree, 'Köttbullar\nPotatis')).toBe(true);
+    menu.mockRejectedValue(new Error('offline'));
+    mockNoticeMeta = { date: day };
+    mockParams = { notice: 'n1' };
+    try {
+      await act(async () => tree!.update(<ScheduleScreen />));
+      await settle();
+      expect(hasText(tree, FAILED)).toBe(true);
+      expect(hasText(tree, 'Köttbullar\nPotatis')).toBe(false);
+    } finally {
+      mockParams = {};
+      mockNoticeMeta = null;
+    }
+  });
+
   it('follows the week a notice opens, and comes back to the days from today with the schedule', async () => {
     const day = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
     const monday = shiftDate(day, -((new Date(`${day}T00:00:00.000Z`).getUTCDay() + 6) % 7));
