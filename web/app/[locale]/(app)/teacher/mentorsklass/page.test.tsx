@@ -24,7 +24,10 @@ const renderPage = () =>
     </NextIntlClientProvider>,
   );
 
-beforeEach(() => get.mockReset());
+// In braces: a hook that returns the mock hands vitest a clean-up that calls it.
+beforeEach(() => {
+  get.mockReset();
+});
 
 describe("/teacher/mentorsklass", () => {
   it("lists the mentor's pupils by name and class, asks for no number, and opens Ring hem for the one pressed", async () => {

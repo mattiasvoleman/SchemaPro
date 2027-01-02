@@ -40,7 +40,10 @@ async function open() {
   return within(await screen.findByRole("dialog", { name: "Ring hem för Jamal Sjö" }));
 }
 
-beforeEach(() => get.mockReset());
+// In braces: a hook that returns the mock hands vitest a clean-up that calls it.
+beforeEach(() => {
+  get.mockReset();
+});
 
 describe("Ring hem, the dialog", () => {
   it("asks for the one pupil and sets out each guardian's number as a telephone link", async () => {

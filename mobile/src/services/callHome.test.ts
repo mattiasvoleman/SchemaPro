@@ -6,7 +6,9 @@ const request = jest.mocked(apiRequest);
 
 const answer = { ofAge: false, pupilPhone: null, guardians: [{ id: 'g1', firstName: 'Gun', lastName: 'Nord', phone: '070-000 00 00' }] };
 
-beforeEach(() => request.mockReset());
+beforeEach(() => {
+  request.mockReset();
+});
 
 it('asks the gateway for one pupil, and asks the phone to keep no answer', async () => {
   request.mockResolvedValue(answer);
