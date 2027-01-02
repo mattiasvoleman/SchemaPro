@@ -273,4 +273,13 @@ describe('carryDraft: what the teachers’ notices are given', () => {
     expect(carry.adopted).toBe(1);
     expect(carry.exchanged).toEqual([]);
   });
+
+  it('says who was taken off as second teacher where nobody takes that place', async () => {
+    const tx = school({ all: [old({ isParked: true, teacherId: 'a', coTeacherId: 'c' })] }, [passOf('row-1', '2026-09-08', ['a', 'c'])]);
+
+    const carry = await run(tx, [again({ teacherId: 'a' })]);
+
+    expect(carry.adopted).toBe(1);
+    expect(carry.exchanged).toEqual([{ lessonId: 'new', teacherIds: ['c'] }]);
+  });
 });

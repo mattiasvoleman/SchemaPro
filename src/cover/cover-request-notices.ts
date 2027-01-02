@@ -1,5 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
-import type { NotificationsService } from '../notifications/notifications.service';
+import type { NoticeSink } from '../notifications/notifications.service';
 import { readNoticeLessons, swedishWhen, type NoticeLesson } from './cover-notices';
 
 /**
@@ -64,7 +64,7 @@ function passesIn(count: number): string {
 
 /** The question, to the colleagues asked. */
 export async function sendRequested(
-  notifications: NotificationsService,
+  notifications: NoticeSink,
   tx: PrismaClient,
   args: {
     schoolId: string;
@@ -101,7 +101,7 @@ export async function sendRequested(
 
 /** The answer, to the administrator who asked. */
 export async function sendAccepted(
-  notifications: NotificationsService,
+  notifications: NoticeSink,
   tx: PrismaClient,
   args: {
     schoolId: string;
@@ -143,7 +143,7 @@ export type ClosedReason = 'TAKEN' | 'WITHDRAWN' | 'NOT_NEEDED';
 
 /** The end of the question, to the colleagues who did not get it. */
 export async function sendClosed(
-  notifications: NotificationsService,
+  notifications: NoticeSink,
   tx: PrismaClient,
   args: {
     schoolId: string;
@@ -197,7 +197,7 @@ export async function sendClosed(
  * that the lessons still need somebody.
  */
 export async function sendUnanswered(
-  notifications: NotificationsService,
+  notifications: NoticeSink,
   tx: PrismaClient,
   args: { schoolId: string; timezone: string; context: RequestNoticeContext; senderId: string },
 ): Promise<void> {

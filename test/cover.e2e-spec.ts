@@ -90,8 +90,9 @@ describe('Vikarieplanering (e2e)', () => {
     tx.calendarLesson.findUnique.mockResolvedValue(lessonRow());
     tx.calendarLesson.findFirst.mockResolvedValue(null);
     tx.calendarLesson.update.mockResolvedValue({ id: LESSON, status: 'SCHEDULED', note: null });
+    // What the notices read of the lesson.
     tx.calendarLesson.findMany.mockResolvedValue([
-      { id: LESSON, startsAt: at(FUTURE, 8), studentGroupId: 'grp', roomId: null, subjectId: 'subj' },
+      { id: LESSON, schoolId: SCHOOL, startsAt: at(FUTURE, 8), studentGroupId: 'grp', roomId: null, subjectId: 'subj', subject: { name: 'Matematik' }, extraGroups: [], participants: [] },
     ]);
     tx.teacherAbsenceCover.findMany.mockResolvedValue([]);
     tx.teacherAbsence.findMany.mockResolvedValue([]);
@@ -422,7 +423,7 @@ describe('Vikarieplanering (e2e)', () => {
       ]);
       harness.tx.notification.createMany.mockClear();
       await request(http()).delete(`/api/v1/cover/lessons/${LESSON}/decision?absenceId=${ABSENCE}`).set('x-test-user', admin()).expect(200);
-      const written = harness.tx.notification.createMany.mock.calls.map(([arg]) => (arg as { data: { type: string; meta: object }[] }).data[0]!);
+      const written = harness.tx.notification.createMany.mock.calls.flatMap(([arg]) => (arg as { data: { type: string; meta: object }[] }).data);
       // The substitute is told they are not needed; the class, and the teacher
       // the undo puts back, that the lesson goes ahead as planned.
       expect(written.map((row) => [row.type, Object.keys(row.meta).sort()])).toEqual([
@@ -438,12 +439,20 @@ describe('Vikarieplanering (e2e)', () => {
       harness.tx.user.findMany.mockImplementation((query: { where?: { role?: string } }) =>
         Promise.resolve(query?.where?.role === 'STUDENT' ? [{ id: PUPIL, studentGroupId: 'grp' }] : []),
       );
-      harness.tx.guardianStudent.findMany.mockResolvedValue([{ guardianId: PARENT }]);
-      const rowsOf = () =>
-        harness.tx.notification.createMany.mock.calls.map(([arg]) => {
-          const rows = (arg as { data: { userId: string; type: string; meta: Record<string, unknown> }[] }).data;
-          return [rows[0]!.type, rows.map((row) => row.userId).sort(), Object.keys(rows[0]!.meta).sort()];
-        });
+      harness.tx.guardianStudent.findMany.mockResolvedValue([{ studentId: PUPIL, guardianId: PARENT }]);
+      // The rows of a write go in together: one entry here for each kind and meta.
+      const rowsOf = () => {
+        const notices = new Map<string, [string, string[], string[]]>();
+        for (const [arg] of harness.tx.notification.createMany.mock.calls) {
+          for (const row of (arg as { data: { userId: string; type: string; meta: Record<string, unknown> }[] }).data) {
+            const keys = Object.keys(row.meta).sort();
+            const notice = notices.get(`${row.type} ${keys.join()}`) ?? [row.type, [], keys];
+            notice[1].push(row.userId);
+            notices.set(`${row.type} ${keys.join()}`, notice);
+          }
+        }
+        return [...notices.values()].map(([type, userIds, keys]) => [type, [...userIds].sort(), keys]);
+      };
 
       await request(http())
         .post(`/api/v1/cover/lessons/${LESSON}/decision`)
@@ -632,6 +641,7 @@ describe('Vikarieplanering (e2e)', () => {
           endsAt: at(FUTURE, 9),
           status: 'SCHEDULED',
           subjectId: 'subj',
+          subject: { name: 'Matematik' },
           studentGroupId: 'grp',
           roomId: null,
           teachers: [{ teacherId: TEACHER_ID }],
@@ -790,6 +800,7 @@ describe('Vikarieplanering (e2e)', () => {
           endsAt: at(FUTURE, 9),
           status: 'SCHEDULED',
           subjectId: 'subj',
+          subject: { name: 'Matematik' },
           studentGroupId: 'grp',
           roomId: null,
           teachers: [{ teacherId: TEACHER_ID }],

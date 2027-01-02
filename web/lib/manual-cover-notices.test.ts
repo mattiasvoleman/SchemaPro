@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import sv from "@/messages/sv.json";
 
 /*
- * The manual (6.3, Besluten) says when the notices of a cover decision are written and what is said when they could not be: in the decision's own transaction for up to 30 lessons, after it in
+ * The manual (6.3, Besluten) says when the notices of a cover decision are written and what is said when they could not be: in the decision's own transaction for up to 200 lessons, after it in
  * pieces of 25 lessons, three tries each, and a warning with the number of lessons when a piece is not written (E5a, the review of the time limits, g1). The numbers are read from the gateway's
  * own file, so that a change of them is a change of the manual, and the warning is the catalog's.
  */
@@ -14,15 +14,15 @@ const SERVICE = readFileSync(join(ROOT, "src", "cover", "cover.service.ts"), "ut
 const number = (name: string): number => Number(new RegExp(`export const ${name} = (\\d+);`).exec(SERVICE)![1]);
 
 describe("anvandarmanual 6.3: the notices of a decision", () => {
-  it("says the numbers the gateway holds: 30 lessons in the decision's own transaction, pieces of 25, three tries", () => {
-    expect(number("NOTICES_IN_THE_DECISION_MAX")).toBe(30);
+  it("says the numbers the gateway holds: 200 lessons in the decision's own transaction, pieces of 25, three tries", () => {
+    expect(number("NOTICES_IN_THE_DECISION_MAX")).toBe(200);
     expect(number("NOTICE_PIECE_LESSONS")).toBe(25);
     expect(number("NOTICE_TRIES")).toBe(3);
-    expect(MANUAL).toContain("Gäller beslutet högst 30 lektioner skrivs beskeden till klassen, vårdnadshavarna och lärarna i samma ögonblick som beslutet");
+    expect(MANUAL).toContain("Gäller beslutet högst 200 lektioner skrivs beskeden till klassen, vårdnadshavarna och lärarna i samma ögonblick som beslutet");
     // Not a promise: a transaction that has spent its time on the decision, and one whose notices cannot be written, leave them to the pieces (g579).
-    expect(SERVICE).toContain("export const NOTICES_IN_THE_DECISION_BEFORE_MS = 20_000;");
-    expect(MANUAL).toContain("Går det inte just då, för att beslutet tog lång tid eller för att något gick fel, skrivs de strax efter.");
-    expect(MANUAL).toContain("skrivs beskeden strax efter, 25 lektioner i taget, och varje bit försöks tre gånger utan att någon får samma besked två gånger");
+    expect(SERVICE).toContain("export const NOTICES_IN_THE_DECISION_BEFORE_MS = 18_000;");
+    expect(MANUAL).toContain("Går det inte just då, för att beslutet tog lång tid eller för att något gick fel, skrivs de strax efter, och detsamma när det gäller fler lektioner än så");
+    expect(MANUAL).toContain("Då skrivs beskeden strax efter, 25 lektioner i taget, och varje bit försöks tre gånger utan att någon får samma besked två gånger");
   });
 
   it("quotes the warning the page gives when a piece could not be written, as the catalog has it", () => {

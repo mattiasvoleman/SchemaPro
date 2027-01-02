@@ -594,13 +594,19 @@
     låst efter första sparningen.
   </p>
   <p>
-    I appen öppnar du registret från lektionen i schemat. En lektion som ingen
+    I appen öppnar du registret från lektionen i schemat. Det som redan är
+    sparat står ifyllt, och bara det du ändrar skickas: en sparad sen ankomst
+    skrivs inte över för att du sparar registret igen. Det sparade hämtas när du
+    öppnar registret, när du kommer tillbaka till fliken och när servern har
+    nekat markeringar, och medan det hämtas säger registret det. En lektion som ingen
     har registrerat öppnas med <em>Giltig</em> ifylld för de elever som har
     anmäld frånvaro, och de är märkta <span class="ui">Anmäld frånvarande</span>.
     Det du själv markerar skrivs aldrig över. Går det inte att hämta säger
-    registret det, och då fylls ingenting i. Dagens lektion sparar du när alla
-    elever är markerade; en tidigare dags lektion kan du efter en fråga spara med
-    elever omarkerade, så att den som börjat i gruppen efter lektionen lämnas
+    registret det. Kan det sparade inte läsas, till exempel utan nät, går det
+    ändå att spara: bara de elever du markerar skickas, efter en fråga om några
+    står omarkerade. Annars sparar du dagens lektion när alla elever har ett
+    märke; en tidigare dags lektion kan du efter en fråga spara med elever
+    omarkerade, så att den som börjat i gruppen efter lektionen lämnas
     omarkerad.
   </p>
   <h4 id="flytta-elev-larare">Flytta en elev till en parallell lektion</h4>
@@ -1194,6 +1200,12 @@
     märkt <em>Vikarie</em>, och i din närvarolista precis som dina egna
     lektioner. Du registrerar närvaro på exakt samma sätt. Notisen säger
     aldrig vem du ersätter eller varför.
+  </p>
+  <p>
+    Sätts du in på flera pass i samma vecka på en gång får du en notis för dem,
+    <em>Du har 5 nya vikariepass vecka 3, det första …</em>, och mejlet har en
+    rad för varje pass. Ett tryck på notisen leder till den veckan i ditt
+    schema.
   </p>
   <p>
     Lektionens ordinarie lärare kan lämna en <em>notis till vikarien</em>,

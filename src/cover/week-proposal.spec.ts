@@ -4,7 +4,7 @@ import { validate } from 'class-validator';
 import type { DayRead } from './cover-context';
 import type { PersonDay, PersonLesson } from './cover-rules';
 import { ApplyWeekDto } from './dto/cover.dto';
-import { asWritten, countedAsWritten, datesFrom, WEEK_PROPOSAL_CAP, type Taken } from './week-proposal';
+import { addHeld, asWritten, countedAsWritten, datesFrom, heldBy, WEEK_PROPOSAL_CAP, type Held, type HeldRow, type Taken } from './week-proposal';
 
 const H = 3_600_000;
 const MON = '2026-10-12';
@@ -122,6 +122,39 @@ describe('Fördela veckan', () => {
       const newYear = countedAsWritten(counted, [taken('A', 'm1', '2026-12-31', { asSubstitute: true })], '2027-01-01', year);
       expect(newYear.counter.get('A')).toMatchObject({ weekLessons: 2, termLessons: 7 });
     });
+  });
+});
+
+describe('who stands as vikarie on each group’s lessons that week', () => {
+  const at = (hour: number) => new Date(Date.UTC(2026, 9, 12, hour));
+  const row = (teacherId: string, id: string, studentGroupId = '7a', hour = 8): HeldRow => ({
+    teacherId,
+    calendarLesson: { id, studentGroupId, startsAt: at(hour), endsAt: at(hour + 1) },
+  });
+  const shape = (held: Held) => [...held].map(([group, theirs]) => [group, ...[...theirs].map(([userId, lessons]) => `${userId}:${[...lessons].join('+')}`)]);
+
+  it('counts them per group: two on one lesson both', () => {
+    const held = heldBy([row('s', 'L1'), row('t', 'L1'), row('s', 'L2', '7a', 9), row('s', 'L3', '8a')], []);
+    expect(shape(held)).toEqual([
+      ['7a', 's:L1+L2', 't:L1'],
+      ['8a', 's:L3'],
+    ]);
+    addHeld(held, '7a', 't', 'L2');
+    addHeld(held, '7a', 't', 'L2');
+    addHeld(held, '9a', 't', 'L6');
+    expect([...held.get('7a')!.get('t')!]).toEqual(['L1', 'L2']);
+    expect([...held.get('9a')!.get('t')!]).toEqual(['L6']);
+  });
+
+  it('counts nobody on a lesson they are away from, and counts them on the others', () => {
+    // L4 ends when the second absence starts.
+    const rows = [row('s', 'L1'), row('t', 'L1'), row('s', 'L2', '7a', 9), row('s', 'L3', '7a', 11), row('s', 'L4', '7a', 10)];
+    // s is away 08:00–09:00 and from 11:00: an absence that ends when a lesson starts, or starts when it ends, is none of it.
+    const held = heldBy(rows, [
+      { userId: 's', startsAt: at(8), endsAt: at(9) },
+      { userId: 's', startsAt: at(11), endsAt: at(20) },
+    ]);
+    expect(shape(held)).toEqual([['7a', 't:L1', 's:L2+L4']]);
   });
 });
 

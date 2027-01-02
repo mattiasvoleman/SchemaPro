@@ -31,7 +31,9 @@
  *          rows that had nothing on them puts their teachers back;
  *   (fd-i) Vikarie till markerade at the cap: the statements of sixty rows over a week beside those of thirty-five;
  *   (fd-j) Fördela veckan (G5b): random weeks; the week's proposal and its apply give the rows that Fördela dagen gives when it is proposed and written one day at a
- *          time, Monday to Friday, and the same rows are left without anybody, for the same reason;
+ *          time, Monday to Friday, and the same rows are left without anybody, for the same reason; the förtur for who has the group's other lessons (G5d) is among
+ *          what is carried, and the count on a week's row is what the calendar shows once every row is written. One thing a day alone does not do, the week's
+ *          counting ahead of the rows still to come, is switched off for that comparison; with it on, each week is proposed and written on a copy of its own;
  *   (fd-k) Fördela veckan: a day with a ticked row that moved after the proposal refuses the whole week, naming it, and nothing is written;
  *   (fd-l) Fördela veckan at the cap, as many rows over five days as a week's apply takes: the statements and the time of the proposal and of the write, with its locks;
  *   (fd-g) the real users.remove (its per-person lock first) and a real withdrawal against Ångra, Flera på en gång, the day's apply with a vikarie who is away part of the day, an
@@ -57,6 +59,7 @@ import { CoverRequestsService } from '../../src/cover/cover-requests.service';
 import { UsersService } from '../../src/users/users.service';
 import { enterPublication } from '../../src/publication/publish-mode';
 import { NotificationsService } from '../../src/notifications/notifications.service';
+import { weekOf } from '../../src/common/notice-weeks';
 import { CoverSubstituteService, warningsFingerprint } from '../../src/cover/cover-substitute.service';
 
 const DAY = '2096-11-05'; // a Monday
@@ -222,9 +225,16 @@ async function main(): Promise<void> {
       return value.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (id) => (known.has(id) ? id : 'NEW'));
     }
     if (Array.isArray(value)) return value.map((v) => settle(v, known));
-    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, settle(v, known)]));
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, settle(v, known)]));
     return value;
   };
+  /** A week told as one (G5c) read back lesson by lesson, so that what each person learns is compared, however many notices said it. */
+  const perLesson = (rows: Array<Record<string, unknown>>) =>
+    rows.flatMap((row) => {
+      const meta = row['meta'] as { cover?: boolean; lessons?: Array<Record<string, unknown>> };
+      if (!meta.lessons) return [row];
+      return meta.lessons.map((lesson) => ({ ...row, meta: { ...(meta.cover ? { cover: true } : {}), ...lesson } }));
+    });
   /** The order the decisions of each lesson were made in, which Ångra follows (ties as they are). */
   const decisionOrder = (rows: Array<Record<string, unknown>>) => {
     const byLesson = new Map<string, Array<Record<string, unknown>>>();
@@ -241,7 +251,8 @@ async function main(): Promise<void> {
     for (const rows of before.values()) strings(rows, known);
     const canon = (rows: Array<Record<string, unknown>>) => rows.map((row) => JSON.stringify(settle(row, known))).sort();
     for (const table of before.keys()) {
-      assert.deepEqual(canon(branch.get(table)!), canon(facit.get(table)!), `table ${table}`);
+      const read = table === 'Notifications' ? perLesson : (rows: Array<Record<string, unknown>>) => rows;
+      assert.deepEqual(canon(read(branch.get(table)!)), canon(read(facit.get(table)!)), `table ${table}`);
     }
     assert.deepEqual(decisionOrder(branch.get('TeacherAbsenceCovers')!), decisionOrder(facit.get('TeacherAbsenceCovers')!), 'the order of the decisions');
   }
@@ -613,21 +624,26 @@ async function main(): Promise<void> {
     }) as typeof on.cover.tellWithin;
     let sent = 0;
     let inDecision: number | null = null;
+    // Of the decision's statements, those that write its notices: from their savepoint to its release (cover.service.ts tellWithin).
+    let from: number | null = null;
+    let notices = 0;
     const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
     const query = prototype.query;
     prototype.query = function (this: Client, ...args: unknown[]) {
       const text = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string }).text;
       sent += 1;
+      if (inDecision === null && /^SAVEPOINT cover_notices/.test(String(text))) from = sent;
+      if (inDecision === null && from !== null && /^RELEASE SAVEPOINT cover_notices/.test(String(text))) notices = sent - from + 1;
       if (inDecision === null && /^COMMIT/i.test(String(text))) inDecision = sent;
       return query.apply(this, args);
     };
     try {
       const answer = await on.suggestions.apply(DAY, { basis, items } as never, user);
-      return { outcome: { answer }, effects, sent, inDecision };
+      return { outcome: { answer }, effects, sent, inDecision, notices };
     } catch (error) {
       const refusal = error as { getStatus?: () => number; getResponse?: () => unknown; message: string };
       if (!refusal.getStatus) throw error;
-      return { outcome: { status: refusal.getStatus(), body: refusal.getResponse!() }, effects: null, sent, inDecision };
+      return { outcome: { status: refusal.getStatus(), body: refusal.getResponse!() }, effects: null, sent, inDecision, notices };
     } finally {
       prototype.query = query;
       on.cover.tellWithin = tell as typeof on.cover.tellWithin;
@@ -713,7 +729,7 @@ async function main(): Promise<void> {
   // ---- Vikarie till markerade ----------------------------------------------
 
   const WEEK = [DAY, '2096-11-06', '2096-11-07', '2096-11-08', '2096-11-09'];
-  const marked = { weeks: 0, worlds: 0, rows: 0, written: 0, applied: 0, multiDate: 0, warnings: 0, undone: 0, dropped: 0, refused: new Map<string, number>() };
+  const marked = { weeks: 0, worlds: 0, rows: 0, written: 0, applied: 0, multiDate: 0, warnings: 0, undone: 0, dropped: 0, gathered: 0, refused: new Map<string, number>() };
 
   /** The statements of the first transaction a call commits (the write's), with its answer. */
   async function counted<T>(call: () => Promise<T>): Promise<{ sent: number; answer: T }> {
@@ -867,8 +883,20 @@ async function main(): Promise<void> {
       const facitAfter = await snapshot('probe_fd_a', w.S);
       // Taken here: the tables compared below are emptied of what is compared apart.
       const teachersBefore = [...(before.get('CalendarLessonTeachers') ?? [])];
-      const told = (rows_: Array<Record<string, unknown>>) => rows_.map((row) => JSON.stringify([row['userId'], row['type'], row['meta']])).sort();
+      const told = (rows_: Array<Record<string, unknown>>) =>
+        perLesson(rows_).map((row) => JSON.stringify([row['userId'], row['type'], Object.entries(row['meta'] as object).sort(([a], [b]) => a.localeCompare(b))])).sort();
       assert.deepEqual(told(branchAfter.get('Notifications') ?? []), told(facitAfter.get('Notifications') ?? []), `the notices (seed ${seed})`);
+      // The write tells each person once for a week's substitute lessons (G5c), the vikarie's own bookings apart from what the others are told.
+      const earlier = new Set((before.get('Notifications') ?? []).map((row) => row['id']));
+      const weeks = new Set<string>();
+      for (const row of branchAfter.get('Notifications') ?? []) {
+        if (row['type'] !== 'LESSON_SUBSTITUTE' || earlier.has(row['id'])) continue;
+        const meta = row['meta'] as { startsAt: string; cover?: boolean; lessons?: unknown[] };
+        const week = `${String(row['userId'])} ${meta.cover === true} ${weekOf(new Date(meta.startsAt), TZ).monday}`;
+        assert.ok(!weeks.has(week), `one notice for each person and week (seed ${seed})`);
+        weeks.add(week);
+        if (meta.lessons) marked.gathered += 1;
+      }
       for (const tables of [before, facitAfter, branchAfter]) {
         tables.delete('Notifications');
         tables.delete('PersonalDataAccess');
@@ -1012,12 +1040,43 @@ async function main(): Promise<void> {
     };
   }
 
-  async function sameAsByDay(seed: number, seen: { worlds: number; rows: number; unassigned: number; carried: number; away: number }): Promise<void> {
+  /** For each row, how many of the week's other lessons of its group the vikarie stands on, as the calendar has them, not counting one they are away from. */
+  async function groupLessonsIn(database: string, school: string, rows: ReadonlyArray<{ lessonId: string; userId: string }>): Promise<number[]> {
+    const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, database)) });
+    try {
+      const lessons = await owner.calendarLesson.findMany({
+        where: { schoolId: school, date: { gte: new Date(`${WEEK[0]}T00:00:00.000Z`), lte: new Date(`${WEEK[4]}T00:00:00.000Z`) } },
+        select: { id: true, studentGroupId: true, status: true, startsAt: true, endsAt: true, teachers: { where: { role: 'SUBSTITUTE' }, select: { teacherId: true } } },
+      });
+      const absences = await owner.teacherAbsence.findMany({ where: { schoolId: school, status: 'ACTIVE' } });
+      const groupOf = new Map(lessons.map((lesson) => [lesson.id, lesson.studentGroupId]));
+      return rows.map(
+        ({ lessonId, userId }) =>
+          lessons.filter(
+            (lesson) =>
+              lesson.id !== lessonId &&
+              lesson.studentGroupId === groupOf.get(lessonId) &&
+              lesson.status !== 'CANCELLED' &&
+              lesson.teachers.some((teacher) => teacher.teacherId === userId) &&
+              !absences.some((absence) => absence.userId === userId && absence.startsAt < lesson.endsAt && absence.endsAt > lesson.startsAt),
+          ).length,
+      );
+    } finally {
+      await owner.$disconnect();
+    }
+  }
+
+  async function sameAsByDay(
+    seed: number,
+    seen: { worlds: number; rows: number; unassigned: number; carried: number; away: number; kept: number; keptFromBefore: number; moved: number },
+  ): Promise<void> {
     await clone('probe_fd_w', TEMPLATE);
     const w = await weekWorld('probe_fd_w', seed);
     await clone('probe_fd_a', 'probe_fd_w');
     await clone('probe_fd_b', 'probe_fd_w');
+    await clone('probe_fd_c', 'probe_fd_w');
     const byWeek = await services('probe_fd_a', 'branch');
+    const countingAhead = await services('probe_fd_c', 'branch');
     const byDay = await services('probe_fd_b', 'branch');
     const untouched = await services('probe_fd_w', 'branch');
     try {
@@ -1025,15 +1084,23 @@ async function main(): Promise<void> {
       // run's: what the totals are asked for must not hang on which two they are.
       const left = w.teachers.filter((t) => !w.absences.has(t)).slice(0, 2);
       const excluded = (seed - SEED) % 3 === 0 ? w.teachers.filter((t) => !left.includes(t)) : [];
+      // The week as it is proposed, counting ahead: every row of it is one that can be written.
+      const ahead = await countingAhead.suggestions.weekProposal(DAY, excluded, w.admin);
+      // The week without that, which a day proposed alone does not have: what is left is what the days before carry.
+      (byWeek.suggestions as unknown as { rowsAfter: () => undefined }).rowsAfter = () => undefined;
       const week = await byWeek.suggestions.weekProposal(DAY, excluded, w.admin);
       assert.deepEqual(week.asked, []);
       const row = (x: { lessonId: string; absenceId: string }) => `${x.lessonId} ${x.absenceId}`;
+      // The count apart: a day proposed alone does not know the later days' picks, so the week's count is held to the calendar below.
+      const reasonsOf = (x: { reasons: ReadonlyArray<{ code: string }> }) => x.reasons.map((reason) => reason.code).filter((code) => code !== 'HAS_GROUP_LESSONS').join();
+      const count = (x: { reasons: ReadonlyArray<{ code: string; params: Record<string, unknown> }> }) =>
+        Number(x.reasons.find((reason) => reason.code === 'HAS_GROUP_LESSONS')?.params['count'] ?? 0);
       for (const day of WEEK) {
         const alone = await byDay.suggestions.proposal(day, excluded, w.admin);
         const wanted = (x: { date: string }) => x.date === day;
         assert.deepEqual(
-          week.items.filter(wanted).map((x) => `${row(x)} ${x.userId} ${x.score} ${x.reasons.map((reason) => reason.code).join()}`).sort(),
-          alone.items.map((x) => `${row(x)} ${x.userId} ${x.score} ${x.reasons.map((reason) => reason.code).join()}`).sort(),
+          week.items.filter(wanted).map((x) => `${row(x)} ${x.userId} ${x.score} ${reasonsOf(x)}`).sort(),
+          alone.items.map((x) => `${row(x)} ${x.userId} ${x.score} ${reasonsOf(x)}`).sort(),
           `the rows of ${day} (seed ${seed})`,
         );
         assert.deepEqual(
@@ -1045,20 +1112,32 @@ async function main(): Promise<void> {
         const before = await untouched.suggestions.proposal(day, excluded, w.admin);
         seen.carried += alone.items.filter((x) => before.items.find((y) => row(y) === row(x))?.userId !== x.userId).length;
         seen.away += alone.items.filter((x) => w.absences.has(x.userId)).length;
+        // Förtur: the rows whose vikarie has the group's other lessons, and those of them where that is from another day (the same day proposed on the untouched
+        // week has no förtur there, or a smaller count).
+        seen.kept += alone.items.filter((x) => count(x) > 0).length;
+        seen.keptFromBefore += alone.items.filter((x) => count(x) > Math.max(0, ...before.items.filter((y) => row(y) === row(x) && y.userId === x.userId).map(count))).length;
         if (alone.items.length > 0) {
           const items = alone.items.map(({ lessonId, absenceId, userId }) => ({ lessonId, absenceId, userId }));
           assert.equal((await byDay.suggestions.apply(day, { basis: alone.basis, items }, w.admin)).applied, items.length);
         }
       }
       seen.unassigned += week.unassigned.length;
+      if (ahead.items.length > 0) {
+        const items = ahead.items.map(({ lessonId, absenceId, userId }) => ({ lessonId, absenceId, userId }));
+        assert.equal((await countingAhead.suggestions.applyWeek(DAY, { basis: ahead.basis, items }, w.admin)).applied, items.length, `applied counting ahead (seed ${seed})`);
+        assert.deepEqual(ahead.items.map(count), await groupLessonsIn('probe_fd_c', w.S, ahead.items), `the count on each row, counting ahead (seed ${seed})`);
+        seen.moved += ahead.items.filter((x) => week.items.find((y) => row(y) === row(x))?.userId !== x.userId).length;
+      }
       if (week.items.length === 0) return;
       const items = week.items.map(({ lessonId, absenceId, userId }) => ({ lessonId, absenceId, userId }));
       assert.equal((await byWeek.suggestions.applyWeek(DAY, { basis: week.basis, items }, w.admin)).applied, items.length, `applied (seed ${seed})`);
       assert.deepEqual(await decidedIn('probe_fd_a', w.S), await decidedIn('probe_fd_b', w.S), `the rows written (seed ${seed})`);
+      assert.deepEqual(week.items.map(count), await groupLessonsIn('probe_fd_a', w.S, week.items), `the count on each row (seed ${seed})`);
       seen.worlds += 1;
       seen.rows += week.items.length;
     } finally {
       await byWeek.close();
+      await countingAhead.close();
       await byDay.close();
       await untouched.close();
     }
@@ -1502,14 +1581,15 @@ async function main(): Promise<void> {
       // The case made to happen, whatever the random weeks did: a lesson ticked before another gives that one a warning it did not have.
       await capped();
       console.log(`     ${marked.dropped} rader urbockade av en tidigare rad`);
-      console.log(`     ${marked.weeks} veckor (${marked.worlds} med kryss), ${marked.rows} rader, ${marked.written} skrivna i ${marked.applied} skrivningar över flera dagar ${marked.multiDate}, ${marked.warnings} varningar, ${marked.undone} ångrade, nekade ${JSON.stringify(Object.fromEntries(marked.refused))}`);
+      console.log(`     ${marked.weeks} veckor (${marked.worlds} med kryss), ${marked.rows} rader, ${marked.written} skrivna i ${marked.applied} skrivningar över flera dagar ${marked.multiDate}, ${marked.warnings} varningar, ${marked.undone} ångrade, ${marked.gathered} veckobesked, nekade ${JSON.stringify(Object.fromEntries(marked.refused))}`);
       assert.ok(marked.applied > 0 && marked.refused.size > 0 && marked.warnings > 0 && marked.multiDate > 0 && marked.undone > 0, 'applies over several days, refusals, warnings and undos among them');
       assert.ok(marked.dropped > 0, 'a row unticked by an earlier one');
+      assert.ok(marked.gathered > 0, 'a week told as one among them');
       assert.ok(marked.applied * 2 >= marked.weeks, `only ${marked.applied} of ${marked.weeks} weeks ended in a write`);
     });
 
     await check('(fd-i) Vikarie till markerade vid taket: transaktionens satser växer inte med raderna', async () => {
-      // Both over thirty lessons, where the notices are written after the commit, so that what is counted is the decision's transaction.
+      // The notices are written in the decision's transaction (NOTICES_IN_THE_DECISION_MAX) and are counted with it, one insert for every 500 rows. What is counted is the decision's transaction.
       const counts: number[] = [];
       for (const perDay of [7, 12]) {
         await clone('probe_fd_w', TEMPLATE);
@@ -1544,14 +1624,16 @@ async function main(): Promise<void> {
       assert.ok(counts[1]! <= 200, `${counts[1]} statements at the cap`);
     });
 
-    await check('(fd-j) Fördela veckan ger samma rader som Fördela dagen skriven en dag i taget', async () => {
-      const seen = { worlds: 0, rows: 0, unassigned: 0, carried: 0, away: 0 };
+    await check('(fd-j) Fördela veckan ger utan räkningen framåt samma rader som Fördela dagen en dag i taget, och med den går varje rad att skriva', async () => {
+      const seen = { worlds: 0, rows: 0, unassigned: 0, carried: 0, away: 0, kept: 0, keptFromBefore: 0, moved: 0 };
       for (let seed = SEED; seed < SEED + Math.max(8, Math.ceil(WORLDS / 2)); seed += 1) await sameAsByDay(seed, seen);
-      console.log(`     ${seen.worlds} veckor, ${seen.rows} rader, ${seen.unassigned} utan vikarie, ${seen.carried} rader som en tidigare dag avgjorde, ${seen.away} frånvarande som vikarie en annan dag`);
+      console.log(`     ${seen.worlds} veckor, ${seen.rows} rader, ${seen.unassigned} utan vikarie, ${seen.carried} rader som en tidigare dag avgjorde, ${seen.away} frånvarande som vikarie en annan dag, ${seen.kept} rader till någon med fler av gruppens lektioner, ${seen.keptFromBefore} av dem från en annan dag, ${seen.moved} rader som räkningen framåt gav någon annan`);
+      assert.ok(seen.moved > 0, 'counting ahead moved a row');
       assert.ok(seen.rows > 100, `${seen.rows} rows`);
       assert.ok(seen.carried > 0, 'no week where an earlier day decided anything: the comparison proved nothing of what is carried');
       assert.ok(seen.away > 0, 'no week where somebody away one day covered another');
       assert.ok(seen.unassigned > 0, 'no row left without anybody');
+      assert.ok(seen.keptFromBefore > 0, 'no row where another day’s lessons gave anybody the förtur: the comparison proved nothing of it');
     });
 
     await check('(fd-k) en dag med en vald rad som ändrats efter förslaget nekar hela veckan, med dagen, och ingenting skrivs', async () => {
@@ -1595,7 +1677,7 @@ async function main(): Promise<void> {
         assert.equal(proposal.rows, WEEK_PROPOSAL_CAP);
         assert.equal(proposal.items.length, WEEK_PROPOSAL_CAP, `${proposal.unassigned.length} rows without anybody`);
         const items = proposal.items.map(({ lessonId, absenceId, userId }) => ({ lessonId, absenceId, userId }));
-        // The transaction that decides, and the whole call: over thirty lessons the notices are written after its commit.
+        // The transaction that decides, and the whole call: the notices are written in the transaction when it has used no more than NOTICES_IN_THE_DECISION_BEFORE_MS, else after its commit.
         let committed = 0;
         let whole = 0;
         const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
@@ -1626,7 +1708,7 @@ async function main(): Promise<void> {
     });
 
     await check('(fd-c) beslutets transaktion växer inte med lektionerna', async () => {
-      const counts: Array<{ items: number; sent: number }> = [];
+      const counts: Array<{ items: number; sent: number; notices: number }> = [];
       for (const classCount of [8, 24]) {
         await clone('probe_fd_w', TEMPLATE);
         const r = rng(7000 + SEED);
@@ -1646,11 +1728,15 @@ async function main(): Promise<void> {
         assert.ok(items.length > 30, `${items.length} proposals`);
         const done = await applied(branch, w.admin, items, proposal.basis);
         assert.deepEqual((done.outcome as { answer: { applied: number } }).answer.applied, items.length);
-        counts.push({ items: items.length, sent: done.inDecision! });
+        counts.push({ items: items.length, sent: done.inDecision! - done.notices, notices: done.notices });
         await branch.close();
       }
-      console.log(`     ${counts.map((c) => `${c.items} förslag: ${c.sent} satser`).join(', ')}`);
+      console.log(`     ${counts.map((c) => `${c.items} förslag: ${c.sent} satser och ${c.notices} för beskeden`).join(', ')}`);
       assert.ok(counts.every((c) => c.sent <= 90), 'the decision grew');
+      // The notices of up to NOTICES_IN_THE_DECISION_MAX lessons are written with the decision, together (NotificationsService.notifyMany): each kind of read and one insert per
+      // chunk of rows, so a larger world adds a few chunks and no statement per lesson. Written one lesson at a time they would be more statements than lessons.
+      assert.ok(counts.every((c) => c.notices > 0), 'the notices were not written with the decision');
+      assert.ok(counts.every((c) => c.notices <= 45 && c.notices < c.items + 10), 'the notices grew with the lessons');
       assert.ok(counts[1]!.items > counts[0]!.items * 2, 'the second world is larger');
     });
 
