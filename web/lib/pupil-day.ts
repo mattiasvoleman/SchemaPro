@@ -114,6 +114,10 @@ export async function excuseLessons(
       return { kind: "unknown" };
     }
   }
-  const remaining = still.map((lesson) => lesson.lessonId).filter((id) => after.find((lesson) => lesson.lessonId === id)?.status === "ABSENT");
-  return { kind: "read", done: still.length - remaining.length, changed, remaining, error };
+  const written = still.map((lesson) => lesson.lessonId);
+  const markAfter = (id: string) => after.find((lesson) => lesson.lessonId === id)?.status;
+  const remaining = written.filter((id) => markAfter(id) === "ABSENT");
+  // Only what the register now holds as authorised counts as done: a refused write's lesson may have been given another mark since, or be the pupil's no longer.
+  const other = written.filter((id) => markAfter(id) !== "ABSENT" && markAfter(id) !== "EXCUSED");
+  return { kind: "read", done: written.length - remaining.length - other.length, changed: [...changed, ...other], remaining, error };
 }

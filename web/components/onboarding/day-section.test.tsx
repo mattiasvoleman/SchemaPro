@@ -288,6 +288,16 @@ describe("Gör giltiga", () => {
     );
   });
 
+  it("claims no authorised absence for a lesson whose write was refused and whose mark was changed meanwhile", async () => {
+    post.mockRejectedValueOnce(new ApiError(409, "Registret kunde inte sparas just nu."));
+    const here = { ...MATHS, status: "PRESENT" as const };
+    state.register = [{ lessons: [MATHS, SWEDISH] }, { lessons: [MATHS, SWEDISH] }, { lessons: [here, excused(SWEDISH)] }];
+    show();
+    await confirm();
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("En lektion har nu giltig frånvaro. Ändrades under tiden och rördes inte: 08:10 Matematik."));
+  });
+
   it("reads a lost answer off the register", async () => {
     post.mockRejectedValue(new TypeError("Failed to fetch"));
     state.register = [{ lessons: [MATHS, SWEDISH] }, { lessons: [MATHS, SWEDISH] }, { lessons: [excused(MATHS), excused(SWEDISH)] }];
