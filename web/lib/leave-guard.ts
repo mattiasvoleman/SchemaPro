@@ -19,13 +19,15 @@ export function guardLeaving(message: string): () => void {
     event.returnValue = "";
   };
   const click = (event: MouseEvent) => {
-    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (event.defaultPrevented || event.button !== 0) return;
     const target = event.target instanceof Element ? event.target : null;
     const control = target?.closest("[data-leaves]");
     if (control) {
       // The choice already made in a menu, the language shown, leads to where the reader is.
       if (control.getAttribute("aria-checked") === "true") return;
     } else {
+      // A link pressed with a key held opens elsewhere and the page stays. A control does what it does whatever is held.
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const link = target?.closest("a[href]");
       if (!(link instanceof HTMLAnchorElement) || link.target === "_blank" || link.hasAttribute("download")) return;
       const to = new URL(link.href, window.location.href);

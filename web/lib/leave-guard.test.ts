@@ -142,6 +142,13 @@ describe("a control that leaves the page without being a link", () => {
     expect(confirm).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["metaKey", "ctrlKey", "shiftKey", "altKey"])("asks also when pressed with %s held: a control opens nothing elsewhere", (key) => {
+    confirm.mockReturnValue(false);
+    guard();
+    expect(choose({}, { [key]: true })).toEqual({ reached: 0 });
+    expect(confirm).toHaveBeenCalledTimes(1);
+  });
+
   it("asks nothing once the guard is stopped", () => {
     guard()();
     expect(choose()).toEqual({ reached: 1 });
