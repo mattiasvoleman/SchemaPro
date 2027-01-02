@@ -5,6 +5,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import sv from "@/messages/sv.json";
 import { ApiError } from "@/lib/api";
+import { toDateString } from "@/lib/utils";
 import LessonAttendancePage from "./page";
 
 /**
@@ -51,6 +52,10 @@ const answers = vi.hoisted(() => ({
 }));
 
 vi.mock("@/utils/supabase/client", () => ({ createClient: () => ({}) }));
+// Ring hem: the dialog fetches for itself and is tested beside itself; here it is enough to see for whom it was opened.
+vi.mock("@/components/call-home/call-home-dialog", () => ({
+  default: ({ pupil }: { pupil: { firstName: string; lastName: string } }) => <div role="dialog" aria-label={`${pupil.firstName} ${pupil.lastName}`} />,
+}));
 // Elevens lektion för dagen: the page asks which pupils were moved to or from the lesson. This file is about the
 // register's list, so nobody was: the list of moves (and its chunk) is in components/lesson-moves/lesson-moves.test.tsx.
 vi.mock("@/lib/lesson-moves-queries", () => ({
@@ -302,5 +307,45 @@ describe("/teacher/attendance/[lessonId], after Rensa markering and before the r
     await user.click(await screen.findByRole("button", { name: /^Rensa markering/ }));
     await waitFor(() => expect(answers.report.mutateAsync).toHaveBeenCalled());
     expect(within(screen.getByRole("radiogroup", { name: "Jamal Sjö" })).getByRole("radio", { name: "Sen" })).toBeChecked();
+  });
+});
+
+describe("/teacher/attendance/[lessonId], Ring hem", () => {
+  const JAMAL = { id: "p-jamal", firstName: "Jamal", lastName: "Sjö", studentGroupId: "g-7a" };
+  const ELLA = { id: "p-ella", firstName: "Ella", lastName: "Nord", studentGroupId: "g-7a" };
+  const onDate = (date: string, status: string) => {
+    const before = answers.lesson.data;
+    answers.lesson.data = { ...before, date, status };
+    return () => {
+      answers.lesson.data = before;
+    };
+  };
+
+  it("stands beside each pupil on a lesson of today, and opens for the pupil pressed", async () => {
+    roster.students = [JAMAL, ELLA];
+    const restore = onDate(toDateString(new Date()), "SCHEDULED");
+    try {
+      renderPage();
+      await userEvent.click(await screen.findByRole("button", { name: "Ring hem för Jamal Sjö" }));
+      expect(await screen.findByRole("dialog", { name: "Jamal Sjö" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^Ring hem för Ella/ })).toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
+  it.each([
+    ["a lesson of another day", "2020-03-16", "SCHEDULED"],
+    ["a cancelled lesson of today", toDateString(new Date()), "CANCELLED"],
+  ])("is not offered on %s", async (_what, date, status) => {
+    roster.students = [JAMAL];
+    const restore = onDate(date, status);
+    try {
+      renderPage();
+      expect(await screen.findByRole("radiogroup", { name: "Jamal Sjö" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^Ring hem/ })).toBeNull();
+    } finally {
+      restore();
+    }
   });
 });

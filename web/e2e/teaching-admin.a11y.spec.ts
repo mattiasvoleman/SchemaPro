@@ -21,12 +21,13 @@ import { STUB_ORIGIN, TEACHING_ADMIN } from "./stub/sessions";
 const MISSES = "the backend stub could not answer these reads; each says which file to add it to or fix";
 const LESSON = TEACHING_ADMIN_LESSON_TEACHERS[0]!.calendarLessonId;
 
-/** Her seven pages, the lesson page they open and the register of a lesson she stands on. */
+/** Her eight pages, the lesson page they open and the register of a lesson she stands on. */
 const PAGES = [
   { name: "Mitt schema", url: "/sv/teacher", heading: "Mitt schema" },
   { name: "Larm", url: "/sv/teacher/crisis", heading: "Larm" },
   { name: "Närvaro", url: "/sv/teacher/attendance", heading: "Närvaro" },
   { name: "Närvaro på en lektion", url: `/sv/teacher/attendance/${LESSON}`, heading: null },
+  { name: "Min mentorsklass", url: "/sv/teacher/mentorsklass", heading: "Min mentorsklass" },
   { name: "Min tjänst", url: "/sv/teacher/tjanst", heading: "Min tjänst" },
   { name: "Min frånvaro", url: "/sv/teacher/franvaro", heading: "Min frånvaro" },
   { name: "Ledighet", url: "/sv/teacher/ledighet", heading: "Ledighet" },

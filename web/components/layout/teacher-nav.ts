@@ -1,5 +1,5 @@
 import "server-only";
-import { BarChart3, BookOpen, Boxes, CalendarDays, CalendarRange, ClipboardCheck, MapPin, Scale, UserX } from "lucide-react";
+import { BarChart3, BookOpen, Boxes, CalendarDays, CalendarRange, ClipboardCheck, MapPin, Scale, Users, UserX } from "lucide-react";
 import type { NavGroup } from "./role-nav";
 
 /* The teacher's menu (see role-nav.tsx for how it reaches the shell). */
@@ -17,6 +17,9 @@ export const TEACHER_NAV: NavGroup[] = [
       // without scrolling the menu. The attendance icon.
       { labelKey: "myCrisis", href: "/teacher/crisis", icon: ClipboardCheck },
       { labelKey: "attendance", href: "/teacher/attendance", icon: ClipboardCheck },
+      // Min mentorsklass: the mentor's pupils today, each with Ring hem. Always in the menu, as
+      // Frånvarobevakning is: a teacher who mentors nobody is told so on the page.
+      { labelKey: "myMentorClass", href: "/teacher/mentorsklass", icon: Users },
       // Lektionslogg: a class's lessons over a period with their topic and
       // homework. The admin menu's subjects icon.
       { labelKey: "classBook", href: "/teacher/klassbok", icon: BookOpen },

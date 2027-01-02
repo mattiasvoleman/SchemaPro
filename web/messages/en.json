@@ -84,6 +84,7 @@
       "CALENDAR_LESSON_COMPLETED": "A lesson that has already been held cannot be changed.",
       "CALENDAR_LESSON_NOT_CANCELLED": "Only a cancelled lesson can be reinstated.",
       "CALENDAR_LESSON_NOT_SCHEDULED": "Only a scheduled lesson can be cancelled.",
+      "CALL_HOME_NOT_YOURS": "You can reach the numbers for the pupils of your mentor class and for the pupils on your lessons today.",
       "CANCELLATION_NOT_FOUND": "The cancellation no longer exists. Reload the page.",
       "CAREER_SHARES_ABOVE_WHOLE": "The first teacher and lecturer assignments ({first}% and {lecturer}%) cannot together exceed the whole post.",
       "CHANGE_LESSON_CANNOT_MOVE": "The lesson can no longer be moved: it is not scheduled.",
@@ -787,6 +788,7 @@
     "label": "Main menu",
     "dataProtection": "Data protection",
     "myLeave": "Leave",
+    "myMentorClass": "My mentor class",
     "calendarFeed": "My calendar subscription",
     "calendarFeeds": "Calendar subscriptions",
     "classBook": "Class book",
@@ -15633,5 +15635,22 @@
     "sameGuardian": "Shares a guardian: {names}.",
     "sibling": "{name}, {className} (guardians: {guardians})",
     "reportAlso": "Report {name} too"
+  },
+  "callHome": {
+    "action": "Call home",
+    "actionFor": "Call home for {name}",
+    "note": "Fetching the numbers is noted in the school’s read log.",
+    "ofAge": "The pupil is of age.",
+    "pupil": "{name} (the pupil)",
+    "pupilMissing": "The pupil’s number is missing. Contact the school office.",
+    "none": "No number to show here. Contact the school office.",
+    "offline": "The numbers need a connection.",
+    "failed": "The numbers could not be loaded",
+    "title": "My mentor class",
+    "subtitle": "The pupils you are mentor of today",
+    "empty": "You are not the mentor of any pupil today.",
+    "listTitle": "Pupils",
+    "count": "{count, plural, one {# pupil} other {# pupils}}",
+    "listFailed": "The pupils could not be loaded"
   }
 }

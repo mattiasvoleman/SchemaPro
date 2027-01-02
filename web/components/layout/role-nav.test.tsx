@@ -18,11 +18,12 @@ const PREFIX: Record<UserRole, string> = {
 };
 const items = (role: UserRole) => navForRole(role).flatMap((section) => section.items);
 
-/** The seven pages of "Min undervisning", in the teacher's menu's order (the brief's table, not read from the file under test). */
+/** The eight pages of "Min undervisning", in the teacher's menu's order (the brief's table, not read from the file under test). */
 const TEACHING_ROWS = [
   { labelKey: "mySchedule", href: "/teacher" },
   { labelKey: "myCrisis", href: "/teacher/crisis" },
   { labelKey: "attendance", href: "/teacher/attendance" },
+  { labelKey: "myMentorClass", href: "/teacher/mentorsklass" },
   { labelKey: "myStaffing", href: "/teacher/tjanst" },
   { labelKey: "myAbsence", href: "/teacher/franvaro" },
   { labelKey: "myLeave", href: "/teacher/ledighet" },
