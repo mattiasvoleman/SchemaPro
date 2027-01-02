@@ -517,6 +517,8 @@ export const en: Messages = {
       lessonMovedFrom: '{subject} ({from}) has been moved to {to}.',
       lessonMovedTo: '{subject} has been moved to {to}.',
       lessonChanged: '{subject} ({when}) was changed.',
+      extraLessonAdded: 'Extra lesson in {subject} ({when}).',
+      extraLessonRemoved: 'The extra lesson in {subject} ({when}) will not take place.',
       namesAnd: '{first} and {last}',
       lessonMoved: 'Change of lesson ({when}): {to} instead of {from}.',
       scheduleChanged: 'The weekly schedule for {subject} was changed.',

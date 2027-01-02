@@ -54,17 +54,36 @@ export const directDayReads = (tx: PrismaClient, timezone: string): PublishedDay
   landing: (academicYearId, day) => landingContextOf(tx, academicYearId, day, day, timezone),
 });
 
-/** Whether the move goes to a day with no published schedule. A published day costs one statement; only an unpublished one asks for the lov. */
+/** A class's time on a day, asked about before a lesson is put there. */
+export interface DayAsked {
+  schoolId: string;
+  academicYearId: string;
+  studentGroupId: string;
+  /** YYYY-MM-DD. */
+  day: string;
+  targetStart: Date;
+  targetEnd: Date;
+}
+
+/** Whether the day has no published schedule. A published day costs one statement; only an unpublished one asks for the lov. */
+export async function dayIsUnpublished(asked: DayAsked, reads: PublishedDayReads): Promise<boolean> {
+  if (await reads.dayIsPublished(asked.schoolId, asked.academicYearId, asked.day)) return false;
+  const skipped = publishSkips(
+    { studentGroupId: asked.studentGroupId, startTime: asked.targetStart, endTime: asked.targetEnd },
+    asked.day,
+    await reads.landing(asked.academicYearId, asked.day),
+  );
+  return skipped === null;
+}
+
+/** Whether the move goes to a day with no published schedule. */
 export async function movesToUnpublishedDay(move: DayMoveAsked, reads: PublishedDayReads): Promise<boolean> {
   const day = toDateString(move.targetDate);
   if (day === toDateString(move.date) || (move.movedFromDate && day === toDateString(move.movedFromDate))) return false;
-  if (await reads.dayIsPublished(move.schoolId, move.academicYearId, day)) return false;
-  const skipped = publishSkips(
-    { studentGroupId: move.studentGroupId, startTime: move.targetStart, endTime: move.targetEnd },
-    day,
-    await reads.landing(move.academicYearId, day),
+  return dayIsUnpublished(
+    { schoolId: move.schoolId, academicYearId: move.academicYearId, studentGroupId: move.studentGroupId, day, targetStart: move.targetStart, targetEnd: move.targetEnd },
+    reads,
   );
-  return skipped === null;
 }
 
 /** The same question of a draft that is about to be written, which reads its lesson. */

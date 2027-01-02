@@ -426,9 +426,15 @@ describe('readMovingLesson', () => {
         participantIds: ['pupil-1'],
         pupilMoves: 2,
         openCoverRequests: 2,
+        added: false,
       }),
     );
     expect(tx.coverRequestLesson!.count).toHaveBeenCalledWith({ where: { calendarLessonId: 'lesson-1', open: true, request: { status: 'OPEN', expiresAt: { gt: NOW } } } });
+
+    // A lesson added for its date (G6) is read as added: it never stood in the published schedule.
+    const stored = await tx.calendarLesson!.findUnique!.mock.results[0]!.value;
+    tx.calendarLesson!.findUnique!.mockResolvedValue({ ...stored, addedAt: at('2027-03-01', '08:00') });
+    expect(await readMovingLesson(tx as never, 'lesson-1', NOW)).toMatchObject({ added: true });
   });
 
   it('is null for a lesson that is not there', async () => {

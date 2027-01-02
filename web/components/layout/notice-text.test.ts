@@ -321,6 +321,14 @@ describe("the notice of one lesson moved for the day", () => {
     expect(say("en", row("SCHEDULE_CHANGED", { ...meta, fromStartsAt: endedAt }))).toBe(`Matematik on ${to} was changed.`);
   });
 
+  it("says an extra lesson as added or as not held, not as moved or changed (G6)", () => {
+    const extra = { ...meta, fromStartsAt: endedAt };
+    expect(say("sv", row("SCHEDULE_CHANGED", { ...extra, change: "ADDED" }))).toBe(`Extra lektion i Matematik den ${to}.`);
+    expect(say("sv", row("SCHEDULE_CHANGED", { ...extra, change: "REMOVED" }))).toBe(`Den extra lektionen i Matematik den ${to} blir inte av.`);
+    expect(say("en", row("SCHEDULE_CHANGED", { ...extra, change: "ADDED" }))).toBe(`Extra lesson in Matematik on ${to}.`);
+    expect(say("en", row("SCHEDULE_CHANGED", { ...extra, change: "REMOVED" }))).toBe(`The extra lesson in Matematik on ${to} will not take place.`);
+  });
+
   it("is the weekly schedule's sentence when the notice has no time: the weekly schedule is what changed", () => {
     expect(say("sv", row("SCHEDULE_CHANGED", { subjectName: "Matematik", dayOfWeek: 2, startTime: "08:00" }))).toBe("Veckoschemat för Matematik har ändrats.");
   });

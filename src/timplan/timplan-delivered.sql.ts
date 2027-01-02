@@ -326,6 +326,7 @@ export function horizonStatement(window: DeliveredWindow, published: PublishedKe
       JOIN "StudentGroups" g ON g."id" = cl."studentGroupId"
      WHERE g."academicYearId" = ${academicYearId}::uuid
        AND cl."date" BETWEEN ${yearStart}::date AND ${yearEnd}::date
+       AND cl."addedAt" IS NULL
      GROUP BY GROUPING SETS ((cl."masterLessonId"), (cl."date"), ())
   `;
 }
@@ -358,6 +359,7 @@ function publishedHorizonStatement(window: DeliveredWindow): Prisma.Sql {
         LEFT JOIN "PublicationPendingRemovals" ppr ON ppr."calendarLessonId" = cl."id"
        WHERE g."academicYearId" = ${academicYearId}::uuid
          AND cl."date" BETWEEN ${yearStart}::date AND ${yearEnd}::date
+         AND cl."addedAt" IS NULL
     )
     SELECT k."masterLessonId",
            GROUPING(k."masterLessonId")::int AS "total",

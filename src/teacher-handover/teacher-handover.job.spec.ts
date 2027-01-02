@@ -916,7 +916,7 @@ describe('the read of the latest run', () => {
       teachers: { some: { teacherId: TO } },
       OR: [
         { masterLessonId: { in: [LESSON] }, masterLesson: { AND: [{ OR: [{ teacherId: null }, { teacherId: { not: TO } }] }, { OR: [{ coTeacherId: null }, { coTeacherId: { not: TO } }] }] } },
-        { masterLessonId: null, subjectId: 's2', studentGroupId: 'g2' },
+        { masterLessonId: null, addedAt: null, subjectId: 's2', studentGroupId: 'g2' },
       ],
     });
   });
