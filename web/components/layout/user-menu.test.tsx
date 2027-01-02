@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { guardLeaving } from "@/lib/leave-guard";
 import { UserMenu } from "./user-menu";
 
 // Environment shims for Radix in jsdom (pointer capture, scroll) — not
@@ -118,6 +119,28 @@ describe("UserMenu dropdown", () => {
     expect(Object.keys(localStorage).filter((key) => key.startsWith("rastra.crisis."))).toEqual([]);
     expect(localStorage.getItem("schemapro.scheduleRules")).toBe("{}");
     localStorage.clear();
+  });
+
+  it.each([
+    ["a no", false, 0],
+    ["a yes", true, 1],
+  ])("asks before signing out of a page that holds something unsaved, and does as %s says", async (_answer, yes, times) => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(yes);
+    const stop = guardLeaving("Lämna sidan?");
+    try {
+      const user = userEvent.setup();
+      render(<UserMenu userName="Alma Berg" email="alma@example.com" role="TEACHER" />);
+
+      await user.click(screen.getByRole("button", { name: "Alma Berg" }));
+      await user.click(screen.getByRole("menuitem", { name: "common.signOut" }));
+
+      expect(confirm).toHaveBeenCalledWith("Lämna sidan?");
+      expect(authMocks.signOut).toHaveBeenCalledTimes(times);
+      await waitFor(() => expect(routerMocks.replace).toHaveBeenCalledTimes(times));
+    } finally {
+      stop();
+      confirm.mockRestore();
+    }
   });
 
   it("leaves the marks of a login whose session did not end where they are", async () => {

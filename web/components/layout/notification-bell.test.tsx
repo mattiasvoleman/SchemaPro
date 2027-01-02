@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { guardLeaving } from "@/lib/leave-guard";
 import { NotificationBell } from "./notification-bell";
 
 // Environment shims for Radix in jsdom — not behaviour under test.
@@ -496,6 +497,43 @@ describe("NotificationBell inbox", () => {
     await user.click(screen.getByText(`cover.COVER_REQUEST_CLOSED(when=${when}|count=1|reason=UNANSWERED|name=)`));
     expect(router.push).toHaveBeenLastCalledWith("/admin/cover");
     expect(router.push).toHaveBeenCalledTimes(4);
+  });
+
+  it("asks before a notice takes the reader off a page that holds something unsaved, and not for one with nothing to open", async () => {
+    const user = userEvent.setup();
+    const startsAt = "2026-10-14T08:00:00.000Z";
+    const when = new Date(startsAt).toLocaleString();
+    supabaseState.selectResults.push(
+      ok([
+        notif({ type: "COVER_REQUESTED", meta: { requestId: "r-1", startsAt, expiresAt: "2026-10-14T07:30:00.000Z", lessonCount: 2 } }),
+        notif({ type: "CRISIS_GUARDIAN_AFTER", meta: { kind: "LOCKDOWN", startedAt: startsAt, endedAt: startsAt } }),
+      ]),
+    );
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const stop = guardLeaving("Lämna sidan?");
+    try {
+      renderBell();
+      await waitFor(() => expect(argsFor("select")).toHaveLength(1));
+      await user.click(bellButton());
+
+      await user.click(screen.getByText(/^crisis\.CRISIS_GUARDIAN_AFTER/));
+      expect(confirm).not.toHaveBeenCalled();
+
+      const requested = screen.getByText(`cover.COVER_REQUESTED(when=${when}|count=2|reason=|name=)`);
+      await user.click(requested);
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(router.push).not.toHaveBeenCalled();
+
+      confirm.mockReturnValue(true);
+      // By the keyboard as by the mouse.
+      requested.closest<HTMLElement>("[role=menuitem]")!.focus();
+      await user.keyboard("{Enter}");
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(router.push.mock.calls).toEqual([["/teacher/franvaro"]]);
+    } finally {
+      stop();
+      confirm.mockRestore();
+    }
   });
 
   it("tells an alarm and its end by mode, kind and time, never a pupil, a group or a place, and takes a teacher to Larm and an administrator to Krisläge", async () => {
