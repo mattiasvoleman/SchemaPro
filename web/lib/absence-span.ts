@@ -9,7 +9,8 @@ const DAY_ENDS = "23:59";
 export interface SpanWords {
   fullDay: () => string;
   until: (time: string) => string;
-  from: (time: string) => string;
+  // Not `from`: the scan of direct reads takes every call of that name for a table (lib/direct-reads.test.ts).
+  onwards: (time: string) => string;
 }
 
 export function absenceSpan(report: { startTime: string | null; endTime: string | null }, words: SpanWords): string {
@@ -17,6 +18,6 @@ export function absenceSpan(report: { startTime: string | null; endTime: string 
   const from = report.startTime.slice(0, 5);
   const to = report.endTime?.slice(0, 5) ?? "";
   if (from === DAY_STARTS && to !== "") return words.until(to);
-  if (to === DAY_ENDS) return words.from(from);
+  if (to === DAY_ENDS) return words.onwards(from);
   return `${from}–${to}`;
 }
